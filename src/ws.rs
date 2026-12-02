@@ -1,0 +1,338 @@
+//! OneBot v11 WebSocket 客户端：后台线程 + 独立 tokio 运行时。
+//! UI 线程通过 `WsCmd` 发指令，通过 `std::sync::mpsc::Receiver<UiEvent>` 收结果。
+
+use crate::util::{clip, fmt_time};
+use cpui::Waker;
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{json, Value};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use tokio_tungstenite::tungstenite::Message;
+
+/// 发送 UiEvent 并唤醒 UI 重绘。
+struct Notifier {
+    tx: Sender<UiEvent>,
+    waker: Waker,
+}
+
+impl Notifier {
+    fn send(&self, ev: UiEvent) {
+        let _ = self.tx.send(ev);
+        self.waker.wake();
+    }
+}
+
+/// 后台线程汇报给 UI 的事件。
+#[derive(Debug)]
+pub enum UiEvent {
+    Status(String),
+    Message {
+        time: String,
+        from: String,
+        text: String,
+        /// "group" 或 "private"
+        mtype: String,
+        /// 群号或 QQ 号
+        id: i64,
+        /// 发送者 QQ 号（用于学习昵称）
+        uid: i64,
+        /// 机器人 / 本账号的 QQ 号，用于区分「自己发的」和「别人发的」
+        self_id: i64,
+    },
+    /// 会话名单（群列表 / 好友列表回包）：id → 名称
+    Names {
+        /// "group" 或 "private"
+        mtype: &'static str,
+        entries: Vec<(i64, String)>,
+    },
+    Event {
+        time: String,
+        kind: String,
+        detail: String,
+        /// 事件涉及的会话目标（"group"/"private"，群号或 QQ 号），可能没有
+        target: Option<(&'static str, i64)>,
+    },
+}
+
+/// UI 发给后台线程的指令。
+pub enum WsCmd {
+    /// 向某个会话发送文本消息。
+    Send {
+        /// "group" 或 "private"
+        mtype: &'static str,
+        id: i64,
+        text: String,
+    },
+    Disconnect,
+}
+
+/// 启动后台连接线程，返回（事件接收端，指令发送端）。
+pub fn start(
+    url: String,
+    token: String,
+    waker: Waker,
+) -> (Receiver<UiEvent>, UnboundedSender<WsCmd>) {
+    let (tx, rx) = channel();
+    let (cmd_tx, cmd_rx) = unbounded_channel();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        rt.block_on(run(url, token, Notifier { tx, waker }, cmd_rx));
+    });
+    (rx, cmd_tx)
+}
+
+async fn run(
+    url: String,
+    token: String,
+    tx: Notifier,
+    mut cmd_rx: UnboundedReceiver<WsCmd>,
+) {
+    // 断线期间缓存的待发消息：重连等待里收到的发送指令不能丢，连上后补发
+    let mut queued: Vec<(&'static str, i64, String)> = Vec::new();
+    'outer: loop {
+        let mut full = url.trim().to_string();
+        if !token.is_empty() {
+            full.push_str(if full.contains('?') { "&" } else { "?" });
+            full.push_str("access_token=");
+            full.push_str(&token);
+        }
+        tx.send(UiEvent::Status(format!("正在连接 {full} …")));
+        match tokio_tungstenite::connect_async(full.as_str()).await {
+            Ok((ws, _)) => {
+                tx.send(UiEvent::Status("WebSocket 已连接".into()));
+                let (mut sink, mut stream) = ws.split();
+                // 连接后立刻拉取群列表 / 好友列表，用于显示群名、昵称
+                for action in ["get_group_list", "get_friend_list"] {
+                    let req = json!({"action": action, "echo": action}).to_string();
+                    let _ = sink.send(Message::Text(req.into())).await;
+                }
+                // 补发断线期间积压的消息：发不出去的留在队列里下次再补
+                let mut failed = false;
+                for item in std::mem::take(&mut queued) {
+                    if failed {
+                        queued.push(item);
+                        continue;
+                    }
+                    let payload = frame_for(item.0, item.1, &item.2);
+                    if sink.send(Message::Text(payload.into())).await.is_err() {
+                        queued.push(item);
+                        failed = true;
+                    }
+                }
+                if failed {
+                    tx.send(UiEvent::Status("补发积压消息失败，3 秒后重连".into()));
+                    continue;
+                }
+                loop {
+                    tokio::select! {
+                        incoming = stream.next() => {
+                            match incoming {
+                                Some(Ok(Message::Text(t))) => {
+                                    forward(&tx, &t.to_string());
+                                }
+                                Some(Ok(_)) => {}
+                                Some(Err(e)) => {
+                                    tx.send(UiEvent::Status(format!("接收出错: {e}，3 秒后重连")));
+                                    break;
+                                }
+                                None => {
+                                    tx.send(UiEvent::Status("连接已关闭，3 秒后重连".into()));
+                                    break;
+                                }
+                            }
+                        }
+                        cmd = cmd_rx.recv() => {
+                            match cmd {
+                                Some(WsCmd::Send { mtype, id, text }) => {
+                                    let payload = frame_for(mtype, id, &text);
+                                    if sink
+                                        .send(Message::Text(payload.into()))
+                                        .await
+                                        .is_err()
+                                    {
+                                        // 这条不能丢：进待发队列，重连后补发
+                                        queued.push((mtype, id, text));
+                                        tx.send(UiEvent::Status(
+                                            "发送失败，连接已断开，3 秒后重连".into(),
+                                        ));
+                                        break;
+                                    }
+                                }
+                                Some(WsCmd::Disconnect) | None => {
+                                    tx.send(UiEvent::Status("已断开连接".into()));
+                                    break 'outer;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                tx.send(UiEvent::Status(format!("连接失败: {e}")));
+            }
+        }
+        // 3 秒后重连；期间的发送指令缓存到队列（连上后补发），断开指令则退出线程
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep_until(deadline) => break,
+                cmd = cmd_rx.recv() => {
+                    match cmd {
+                        Some(WsCmd::Send { mtype, id, text }) => {
+                            queued.push((mtype, id, text));
+                        }
+                        Some(WsCmd::Disconnect) | None => {
+                            tx.send(UiEvent::Status("已断开连接".into()));
+                            break 'outer;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 解析 OneBot 事件并转发给 UI；心跳事件直接丢弃。
+fn forward(tx: &Notifier, raw: &str) {
+    let Ok(v) = serde_json::from_str::<Value>(raw) else {
+        return;
+    };
+    let post_type = v.get("post_type").and_then(Value::as_str).unwrap_or("");
+    let time = v
+        .get("time")
+        .and_then(Value::as_i64)
+        .map(fmt_time)
+        .unwrap_or_else(|| "--:--:--".into());
+
+    // 心跳太吵，不进事件流
+    if post_type == "meta_event"
+        && v.get("meta_event_type").and_then(Value::as_str) == Some("heartbeat")
+    {
+        return;
+    }
+
+    if post_type == "message" {
+        let mtype = v
+            .get("message_type")
+            .and_then(Value::as_str)
+            .unwrap_or("private")
+            .to_string();
+        let id = v
+            .get(if mtype == "group" { "group_id" } else { "user_id" })
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let from = v
+            .pointer("/sender/nickname")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| v.get("user_id").map(|u| u.to_string()))
+            .unwrap_or_else(|| "未知".into());
+        let text = v
+            .get("raw_message")
+            .or_else(|| v.get("message"))
+            .map(value_to_text)
+            .unwrap_or_default();
+        let uid = v.get("user_id").and_then(Value::as_i64).unwrap_or(0);
+        let self_id = v.get("self_id").and_then(Value::as_i64).unwrap_or(0);
+        tx.send(UiEvent::Message {
+            time,
+            from,
+            text,
+            mtype,
+            id,
+            uid,
+            self_id,
+        });
+    } else if v.get("status").is_some() {
+        // API 回包：群 / 好友名单转成 Names，其余记入事件流
+        match v.get("echo").and_then(Value::as_str).unwrap_or("") {
+            "get_group_list" | "get_friend_list" => {
+                let is_group = v.get("echo").and_then(Value::as_str) == Some("get_group_list");
+                let entries = v
+                    .pointer("/data")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|o| {
+                                let id = o
+                                    .get(if is_group { "group_id" } else { "user_id" })
+                                    .and_then(Value::as_i64)?;
+                                let name = o
+                                    .get(if is_group { "group_name" } else { "nickname" })
+                                    .and_then(Value::as_str)
+                                    .map(str::to_string)?;
+                                Some((id, name))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                tx.send(UiEvent::Names {
+                    mtype: if is_group { "group" } else { "private" },
+                    entries,
+                });
+            }
+            _ => {
+                // 按字符截断：字节级 truncate 切在半个汉字上会 panic，后台线程直接死
+                let detail = clip(raw, 200);
+                tx.send(UiEvent::Event {
+                    time,
+                    kind: "api.echo".into(),
+                    detail,
+                    target: None,
+                });
+            }
+        }
+    } else {
+        let kind = if post_type.is_empty() {
+            "api.echo".to_string()
+        } else {
+            // notice 事件的细分类在 notice_type，request 在 request_type，
+            // message 类事件才是 sub_type。
+            match v
+                .get("sub_type")
+                .or_else(|| v.get("notice_type"))
+                .or_else(|| v.get("request_type"))
+                .and_then(Value::as_str)
+            {
+                Some(sub) => format!("{post_type}.{sub}"),
+                None => post_type.to_string(),
+            }
+        };
+        let detail = clip(raw, 200);
+        let target = v
+            .get("group_id")
+            .and_then(Value::as_i64)
+            .map(|g| ("group", g))
+            .or_else(|| {
+                v.get("user_id")
+                    .and_then(Value::as_i64)
+                    .map(|u| ("private", u))
+            });
+        tx.send(UiEvent::Event {
+            time,
+            kind,
+            detail,
+            target,
+        });
+    }
+}
+
+fn value_to_text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// 构造 send_msg 动作帧（正常发送与断线补发共用）。
+fn frame_for(mtype: &str, id: i64, text: &str) -> String {
+    let params = if mtype == "group" {
+        json!({"message_type": "group", "group_id": id, "message": text})
+    } else {
+        json!({"message_type": "private", "user_id": id, "message": text})
+    };
+    json!({"action": "send_msg", "params": params}).to_string()
+}

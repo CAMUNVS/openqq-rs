@@ -1,0 +1,512 @@
+//! QQ 桥接：启动 openqq-launch.exe 注入 QQ，通过命名管道与 QQ 进程内的脚本通信。
+//! 协议与上游 OpenQQ 一致：newline-delimited JSON，hello 握手 + action/action_result/事件帧。
+//! 事件统一转成 ws::UiEvent，界面层不需要区分数据来自 WS 还是 QQ 桥接。
+
+use crate::util::{clip, fmt_time};
+use crate::ws::UiEvent;
+use cpui::Waker;
+use serde_json::{json, Value};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+
+pub enum BridgeCmd {
+    /// 一个 OneBot 风格动作，直接下发给 QQ 内脚本执行（fire-and-forget）。
+    /// 发送失败由 action_result 的无等待方分支上抛「QQ 发送失败: …」状态。
+    Action { request: Value },
+    Shutdown,
+}
+
+/// 查找 QQ 安装目录里的 QQ.exe 与 wrapper.node。
+pub fn inspect_qq(root: &str) -> Result<(String, String, String), String> {
+    let root = std::fs::canonicalize(root).map_err(|e| format!("QQ 目录无效: {e}"))?;
+    let root = root.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+    let exe = format!(r"{root}\QQ.exe");
+    if !std::path::Path::new(&exe).is_file() {
+        return Err(format!("目录里没有 QQ.exe: {exe}"));
+    }
+    let config = std::fs::read_to_string(format!(r"{root}\versions\config.json"))
+        .map_err(|e| format!("读取 versions/config.json 失败: {e}"))?;
+    let cur = serde_json::from_str::<Value>(&config)
+        .ok()
+        .and_then(|v| v.get("curVersion").and_then(Value::as_str).map(str::to_string))
+        .ok_or("versions/config.json 缺少 curVersion")?;
+    let wrapper = format!(r"{root}\versions\{cur}\resources\app\wrapper.node");
+    if !std::path::Path::new(&wrapper).is_file() {
+        return Err(format!("找不到 wrapper.node: {wrapper}"));
+    }
+    Ok((exe, wrapper, cur))
+}
+
+/// 启动桥接线程。三个路径：launch.exe、bootstrap.dll、QQ 内脚本 session.cjs。
+pub fn start(
+    qq_root: String,
+    launch_exe: String,
+    bootstrap_dll: String,
+    payload: String,
+    waker: Waker,
+) -> (Receiver<UiEvent>, UnboundedSender<BridgeCmd>) {
+    let (tx, rx) = channel();
+    let (cmd_tx, cmd_rx) = unbounded_channel();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        rt.block_on(run(qq_root, launch_exe, bootstrap_dll, payload, tx, waker, cmd_rx));
+    });
+    (rx, cmd_tx)
+}
+
+struct Notifier {
+    tx: Sender<UiEvent>,
+    waker: Waker,
+}
+
+impl Notifier {
+    fn send(&self, ev: UiEvent) {
+        let _ = self.tx.send(ev);
+        self.waker.wake();
+    }
+}
+
+/// 管道名 / 握手 token 用的随机十六进制。RandomState 每个实例由系统熵播种，
+/// 无法从进程号 / 时间反推——管道名与 token 是注入层唯一的信任根。
+fn random_hex(bytes: usize) -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hash, Hasher};
+    let mut out = String::new();
+    for _ in 0..bytes / 8 {
+        let mut h = RandomState::new().build_hasher();
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().subsec_nanos().hash(&mut h);
+        COUNTER.fetch_add(1, Ordering::Relaxed).hash(&mut h);
+        out.push_str(&format!("{:016x}", h.finish()));
+    }
+    out
+}
+
+/// QQ NT 内部接口的数字字段可能是 i64，也可能给字符串（"123456789"）。
+/// 统一宽松解析，否则群号解析成 0，发送目标就变成"群 0"，消息发不出去。
+fn loose_i64(v: Option<&Value>) -> Option<i64> {
+    match v? {
+        Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
+        Value::String(s) => {
+            let t = s.trim().trim_matches('"');
+            t.parse::<i64>().ok().or_else(|| t.parse::<f64>().ok().map(|f| f as i64))
+        }
+        _ => None,
+    }
+}
+
+/// 把 QQ 内脚本的元素数组粗略转成可读文本（完整转换在 OneBot 映射阶段做）。
+/// `self_uin` 用于把「@ 机器人自己」标成 `[@我]`，供人格自动回复识别点名。
+fn elements_text(elements: &Value, self_uin: i64) -> String {
+    let mut out = String::new();
+    let Some(list) = elements.as_array() else {
+        return String::new();
+    };
+    for el in list {
+        let kind = el.get("elementType").and_then(Value::as_i64).unwrap_or(0);
+        match kind {
+            1 => {
+                let text_el = el.get("textElement");
+                let at = text_el.and_then(|v| v.get("atType")).and_then(Value::as_i64).unwrap_or(0);
+                let content = text_el
+                    .and_then(|v| v.get("content"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if at == 0 {
+                    out.push_str(content);
+                } else {
+                    let at_uid = loose_i64(text_el.and_then(|v| v.get("atUid"))).unwrap_or(0);
+                    if at == 1 {
+                        out.push_str("[@全体]");
+                    } else if self_uin != 0 && at_uid == self_uin {
+                        out.push_str("[@我]");
+                    } else {
+                        out.push_str(content.trim());
+                        if content.trim().is_empty() {
+                            out.push_str("[@]");
+                        }
+                    }
+                }
+            }
+            2 => out.push_str("[图片]"),
+            3 => out.push_str("[文件]"),
+            4 => out.push_str("[语音]"),
+            5 => out.push_str("[视频]"),
+            6 => out.push_str("[表情]"),
+            7 => out.push_str("[引用]"),
+            10 => out.push_str("[卡片]"),
+            11 => out.push_str("[表情]"),
+            16 => out.push_str("[转发]"),
+            _ => out.push_str("[消息]"),
+        }
+    }
+    out
+}
+
+/// QQ 内脚本事件帧 → 界面事件。
+fn convert(frame: &Value) -> Option<UiEvent> {
+    let kind = frame.get("type").and_then(Value::as_str).unwrap_or("");
+    match kind {
+        "message" => {
+            let msg = frame.get("message")?;
+            let chat_type = loose_i64(msg.get("chatType")).unwrap_or(1);
+            let group = chat_type == 2;
+            let id = if group {
+                loose_i64(msg.get("peerUin")).or_else(|| loose_i64(msg.get("peerUid")))
+            } else {
+                loose_i64(msg.get("senderUin")).or_else(|| loose_i64(msg.get("senderUid")))
+            }
+            .unwrap_or(0);
+            // 昵称优先：群名片 > 昵称 > QQ 号。纯数字不配当"名字"学走，
+            // 否则私聊会话会显示成「1234567 (1234567)」。
+            let from = msg
+                .get("sendMemberName")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| {
+                    msg.get("sendNickName")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                })
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| {
+                    msg.get("senderUin")
+                        .map(|v| v.to_string().trim_matches('"').to_string())
+                        .unwrap_or_else(|| "未知".into())
+                });
+            // 自己的 QQ 号：事件帧顶层是 self:{uin,uid}，消息体里也可能带 selfUin。
+            let self_id = loose_i64(msg.get("selfUin"))
+                .or_else(|| loose_i64(frame.get("selfUin")))
+                .or_else(|| frame.get("self").and_then(|s| loose_i64(s.get("uin"))))
+                .unwrap_or(0);
+            let text = msg
+                .get("elements")
+                .map(|els| elements_text(els, self_id))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "[无法解析的消息]".into());
+            let time = loose_i64(msg.get("msgTime"))
+                .map(fmt_time)
+                .unwrap_or_else(|| "--:--:--".into());
+            Some(UiEvent::Message {
+                time,
+                from,
+                text,
+                mtype: if group { "group" } else { "private" }.into(),
+                id,
+                uid: loose_i64(msg.get("senderUin")).or_else(|| loose_i64(msg.get("senderUid"))).unwrap_or(0),
+                self_id,
+            })
+        }
+        "hello" => None,
+        _ => {
+            let time = loose_i64(frame.get("time"))
+                .map(fmt_time)
+                .unwrap_or_else(|| "--:--:--".into());
+            // 按字符截断：字节级 truncate 切在半个汉字上会 panic，桥接线程直接死
+            let detail = clip(&frame.to_string(), 220);
+            Some(UiEvent::Event {
+                time,
+                kind: kind.to_string(),
+                detail,
+                target: loose_i64(frame.get("group_id"))
+                    .map(|g| ("group", g))
+                    .or_else(|| loose_i64(frame.get("user_id")).map(|u| ("private", u)))
+                    .or_else(|| loose_i64(frame.get("peerUin")).map(|u| ("private", u))),
+            })
+        }
+    }
+}
+
+async fn run(
+    qq_root: String,
+    launch_exe: String,
+    bootstrap_dll: String,
+    payload: String,
+    tx: Sender<UiEvent>,
+    waker: Waker,
+    mut cmd_rx: UnboundedReceiver<BridgeCmd>,
+) {
+    #[cfg(not(windows))]
+    {
+        let _ = (qq_root, launch_exe, bootstrap_dll, payload, cmd_rx);
+        Notifier { tx, waker }.send(UiEvent::Status("QQ 桥接目前仅支持 Windows".into()));
+        return;
+    }
+    #[cfg(windows)]
+    {
+        use tokio::net::windows::named_pipe::ServerOptions;
+        let note = Notifier { tx, waker };
+
+        let (exe, wrapper, version) = match inspect_qq(&qq_root) {
+            Ok(v) => v,
+            Err(e) => {
+                note.send(UiEvent::Status(format!("QQ 环境检查失败: {e}")));
+                return;
+            }
+        };
+        note.send(UiEvent::Status(format!("QQ {version} 检查通过，正在启动…")));
+
+        let pipe = format!(r"\\.\pipe\openqq-{}", random_hex(16));
+        let token = random_hex(32);
+        let config = json!({ "pipe": pipe, "token": token });
+        // 与上游 bootstrapInput 相同的注入入口脚本
+        let source = format!(
+            "(() => {{ const load = typeof require === 'function' ? require : process.getBuiltinModule?.('module')?.createRequire(process.execPath) ?? process.mainModule?.require.bind(process.mainModule); if (!load) throw new Error('QQ 没有可用 CommonJS 入口'); try {{ return load({}).startNative({}, globalThis.__openqq_exports); }} finally {{ delete globalThis.__openqq_exports; }} }})()",
+            serde_json::to_string(&payload).unwrap(),
+            serde_json::to_string(&config).unwrap(),
+        );
+
+        let server = match ServerOptions::new().first_pipe_instance(true).create(&pipe) {
+            Ok(s) => s,
+            Err(e) => {
+                note.send(UiEvent::Status(format!("创建命名管道失败: {e}")));
+                return;
+            }
+        };
+
+        // 启动注入器。stdin 必须保持打开：关闭会触发它的取消逻辑。
+        // CREATE_NO_WINDOW：注入器是控制台程序，不给它弹黑框。
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut child = match std::process::Command::new(&launch_exe)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(e) => {
+                note.send(UiEvent::Status(format!("启动注入器失败: {e}")));
+                return;
+            }
+        };
+        let mut stdin = child.stdin.take().expect("stdin");
+        let input = format!("{exe}\n{wrapper}\n{bootstrap_dll}\n{source}\n");
+        if std::io::Write::write_all(&mut stdin, input.as_bytes()).is_err() {
+            note.send(UiEvent::Status("写入注入器配置失败".into()));
+            reap(child);
+            return;
+        }
+        let stderr = child.stderr.take().expect("stderr");
+        note.send(UiEvent::Status("注入器已启动，等待 QQ 挂接…".into()));
+
+        // 注入器 stderr → 事件流
+        let (log_tx, mut log_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
+                if log_tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+
+        // 等待 QQ 内脚本连入（30 秒，与注入器一致）
+        let connected = tokio::time::timeout(Duration::from_secs(30), server.connect()).await;
+        let client = match connected {
+            Ok(Ok(())) => server,
+            Ok(Err(e)) => {
+                note.send(UiEvent::Status(format!("管道等待失败: {e}")));
+                let _ = std::io::Write::write_all(&mut stdin, b"x");
+                reap(child);
+                return;
+            }
+            Err(_) => {
+                note.send(UiEvent::Status("等待 QQ 挂接超时（30 秒）".into()));
+                let _ = std::io::Write::write_all(&mut stdin, b"x");
+                reap(child);
+                return;
+            }
+        };
+        // 为重连准备下一个管道实例
+        let next = ServerOptions::new().create(&pipe).ok();
+
+        let mut lines = BufReader::new(client).lines();
+
+        // hello 握手
+        let authed = loop {
+            match tokio::time::timeout(Duration::from_secs(10), lines.next_line()).await {
+                Ok(Ok(Some(line))) => {
+                    let Ok(v) = serde_json::from_str::<Value>(&line) else { continue; };
+                    if v.get("type").and_then(Value::as_str) == Some("hello")
+                        && v.get("token").and_then(Value::as_str) == Some(token.as_str())
+                    {
+                        note.send(UiEvent::Status(format!(
+                            "QQ 已挂接（pid {}）",
+                            v.get("pid").and_then(Value::as_i64).unwrap_or(0)
+                        )));
+                        break true;
+                    }
+                    note.send(UiEvent::Status("握手失败：token 不匹配".into()));
+                    break false;
+                }
+                _ => {
+                    note.send(UiEvent::Status("QQ 内脚本未完成握手".into()));
+                    break false;
+                }
+            }
+        };
+        if !authed {
+            let _ = std::io::Write::write_all(&mut stdin, b"x");
+            reap(child);
+            return;
+        }
+
+        // 主循环
+        loop {
+            tokio::select! {
+                line = lines.next_line() => {
+                    match line {
+                        Ok(Some(line)) => {
+                            let Ok(v) = serde_json::from_str::<Value>(&line) else { continue; };
+                            if v.get("type").and_then(Value::as_str) == Some("action_result") {
+                                // 动作是 fire-and-forget：失败必须显形，否则"发不出去"是无声的。
+                                let resp = v.get("response");
+                                let ok = resp.and_then(|r| r.get("status")).and_then(Value::as_str) == Some("ok");
+                                if !ok {
+                                    let msg = resp
+                                        .and_then(|r| r.get("message"))
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("未知原因");
+                                    note.send(UiEvent::Status(format!("QQ 发送失败: {msg}")));
+                                }
+                            } else if let Some(ev) = convert(&v) {
+                                note.send(ev);
+                            }
+                        }
+                        Ok(None) => {
+                            note.send(UiEvent::Status("QQ 连接已断开".into()));
+                            break;
+                        }
+                        Err(e) => {
+                            note.send(UiEvent::Status(format!("管道读取失败: {e}")));
+                            break;
+                        }
+                    }
+                }
+                log = log_rx.recv() => {
+                    if let Some(line) = log {
+                        // QQ NT 自身的 [XXX][INFO] 内部日志会刷屏（音频渲染等），只放行非日志行。
+                        let is_qq_log = line.contains("[INFO]")
+                            || line.contains("[WARN]")
+                            || line.contains("[ERROR]")
+                            || line.contains("[DEBUG]");
+                        if !is_qq_log {
+                            note.send(UiEvent::Event {
+                                time: "--:--:--".into(),
+                                kind: "native".into(),
+                                detail: line,
+                                target: None,
+                            });
+                        }
+                    }
+                }
+                cmd = cmd_rx.recv() => {
+                    match cmd {
+                        Some(BridgeCmd::Action { request }) => {
+                            let id = random_hex(16);
+                            let frame = json!({ "type": "action", "id": id, "request": request }).to_string() + "\n";
+                            if let Err(e) = lines.get_mut().write_all(frame.as_bytes()).await {
+                                note.send(UiEvent::Status(format!("动作发送失败: {e}")));
+                                break;
+                            }
+                        }
+                        Some(BridgeCmd::Shutdown) | None => {
+                            note.send(UiEvent::Status("桥接已停止".into()));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 收尾：取消注入器（写一个字节触发其取消逻辑），并收尸子进程，
+        // 反复挂接不再堆积僵尸进程。
+        let _ = std::io::Write::write_all(&mut stdin, b"x");
+        let _ = next; // 保持管道实例存活到此
+        reap(child);
+    }
+}
+
+/// 收尸注入器子进程：宽限 3 秒等它自己退出，没退就强杀回收。
+/// 不收尸的话反复点「挂接 QQ」会不断起子进程且从不 wait。
+fn reap(mut child: std::process::Child) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(3));
+        let _ = child.kill();
+        let _ = child.wait();
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn loose_i64_接受数字与字符串() {
+        assert_eq!(loose_i64(Some(&json!(123))), Some(123));
+        assert_eq!(loose_i64(Some(&json!("123"))), Some(123));
+        assert_eq!(loose_i64(Some(&json!(" 456 "))), Some(456));
+        assert_eq!(loose_i64(Some(&json!(12.0))), Some(12));
+        assert_eq!(loose_i64(Some(&json!("abc"))), None);
+        assert_eq!(loose_i64(None), None);
+    }
+
+    #[test]
+    fn elements_text_标注艾特自己() {
+        let els = json!([{"elementType":1,"textElement":{"content":"@猫猫","atType":2,"atUid":"999"}}]);
+        assert_eq!(elements_text(&els, 999), "[@我]");
+        let els = json!([{"elementType":1,"textElement":{"content":"@全体成员","atType":1}}]);
+        assert_eq!(elements_text(&els, 999), "[@全体]");
+        let els = json!([{"elementType":1,"textElement":{"content":"你好","atType":0}}]);
+        assert_eq!(elements_text(&els, 999), "你好");
+    }
+
+    #[test]
+    fn convert_群号字符串也认() {
+        let frame = json!({"type":"message","self":{"uin":"999"},"message":{
+            "chatType":"2","peerUin":"20002","senderUin":"10001","msgTime":"1700000000",
+            "elements":[{"elementType":1,"textElement":{"content":"hi","atType":0}}]}});
+        match convert(&frame) {
+            Some(UiEvent::Message { id, mtype, self_id, .. }) => {
+                assert_eq!(id, 20002);
+                assert_eq!(mtype, "group");
+                assert_eq!(self_id, 999);
+            }
+            other => panic!("应当解析成消息，得到 {other:?}"),
+        }
+    }
+
+    #[test]
+    fn convert_优先昵称而不是账号() {
+        let frame = json!({"type":"message","self":{"uin":"999"},"message":{
+            "chatType":"1","senderUin":"10001","sendNickName":"小明","msgTime":"1700000000",
+            "elements":[{"elementType":1,"textElement":{"content":"hi","atType":0}}]}});
+        match convert(&frame) {
+            Some(UiEvent::Message { from, mtype, id, .. }) => {
+                assert_eq!(from, "小明");
+                assert_eq!(mtype, "private");
+                assert_eq!(id, 10001);
+            }
+            other => panic!("应当解析成消息，得到 {other:?}"),
+        }
+    }
+
+    #[test]
+    fn convert_中文事件帧截断不panic() {
+        let frame = json!({"type":"notice.group_increase","time":"1700000000",
+            "group_id":"20002","user_id":"10001",
+            "note": "新增成员张三进入群聊".repeat(30)});
+        for _ in 0..30 {
+            let _ = convert(&frame); // 不 panic 即通过
+        }
+    }
+}
