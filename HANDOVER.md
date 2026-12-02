@@ -104,17 +104,38 @@ opt-level = 3
 powershell -File packaging\build-release.ps1 -Version 0.1.0
 ```
 
-产出在 `dist/`：`OpenQQ-rs-<v>-win64-portable.zip`（≈3.3MB）、`OpenQQ-rs-Setup-<v>.exe`（≈8.2MB）、`SHA256SUMS.txt`。
+产出在 `dist/`：`OpenQQ-rs-<v>-win64-portable.zip`（≈3.3MB）、`OpenQQ-rs-Setup-<v>.exe`（≈12.4MB）、`SHA256SUMS.txt`。
 
-**安装器为什么自己写**（`packaging/installer/`，无第三方依赖）：机器上没有 Inno Setup / NSIS；更关键的是
-本程序把配置写在 exe 旁，装到 `Program Files` 会被 UAC 虚拟化，用户改设置永远存不上。所以安装器：
+**安装器为什么自己写**（`packaging/installer/`）：机器上没有 Inno Setup / NSIS；更关键的是
+本程序把配置写在 exe 旁，装到 `Program Files` 会被 UAC 虚拟化，用户改设置永远存不上。
 
-- 默认装 `%LOCALAPPDATA%\Programs\OpenQQ-rs`，**不需要管理员权限**
+界面**复用主程序的 cpui**（`[patch.crates-io]` 指向 `vendor/`，和本体同一份渲染器与主题），
+所以安装器的观感、字体、圆角、动效与本体一致，不是系统 MessageBox 那种弹窗。
+
+结构（两个 bin + 共享 lib）：
+
+| 文件 | 作用 |
+|---|---|
+| `src/lib.rs` / `ops.rs` | 安装/卸载步骤、目录校验（盘根/系统目录/用户目录拒绝，Program Files 警告） |
+| `src/shell.rs` | 已知文件夹（`SHGetKnownFolderPath`）、快捷方式、卸载注册表项、PS 调用 |
+| `src/ui_kit.rs` | 与本体一致的视觉组件（顶栏、卡片、0.26s easeOutCubic 上浮） |
+| `src/bin/setup.rs` | 安装向导：位置 + 浏览文件夹 + 三个勾选 + 进度 + 完成 |
+| `src/bin/uninstaller.rs` | 卸载器：独立小程序 2.2MB（不再是复制整个安装包） |
+
+要点：
+
 - 载荷用 `build.rs` 生成 `include_bytes!` 表嵌进 exe，单文件、无需解压器
-- 开始菜单快捷方式 / 卸载注册表项都通过 `powershell -EncodedCommand` 调 COM，避开 C++ 写 `IShellLink`
-- 覆盖安装时**不覆盖**已有 `settings.json` / `plugins.json`
-- 卸载器 = 自身副本（`uninstall.exe`），靠文件名或 `--uninstall` 识别；自删用 PowerShell 延时脚本
-  （**别改回 `cmd /c ping`**：本机安全策略会拦 cmd，导致目录残留）
+- **构建顺序不能反**：先 `--bin openqq-rs-uninstaller`，再 `--bin openqq-rs-setup` ——
+  安装器在构建期把卸载器 exe 嵌进去；没编出来就退化成「复制安装器自身」
+- `build.rs` 自己去找 Windows SDK 的 `rc.exe`（v0.1.0 直接依赖 PATH，没开 VS DevShell 时
+  静默失败，发布出去的包没有图标也没有版本信息）
+- **卸载只删已知文件**（`ops::BUNDLED`）再删空目录，绝不 `Remove-Item -Recurse` 整个目录 ——
+  安装位置是用户选的，万一选到桌面或盘根，递归删就是灾难
+- 覆盖安装**不覆盖**已有 `settings.json` / `plugins.json`
+- 自删用 PowerShell 轮询进程是否退出（**别改回 `cmd /c ping` 或 `Start-Sleep` 猜时长**：
+  前者被安全策略拦，后者窗口开久一点就删不掉）
+- 界面布局：按钮放在内容末尾而不是固定底栏 —— 固定底栏那次因为窗口高度写死、
+  内容一高就把按钮挤出可视区
 
 参数：`--silent` 静默、`--dir <路径>` 指定目录、`--desktop` 加桌面图标、`--no-launch` 装完不启动、
 `--uninstall` 卸载、`--keep-config` 卸载时保留配置。

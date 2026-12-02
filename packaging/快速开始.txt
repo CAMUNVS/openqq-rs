@@ -9,8 +9,12 @@ A. 免安装：把整个文件夹解压到任意位置，双击 openqq-rs.exe。
    配置写在 exe 旁边的 settings.json，所以别放到 C:\Program Files 这类只读目录。
 
 B. 安装版：运行 OpenQQ-rs-Setup-x.x.x.exe。
-   默认装到 %LOCALAPPDATA%\Programs\OpenQQ-rs（当前用户可写，不需要管理员权限），
-   自动创建开始菜单快捷方式；卸载用目录里的 uninstall.exe，或在「应用和功能」里找 OpenQQ-rs。
+   图形向导里可以改安装位置（点「浏览…」选文件夹），也可以勾选要不要创建开始菜单 /
+   桌面快捷方式。默认装到 %LOCALAPPDATA%\Programs\OpenQQ-rs（当前用户可写，
+   不需要管理员权限）。卸载用目录里的 uninstall.exe，或在「应用和功能」里找 OpenQQ-rs。
+
+   注意：装到 C:\Program Files 这类系统目录，程序会因为没有写权限而存不上设置；
+   向导会提示，但不会拦你。
 
 二、第一次用
 ------------

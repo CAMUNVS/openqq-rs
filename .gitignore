@@ -27,3 +27,6 @@ OPEN-SOURCE-CHECKLIST.md
 packaging/installer/target
 # 例外：随包分发的说明文档要入库（上面 *.txt 会误伤）
 !packaging/*.txt
+
+# 本地调试脚本与截图，不入库
+/.tmp/

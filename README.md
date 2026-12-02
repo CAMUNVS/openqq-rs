@@ -22,10 +22,10 @@
 
 | 文件 | 适合 | 说明 |
 |---|---|---|
-| `OpenQQ-rs-Setup-x.y.z.exe` | 装完就用 | 装到 `%LOCALAPPDATA%\Programs\OpenQQ-rs`，自动建开始菜单快捷方式，可在「应用和功能」里卸载 |
+| `OpenQQ-rs-Setup-x.y.z.exe` | 装完就用 | 图形向导，可自选安装位置（支持浏览文件夹）、可选开始菜单 / 桌面快捷方式；可在「应用和功能」里卸载 |
 | `OpenQQ-rs-x.y.z-win64-portable.zip` | 随身带 / 不想装 | 解压即用，配置写在 exe 旁边的 `settings.json` |
 
-安装版**刻意不装到 `Program Files`**：本程序把配置写在 exe 旁边，装到系统目录会因 UAC 文件虚拟化导致「保存设置失败」。所以选当前用户可写目录，也确实不需要管理员权限。
+安装版默认装到 `%LOCALAPPDATA%\Programs\OpenQQ-rs`，**刻意不装到 `Program Files`**：本程序把配置写在 exe 旁边，装到系统目录会因 UAC 文件虚拟化导致「保存设置失败」。安装器允许你自己改位置，但选到系统目录时会先给出提示。
 
 安装包没有做代码签名，首次运行时 Windows 可能弹 SmartScreen 提示（选「更多信息 → 仍要运行」）。
 

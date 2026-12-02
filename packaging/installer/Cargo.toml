@@ -1,18 +1,41 @@
 [package]
 name = "openqq-rs-setup"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "OpenQQ-rs 安装 / 卸载程序"
 build = "build.rs"
 
+# 共享逻辑（安装步骤、快捷方式、路径解析）编成 lib，安装器与卸载器两个 bin 共用
+[lib]
+name = "setup_core"
+path = "src/lib.rs"
+
 [[bin]]
 name = "openqq-rs-setup"
-path = "src/main.rs"
+path = "src/bin/setup.rs"
 
-# 独立构建目录，不依赖主工程
+# 卸载器是独立的小程序：不带载荷。安装时由 setup 写出，装完只占几百 KB，
+# 而不是把整个安装包复制一份到安装目录（v0.1.0 那个 8.5MB 的 uninstall.exe）。
+[[bin]]
+name = "openqq-rs-uninstaller"
+path = "src/bin/uninstaller.rs"
+
+# 独立 workspace：不继承主工程配置，安装器要的是最小体积
 [workspace]
 
-# 安装器本身要小：体积压到最低，LTO + strip
+[dependencies]
+# 和本体同一套即时模式界面 + 同一份本地补丁，保证视觉与交互完全一致
+cpui = "0.1.2"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+] }
+
+[patch.crates-io]
+cpui = { path = "../../vendor/cpui" }
+cpui-render = { path = "../../vendor/cpui-render" }
+
 [profile.release]
 opt-level = "z"
 lto = true
