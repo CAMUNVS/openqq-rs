@@ -1,0 +1,9 @@
+* text=auto eol=lf
+
+# 二进制资源，别做行尾转换
+*.png binary
+*.ico binary
+*.rgba binary
+*.dll binary
+*.exe binary
+*.res binary
