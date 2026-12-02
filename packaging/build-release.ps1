@@ -13,9 +13,17 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
 # ---- 环境：把 rc.exe 拉进 PATH，否则 exe 会静默没有图标 ----
-$kits = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Directory -ErrorAction SilentlyContinue |
-    Sort-Object Name -Descending | Select-Object -First 1
-if ($kits) { $env:PATH = (Join-Path $kits.FullName "x64") + ";" + $env:PATH }
+# 只认名字是版本号的目录：bin 下面还有 x64 / x86 这种目录，按字符串降序会把
+# "x64" 排到 10.0.xxxx 前面，拼出来是个不存在的路径（这个坑踩过一次）。
+$kitsRoot = "C:\Program Files (x86)\Windows Kits\10\bin"
+$kits = Get-ChildItem $kitsRoot -Directory -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -match '^\d+\.\d+' } |
+    Sort-Object { [version]($_.Name -replace '[^\d.].*$', '') } -Descending |
+    Select-Object -First 1
+if ($kits) {
+    $env:PATH = (Join-Path $kits.FullName "x64") + ";" + $env:PATH
+    Write-Host "      rc.exe 取自 $($kits.Name)"
+}
 
 $cargo = Join-Path $env:USERPROFILE ".cargo\bin\cargo.exe"
 if (-not (Test-Path $cargo)) { throw "找不到 cargo：$cargo" }
@@ -38,16 +46,23 @@ Copy-Item "target\release\native" $pkg -Recurse
 Copy-Item "settings.example.json", "README.md", "LICENSE", "NOTICE" $pkg
 Copy-Item "packaging\快速开始.txt" $pkg
 
-# ---- 3. 编译安装器（载荷在编译期 include_bytes 进去） ----
-Write-Host "[3/4] 编译安装器"
+# ---- 3. 编译安装器：先卸载器、再安装器 ----
+# 顺序不能反：安装器在构建期把卸载器 exe 读进二进制里（include_bytes!），
+# 卸载器还没编出来就只能退化成「复制安装器自身」那个 8MB 的大块头。
+Write-Host "[3/5] 编译卸载器"
 Push-Location "packaging\installer"
-& $cargo build --release
+& $cargo build --release --bin openqq-rs-uninstaller
 $code = $LASTEXITCODE
+if ($code -eq 0) {
+    Write-Host "[4/5] 编译安装器（嵌入载荷与卸载器）"
+    & $cargo build --release --bin openqq-rs-setup
+    $code = $LASTEXITCODE
+}
 Pop-Location
 if ($code -ne 0) { throw "安装器编译失败" }
 
 # ---- 4. 出包 ----
-Write-Host "[4/4] 打 zip + 收安装包 + 校验和"
+Write-Host "[5/5] 打 zip + 收安装包 + 校验和"
 $stage = Join-Path $dist "OpenQQ-rs-$Version-win64"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Path $stage -Force | Out-Null

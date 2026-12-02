@@ -1,39 +1,75 @@
-// 嵌入 exe 图标：用 rc.exe 编译 app.rc 并把 .res 交给链接器。
-// rc.exe 随 VS BuildTools 提供（构建走 VsDevCmd 环境）；找不到时跳过，不影响编译。
+// 嵌入 exe 资源：图标（app.rc）+ 版本信息（构建期生成）。
+//
+// 两个坑都踩过：
+// 1. 原来直接 `Command::new("rc.exe")`，靠 PATH 里有没有 —— 在没打开 VS 开发者
+//    命令提示符的机器上必然失败，而失败只打一条 warning 就跳过，于是发布出去的
+//    exe 没图标、属性页一片空白。现在自己去 Windows SDK 目录里找。
+// 2. 版本信息原来根本没有。资源管理器里看不到版本、产品名，SmartScreen 和
+//    「应用和功能」也没法好好显示。现在从 CARGO_PKG_VERSION 生成 VERSIONINFO。
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const COMPANY: &str = "CAMUNVS";
+const PRODUCT: &str = "OpenQQ-rs";
+
 fn main() {
     println!("cargo:rerun-if-changed=app.rc");
     println!("cargo:rerun-if-changed=assets/app.ico");
-    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    let res = out.join("app.res");
-    let ok = std::process::Command::new("rc.exe")
-        .args(["/nologo", "/fo"])
-        .arg(&res)
-        .arg("app.rc")
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if ok {
-        println!("cargo:rustc-link-arg-bins={}", res.display());
-    } else {
-        println!("cargo:warning=rc.exe 不可用，跳过 exe 图标嵌入（窗口图标不受影响）");
+    println!("cargo:rerun-if-changed=build.rs");
+
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".into());
+
+    let rc_exe = find_rc();
+    if rc_exe.is_none() {
+        println!(
+            "cargo:warning=找不到 rc.exe（Windows SDK），exe 将没有图标和版本信息。\
+             装 Windows SDK，或在 VS 开发者命令提示符里构建。"
+        );
     }
 
-    // 把注入器资源拷到产物旁的 native/：发布时拷走 target/debug 整个目录即可运行。
+    if let Some(rc) = rc_exe.as_ref() {
+        // 图标：直接编 app.rc
+        let icon_res = out.join("app.res");
+        if compile(rc, Path::new("app.rc"), &icon_res) {
+            println!("cargo:rustc-link-arg-bins={}", icon_res.display());
+        } else {
+            println!("cargo:warning=rc.exe 编译 app.rc 失败，exe 没有图标");
+        }
+
+        // 版本信息：写一份 .rc 再编
+        let ver_rc = out.join("version.rc");
+        let mut body = String::from("#pragma code_page(65001)\n");
+        let _ = write!(body, "{}", versioninfo(&version));
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice(body.as_bytes());
+        std::fs::write(&ver_rc, bytes).unwrap();
+        let ver_res = out.join("version.res");
+        if compile(rc, &ver_rc, &ver_res) {
+            println!("cargo:rustc-link-arg-bins={}", ver_res.display());
+        } else {
+            println!("cargo:warning=rc.exe 编译版本信息失败");
+        }
+    }
+
+    // 把注入器资源拷到产物旁的 native/：发布时拷走 target/release 整个目录即可运行。
     // 路径在运行期解析（见 src/util.rs 的 native_paths），不烧编译期源码路径。
     // 找产物目录别数层级：cargo 版本间 build/ 下层级布局会变，
-    // 认"放着 openqq-rs.exe 或名字等于 PROFILE 的那个祖先目录"才稳。
-    let src = std::path::Path::new("third_party/openqq-native");
-    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    // 认「放着 openqq-rs.exe 或名字等于 PROFILE 的那个祖先目录」才稳。
+    let src = Path::new("third_party/openqq-native");
     let profile = std::env::var("PROFILE").unwrap_or_default();
     let target_dir = out
         .ancestors()
-        .find(|a| a.join("openqq-rs.exe").exists() || a.file_name().and_then(|n| n.to_str()) == Some(profile.as_str()));
+        .find(|a| {
+            a.join("openqq-rs.exe").exists()
+                || a.file_name().and_then(|n| n.to_str()) == Some(profile.as_str())
+        });
     if let Some(profile_dir) = target_dir {
         let dst = profile_dir.join("native");
         let _ = std::fs::create_dir_all(dst.join("bin"));
-        for f in ["session.cjs"] {
-            let _ = std::fs::copy(src.join(f), dst.join(f));
-        }
+        let _ = std::fs::copy(src.join("session.cjs"), dst.join("session.cjs"));
         for f in ["openqq-launch.exe", "openqq-bootstrap.dll"] {
             let _ = std::fs::copy(src.join("bin").join(f), dst.join("bin").join(f));
         }
@@ -43,4 +79,92 @@ fn main() {
     println!("cargo:rerun-if-changed=third_party/openqq-native/session.cjs");
     println!("cargo:rerun-if-changed=third_party/openqq-native/bin/openqq-launch.exe");
     println!("cargo:rerun-if-changed=third_party/openqq-native/bin/openqq-bootstrap.dll");
+}
+
+fn compile(rc: &Path, input: &Path, output: &Path) -> bool {
+    Command::new(rc)
+        .args(["/nologo", "/c", "65001", "/fo"])
+        .arg(output)
+        .arg(input)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+/// VERSIONINFO：资源管理器「属性 → 详细信息」里显示的那些字段
+fn versioninfo(version: &str) -> String {
+    let parts: Vec<u16> = version
+        .split(['.', '-', '+'])
+        .filter_map(|p| p.parse::<u16>().ok())
+        .collect();
+    let v4 = format!(
+        "{},{},{},{}",
+        parts.first().copied().unwrap_or(0),
+        parts.get(1).copied().unwrap_or(0),
+        parts.get(2).copied().unwrap_or(0),
+        parts.get(3).copied().unwrap_or(0)
+    );
+    format!(
+        r#"1 VERSIONINFO
+FILEVERSION {v4}
+PRODUCTVERSION {v4}
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404B0"
+        BEGIN
+            VALUE "CompanyName", "{COMPANY}"
+            VALUE "FileDescription", "{PRODUCT}"
+            VALUE "FileVersion", "{version}"
+            VALUE "InternalName", "openqq-rs"
+            VALUE "LegalCopyright", "AGPL-3.0-or-later. QQ NT injection layer (c) feijx3/OpenQQ contributors."
+            VALUE "OriginalFilename", "openqq-rs.exe"
+            VALUE "ProductName", "{PRODUCT}"
+            VALUE "ProductVersion", "{version}"
+            VALUE "Comments", "非官方 Rust 重写，与上游无隶属关系"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x804, 1200
+    END
+END
+"#
+    )
+}
+
+/// 在 Windows SDK 的各个版本目录里找 x64 的 rc.exe。
+/// 只认名字是版本号的子目录 —— `bin` 下面还有 `x64` / `x86` 这种目录，
+/// 按字符串排序会把它们排到最前面，挑出个不存在的路径。
+fn find_rc() -> Option<PathBuf> {
+    let mut best: Option<(Vec<u32>, PathBuf)> = None;
+    for key in ["ProgramFiles(x86)", "ProgramFiles"] {
+        let Ok(pf) = std::env::var(key) else { continue };
+        let root = Path::new(&pf).join(r"Windows Kits\10\bin");
+        let Ok(rd) = std::fs::read_dir(&root) else { continue };
+        for entry in rd.flatten() {
+            let ver: Vec<u32> = entry
+                .file_name()
+                .to_string_lossy()
+                .split('.')
+                .filter_map(|p| p.parse::<u32>().ok())
+                .collect();
+            if ver.len() < 2 {
+                continue; // 不是版本号目录
+            }
+            let candidate = entry.path().join("x64").join("rc.exe");
+            if !candidate.is_file() {
+                continue;
+            }
+            if best.as_ref().is_none_or(|(b, _)| &ver > b) {
+                best = Some((ver, candidate));
+            }
+        }
+    }
+    best.map(|(_, p)| p)
 }
