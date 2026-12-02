@@ -262,13 +262,14 @@ node tools\mock-llm.cjs      # HTTP 18081，OpenAI 兼容，用来验证大模�
 
 ## 10. 开源状态（2026-12-02）
 
-已就绪：`LICENSE`（AGPL-3.0 官方全文）、`NOTICE`（上游署名 + Apache-2.0 修改声明）、`README.md`（含免责声明）、`.gitignore`、`settings.example.json`。整仓 AGPL-3.0-or-later（因 `third_party/openqq-native` 同协议，理由在清单 G 节）。
+已就绪：`LICENSE`（AGPL-3.0 官方全文）、`NOTICE`（上游署名 + 非官方声明 + Apache-2.0 修改声明）、`README.md`（首屏声明非官方重写与上游已清空的事实）、`.gitignore`、`.gitattributes`、`settings.example.json`、
+`third_party/openqq-native/UPSTREAM.md`（来源快照与改动登记表）。
+整仓 AGPL-3.0-or-later（因 `third_party/openqq-native` 同协议，理由在清单 G 节）。
 
-发布前**仅剩 3 件**：
+**已发布**：https://github.com/CAMUNVS/openqq-rs （10 个模块化 commit，默认分支 `main`）。
+旧 DeepSeek Key 已吊销，本地 `settings.json` 里也已清空。
 
-1. **去 DeepSeek 控制台吊销旧 Key**（曾明文存在 `settings.json`，文件本身已 gitignore）。吊销后在设置页填新 Key。
-2. 发消息真机验收：QQ 登录 → 群里 @机器人 → 消息真的进群（收消息已验通）。
-3. 推送仓库：本机无 git 命令，装 git 后按清单 F 段提交推送（远程 `github.com/CAMUNVS/openqq-rs`），或直接打 zip 发布。
+发布后仍剩 1 件：**真机发消息验收**——QQ 登录 → 群里 @机器人 → 消息真的进群（收消息已验通）。
 
 ---
 
