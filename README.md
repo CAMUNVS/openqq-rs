@@ -1,0 +1,117 @@
+# OpenQQ-rs
+
+> **非官方重写（unofficial rewrite）**
+>
+> 本项目是 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ) 的 Rust 重实现，由第三方维护，
+> **与上游作者没有隶属、合作或背书关系**。名字里的 "OpenQQ" 仅用于说明来源。
+>
+> 上游于 2026-11-30 清空了仓库源码；本项目的 `third_party/openqq-native/` 取自清空前的快照
+> （14 个文件原样拷贝、未修改），来源与版本见
+> [UPSTREAM.md](third_party/openqq-native/UPSTREAM.md)。
+>
+> 因为包含上游 AGPL-3.0 代码，**整仓（含本项目新写的 Rust 代码）按 AGPL-3.0-or-later 发布**，
+> 著作权归属不因重写而转移。详见 [NOTICE](NOTICE)。
+
+用 Rust 重写的 QQ 机器人桌面客户端。替代上游 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ) 的 WebUI：
+**原生单进程**——C++ 注入 QQ NT → 命名管道 → Rust 宿主（OneBot v11）→ CPU 光栅界面直接画在窗口里，
+不带浏览器、不带 Node 运行时（注入层脚本除外）。
+
+## 它是什么 / 不是什么
+
+- ✅ 本地客户端桥接：在你自己登录的 QQ NT 客户端上注入收发通道
+- ✅ 兼容 OneBot v11 正向 WebSocket（NapCat / LLOneBot 等可直接连）
+- ❌ 不是协议破解，不碰服务器，只和本机 QQ 客户端交互
+- ⚠️ 仅 Windows（注入层 + 帧节奏锁定都绑 Win32）
+
+## 特性
+
+- 六页界面：消息 / 事件流 / 插件 / 人格 / 连接 / 设置
+- 60Hz 帧节奏锁定：动效按真实时间推进，帧步距稳定 17~18ms（`sw-after.txt`）
+- 人格 + 大模型：人格提示词直接作 system prompt，OpenAI 兼容接口（DeepSeek 等）
+- 插件流水线：关键词自动回复 / 入群欢迎 / 消息统计，JSON 持久化
+- 会话多时会话条横向滚动，不撑爆窗口
+
+## 快速开始
+
+环境：Rust 1.85+（edition 2024）、VS 2022 BuildTools（MSVC + rc.exe）。
+
+**构建必须走 VsDevCmd**——普通 PowerShell 里 `rc.exe` 不在 PATH，构建会静默降级成没图标的 exe：
+
+```powershell
+cmd /c "`"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat`" -arch=amd64 -host_arch=amd64 >nul 2>&1 && cargo build"
+```
+
+产物 `target\debug\openqq-rs.exe`，**整个 `target\debug` 目录拷到任意位置都能跑**
+（配置写 exe 旁的 `settings.json` / `plugins.json`，注入器资源在 `native\`，构建时自动拷贝）。
+
+首次使用：复制 `settings.example.json` 为 `settings.json`，填入你的大模型 API Key。
+
+## 两种连接方式
+
+1. **OneBot v11 正向 WebSocket**（推荐先玩这个）：设置页填 `ws://127.0.0.1:8080` 之类的地址点连接。
+   没跑 OneBot 服务时会报 `os error 10061`（端口没人监听），不影响 QQ 桥接通道。
+2. **QQ 桥接**：设置页填 QQ 安装目录，**完全退出 QQ** 后点「挂接 QQ」，由本程序拉起并注入。
+   程序重启后管道失效，需重新挂接（重新走一遍退出 QQ 流程）。
+
+## 配置（settings.json）
+
+| 字段 | 说明 |
+|---|---|
+| `persona_name` | 人格名，也是群聊点名触发的关键词（为空时不会触发自动回复） |
+| `persona_prompt` | 人格提示词全文，作 system prompt |
+| `llm_base` / `llm_key` / `llm_model` | OpenAI 兼容端点、Key、模型名 |
+| `custom_presets` | `[{name, prompt}]` 自定义人格预设 |
+
+## 本地联调（不碰真 QQ、不花真钱）
+
+```powershell
+npm i ws                      # mock-onebot 依赖（只需一次）
+node tools\mock-onebot.cjs    # OneBot v11 mock，ws://127.0.0.1:18080
+node tools\mock-llm.cjs       # OpenAI 兼容 mock，http://127.0.0.1:18081/v1
+```
+
+起 mock 后，在设置页把 WS 地址填 `ws://127.0.0.1:18080` 连接，发消息会在 1s 后收到「收到：…」；
+大模型链路填 Base `http://127.0.0.1:18081/v1`、Key 随意，事件流里能看到 `llm.request` → `llm.reply`。
+`tools/test-*.ps1` 是 GUI 自动化模板（点击 / 滚动 / 截图 / 读帧率探针），路径按脚本自身位置推导。
+
+## 已知限制
+
+- 大模型回复是**单轮**，没有历史上下文，机器人不记事
+- 只能发纯文本；图片/语音收到时显示 `[图片]` `[语音]` 占位
+- `ureq` 不读系统代理，连 OpenAI 等境外接口需要自备中转地址
+- 时间显示固定按北京时间（UTC+8）
+- 入群欢迎目前仅 OneBot WS 通道触发，QQ 桥接未映射入群事件
+- QQ 桥接不自动重连：QQ 崩了 / 重登后需手动重新挂接（QQ 内 shim 断线即销毁，自动重试无意义）
+- QQ 升级可能使注入层失效（当前验证版本 9.9.38-54985）
+- 事件流 / 消息各留最近 2000 条
+
+## FAQ
+
+- **exe 没图标？** 构建没走 VsDevCmd，`rc.exe` 不可用。见上文构建命令。
+- **时间差 8 小时？** 界面按北京时间显示。
+- **为什么没有 Linux 版？** 注入层与帧节奏锁定都只针对 Win32。
+
+## 调试开关
+
+| 环境变量 | 作用 |
+|---|---|
+| `OPENQQ_FPS=1/2` | 帧率探针，写 `frames.log` |
+| `OPENQQ_TRACE=1` | cpui 分阶段计时，写 `cpui-trace.log` |
+| `OPENQQ_WS_URL` / `OPENQQ_WS_TOKEN` | 启动即自动连接 |
+| `OPENQQ_PAGE` | 启动页 |
+| `OPENQQ_HOME` / `OPENQQ_NATIVE_DIR` | 覆盖配置目录 / 注入器资源目录 |
+
+`Cargo.toml` 里 `[profile.dev] opt-level = 2` **不要删**：cpui 是 CPU 光栅逐像素绘制，
+debug 不优化时每帧 30ms+，60Hz 帧节奏直接崩，观感是"动效掉帧"。
+
+## 免责声明
+
+本项目通过注入方式与 QQ NT 客户端交互，可能违反《QQ 软件许可及服务协议》，
+账号存在被限制或封禁的风险。仅供学习研究，请勿用于商业用途或大规模部署。
+
+## 许可证与致谢
+
+AGPL-3.0-or-later（见 LICENSE）。第三方代码与修改声明见 [NOTICE](NOTICE)。
+
+- [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ)：QQ NT 注入层（AGPL-3.0-or-later）
+- [cpui](https://crates.io/crates/cpui) / cpui-render：CPU 光栅 UI 框架（Apache-2.0，本地补丁见 NOTICE）

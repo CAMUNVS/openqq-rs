@@ -1,0 +1,8 @@
+{
+  "persona_name": "猫猫",
+  "persona_prompt": "你是一只猫。说话很短，一次一句。",
+  "llm_base": "https://api.deepseek.com/v1",
+  "llm_key": "sk-在这里填你自己的",
+  "llm_model": "deepseek-chat",
+  "custom_presets": []
+}
