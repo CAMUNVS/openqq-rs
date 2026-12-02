@@ -16,6 +16,25 @@
 **原生单进程**——C++ 注入 QQ NT → 命名管道 → Rust 宿主（OneBot v11）→ CPU 光栅界面直接画在窗口里，
 不带浏览器、不带 Node 运行时（注入层脚本除外）。
 
+## 下载
+
+最新版在 [Releases](https://github.com/CAMUNVS/openqq-rs/releases)：
+
+| 文件 | 适合 | 说明 |
+|---|---|---|
+| `OpenQQ-rs-Setup-x.y.z.exe` | 装完就用 | 装到 `%LOCALAPPDATA%\Programs\OpenQQ-rs`，自动建开始菜单快捷方式，可在「应用和功能」里卸载 |
+| `OpenQQ-rs-x.y.z-win64-portable.zip` | 随身带 / 不想装 | 解压即用，配置写在 exe 旁边的 `settings.json` |
+
+安装版**刻意不装到 `Program Files`**：本程序把配置写在 exe 旁边，装到系统目录会因 UAC 文件虚拟化导致「保存设置失败」。所以选当前用户可写目录，也确实不需要管理员权限。
+
+安装包没有做代码签名，首次运行时 Windows 可能弹 SmartScreen 提示（选「更多信息 → 仍要运行」）。
+
+自己出包：
+
+```powershell
+powershell -File packaging\build-release.ps1 -Version 0.1.0
+```
+
 ## 它是什么 / 不是什么
 
 - ✅ 本地客户端桥接：在你自己登录的 QQ NT 客户端上注入收发通道

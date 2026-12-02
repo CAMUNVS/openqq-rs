@@ -1,0 +1,21 @@
+[package]
+name = "openqq-rs-setup"
+version = "0.1.0"
+edition = "2024"
+description = "OpenQQ-rs 安装 / 卸载程序"
+build = "build.rs"
+
+[[bin]]
+name = "openqq-rs-setup"
+path = "src/main.rs"
+
+# 独立构建目录，不依赖主工程
+[workspace]
+
+# 安装器本身要小：体积压到最低，LTO + strip
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

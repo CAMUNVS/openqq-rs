@@ -57,6 +57,7 @@
 | `third_party/openqq-native` | — | 上游注入层：`launch.cpp` / `bootstrap.cpp` / `session.cjs` / `actions.cjs` 等 |
 | `assets/` | — | `app.ico`、`icon-256.rgba`（窗口图标） |
 | `tools/` | — | mock 服务与 GUI 测试脚本 |
+| `packaging/` | — | 出包：`build-release.ps1` 一把出 zip + 安装包；`installer/` 是安装器源码；`快速开始.txt` 随包分发 |
 
 `main.rs` 体量偏大，是刻意的：cpui 是即时模式 UI，页面函数直接读写 `&mut self`，拆模块反而要到处传状态。若要重构，优先抽「插件页 / 人格页 / 设置页」到 `src/ui/`（纯界面，不碰跨模块状态）。
 
@@ -96,6 +97,30 @@ opt-level = 3
 ### 3.3 运行与配置
 
 直接双击 exe。配置写 **exe 旁**的 `settings.json` / `plugins.json`（可用 `OPENQQ_HOME` 改目录），首次使用复制 `settings.example.json` 并填自己的 Key。
+
+### 3.4 打包与分发
+
+```powershell
+powershell -File packaging\build-release.ps1 -Version 0.1.0
+```
+
+产出在 `dist/`：`OpenQQ-rs-<v>-win64-portable.zip`（≈3.3MB）、`OpenQQ-rs-Setup-<v>.exe`（≈8.2MB）、`SHA256SUMS.txt`。
+
+**安装器为什么自己写**（`packaging/installer/`，无第三方依赖）：机器上没有 Inno Setup / NSIS；更关键的是
+本程序把配置写在 exe 旁，装到 `Program Files` 会被 UAC 虚拟化，用户改设置永远存不上。所以安装器：
+
+- 默认装 `%LOCALAPPDATA%\Programs\OpenQQ-rs`，**不需要管理员权限**
+- 载荷用 `build.rs` 生成 `include_bytes!` 表嵌进 exe，单文件、无需解压器
+- 开始菜单快捷方式 / 卸载注册表项都通过 `powershell -EncodedCommand` 调 COM，避开 C++ 写 `IShellLink`
+- 覆盖安装时**不覆盖**已有 `settings.json` / `plugins.json`
+- 卸载器 = 自身副本（`uninstall.exe`），靠文件名或 `--uninstall` 识别；自删用 PowerShell 延时脚本
+  （**别改回 `cmd /c ping`**：本机安全策略会拦 cmd，导致目录残留）
+
+参数：`--silent` 静默、`--dir <路径>` 指定目录、`--desktop` 加桌面图标、`--no-launch` 装完不启动、
+`--uninstall` 卸载、`--keep-config` 卸载时保留配置。
+
+**注意**：`packaging/*.txt` 被 `.gitignore` 的 `*.txt` 误伤，已用 `!packaging/*.txt` 开例外；
+`build-release.ps1` 带 UTF-8 BOM（PS 5.1 无 BOM 会把中文注释读成乱码并报语法错）。
 
 ---
 
