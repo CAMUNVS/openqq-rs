@@ -1,0 +1,39 @@
+# NOTICE
+
+## 与上游的关系（请先读这段）
+
+OpenQQ-rs 是 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ) 的**非官方** Rust 重实现，
+由第三方开发者维护，与上游作者**没有隶属、合作或背书关系**。
+
+继承自上游的部分是 `third_party/openqq-native/`（QQ NT 注入层，14 个文件原样拷贝，
+未修改）。上游于 2026-11-30 清空了仓库源码，本项目保留了清空前的快照，
+来源与版本记在 `third_party/openqq-native/UPSTREAM.md`。
+
+因为包含 AGPL-3.0 代码，整仓（含本项目新写的 Rust 代码）**必须**按 AGPL-3.0-or-later 发布。
+这不是可选项：删除上游署名或改用其他许可证，会使本项目的授权对下游自动失效。
+
+## 本仓库包含的第三方代码
+
+### third_party/openqq-native
+
+- 来源：https://github.com/feijx3/OpenQQ （`native/` 目录，上游版本 0.4.0）
+- 许可证：AGPL-3.0-or-later
+- 版权：the OpenQQ contributors
+- 说明：QQ NT 注入层（launch.cpp / bootstrap.cpp / session.cjs / actions.cjs 等）原样引入，
+  与本项目的 Rust 宿主通过命名管道通信。**未做修改**，逐字节与上游快照一致；
+  改动登记表在 `third_party/openqq-native/UPSTREAM.md`。
+
+### vendor/cpui、vendor/cpui-render
+
+- 来源：https://crates.io/crates/cpui 0.1.2、https://crates.io/crates/cpui-render 0.1.2
+- 许可证：Apache-2.0
+- 修改（Apache-2.0 §4(b) 要求声明）：
+  - cpui-render/src/present/soft.rs：新增 `wait_vblank()` 帧节奏锁定（16.667ms 时间格对齐
+    + `timeBeginPeriod(1)`），修正无锁帧绘制对 60Hz 屏持续错拍导致的微卡顿
+  - cpui/src/lib.rs、cpui-render/src/lib.rs：新增 `trace_log()` 插桩日志（`OPENQQ_TRACE=1` 启用）
+  - cpui/src/context.rs、cpui/src/app/runner.rs：draw/pass/present 分阶段计时插桩
+  - 两个 crate 的 Cargo.toml：改用本地 path 依赖
+
+## 本项目
+
+除上述目录外，src/ 下的代码由本项目作者编写，按 AGPL-3.0-or-later 发布（见 LICENSE）。

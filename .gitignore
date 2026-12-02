@@ -1,0 +1,23 @@
+/target
+/build
+node_modules/
+package-lock.json
+# 调试截图与日志（本地排查用，不进仓库）
+*.png
+!assets/*.png
+!docs/*.png
+*.log
+*.txt
+# 例外：帧节奏实测记录，README 里引用了它
+!sw-after.txt
+tools/mock.err
+tools/mock.log
+# 本地配置（含 API Key，绝不入库）
+settings.json
+plugins.json
+# 源码备份
+*.bak
+*.bak-*
+
+# 内部审计文档（含部分 Key 字样与开发路径，不入库）
+OPEN-SOURCE-CHECKLIST.md
