@@ -9,19 +9,23 @@
 
 mod builtin;
 mod config;
+mod decl;
 mod draw;
 mod forward;
 mod media;
 mod memory;
 mod net;
+mod social;
 mod sub;
 
 pub use builtin::*;
 pub use config::*;
+pub use decl::*;
 pub use draw::*;
 pub use forward::*;
 pub use media::*;
 pub use memory::*;
+pub use social::*;
 pub use sub::*;
 
 use crate::util;
@@ -74,9 +78,11 @@ pub fn segs_display(segs: &OutMsg) -> String {
 pub enum Out {
     /// 发一条消息
     Msg(OutMsg),
-    /// 直接下发 OneBot 动作（禁言 / 撤回 / 踢人…），fire-and-forget
+    /// 直接下发 OneBot 动作（禁言 / 撤回 / 踢人…）
     Action {
         request: Value,
+        /// 动作回执：成功 / 失败都往这个会话回一条；None 表示只进事件流
+        reply: Option<(&'static str, i64, String)>,
     },
     /// 交给大模型按 system 提示词生成回复（翻译等）
     Llm {
@@ -314,6 +320,8 @@ impl PluginHost {
             Box::new(AiDraw::default()),
             Box::new(Memory::default()),
             Box::new(Forward::default()),
+            Box::new(ProfileLike::default()),
+            Box::new(QzonePost::default()),
         ];
         // 每个插件的配置先补齐默认值，后面 load 再用落盘值覆盖
         for p in &mut plugins {
@@ -339,6 +347,84 @@ impl PluginHost {
             cfg_touched: false,
         };
         host
+    }
+
+    /// 导入的声明式插件存放目录：`<app>/data/plugins/<id>.json`。
+    pub fn decl_dir() -> PathBuf {
+        util::app_dir().join("data").join("plugins")
+    }
+
+    /// 重建命令注册表（插件列表变动后必须调用）。
+    fn rebuild_registry(&mut self) {
+        let mut registry: Vec<CmdEntry> = Vec::new();
+        for p in &self.plugins {
+            for cmd in p.commands() {
+                registry.push(CmdEntry { plugin: p.name(), cmd, version: p.version() });
+            }
+        }
+        self.registry = registry;
+    }
+
+    /// 扫 `data/plugins/` 把导入过的插件装回来。坏文件跳过，不影响启动。
+    fn load_decl_plugins(&mut self) {
+        let dir = Self::decl_dir();
+        let Ok(rd) = std::fs::read_dir(&dir) else { return };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let is_json = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("json"))
+                .unwrap_or(false);
+            if !is_json {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            match DeclPlugin::from_json(&text) {
+                Ok(p) => {
+                    if self.plugins.iter().any(|x| x.id() == p.id()) {
+                        continue; // 和内置或已加载的撞 id，跳过
+                    }
+                    self.plugins.push(Box::new(p));
+                }
+                Err(e) => eprintln!("声明式插件 {} 解析失败：{e}", path.display()),
+            }
+        }
+    }
+
+    /// 导入一个声明式插件：校验 → 落盘 `data/plugins/<id>.json` → 立刻注册生效。
+    /// 返回给界面显示的提示语。
+    pub fn install_decl(&mut self, text: &str) -> Result<String, String> {
+        let plugin = DeclPlugin::from_json(text)?;
+        let id = plugin.id().to_string();
+        let name = plugin.name().to_string();
+        if self.plugins.iter().any(|p| p.id() == id) {
+            return Err(format!("插件 id「{id}」已经存在，换个 id 再导入"));
+        }
+        let dir = Self::decl_dir();
+        std::fs::create_dir_all(&dir).map_err(|e| format!("建插件目录失败：{e}"))?;
+        let dest = dir.join(format!("{id}.json"));
+        std::fs::write(&dest, text).map_err(|e| format!("写插件文件失败：{e}"))?;
+        let cmds = plugin.commands().len();
+        self.plugins.push(Box::new(plugin));
+        self.rebuild_registry();
+        self.dirty = true;
+        self.save_if_dirty();
+        Ok(format!("已导入「{name}」（{cmds} 个命令）"))
+    }
+
+    /// 删掉一个导入的插件：移出内存 + 删文件。
+    #[allow(dead_code)] // 界面上的移除入口还没接，先留着
+    pub fn remove_decl(&mut self, id: &str) -> Result<(), String> {
+        if !Self::decl_dir().join(format!("{id}.json")).exists() {
+            return Err("只能移除导入的插件".into());
+        }
+        self.plugins.retain(|p| p.id() != id);
+        self.rebuild_registry();
+        let _ = std::fs::remove_file(Self::decl_dir().join(format!("{id}.json")));
+        self.dirty = true;
+        self.save_if_dirty();
+        Ok(())
     }
 
     /// 主界面同步当前通道（"bridge" / "ws" / ""）。
@@ -514,6 +600,9 @@ impl PluginHost {
     }
 
     fn load_files(&mut self) {
+        // 先补上导入的声明式插件，注册表要跟着重建
+        self.load_decl_plugins();
+        self.rebuild_registry();
         // 默认全部启用（插件 struct 的 bool 默认 false），持久化配置再按需关掉
         for p in &mut self.plugins {
             p.set_enabled(true);

@@ -244,7 +244,7 @@ function createActionHandler(session, self, current, options = {}) {
         }
         if (admin.kinds.has(action.kind)) {
           return await admin.run(action, {
-            session, ensure, groupList,
+            session, ensure, groupList, self,
             friendList: async () => {
               if (typeof options.friendList !== 'function') throw fail('当前会话不支持获取好友列表', 1500);
               const list = await options.friendList();

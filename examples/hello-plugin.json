@@ -1,0 +1,18 @@
+{
+  "id": "hello",
+  "name": "问好",
+  "version": "1.0.0",
+  "desc": "示例插件：发 /问好 回一句，演示占位符",
+  "mark": "问",
+  "commands": [
+    {
+      "name": "问好",
+      "aliases": ["hi"],
+      "desc": "回一句问候",
+      "usage": "/问好",
+      "cooldown": 3,
+      "admin_only": false,
+      "reply": "你好，{name}！这条回复来自导入的声明式插件。"
+    }
+  ]
+}

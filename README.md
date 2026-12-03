@@ -5,8 +5,8 @@
 > 本项目是 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ) 的 Rust 重实现，由第三方维护，
 > **与上游作者没有隶属、合作或背书关系**。名字里的 "OpenQQ" 仅用于说明来源。
 >
-> 上游于 2026-11-30 清空了仓库源码；本项目的 `third_party/openqq-native/` 取自清空前的快照
-> （14 个文件原样拷贝、未修改），来源与版本见
+> 上游于 2026-11-30 清空了仓库源码；本项目的 `third_party/openqq-native/` 取自清空前的快照，
+> 本地改动（Cookie 读取、发说说、多会话容错等）逐条登记在
 > [UPSTREAM.md](third_party/openqq-native/UPSTREAM.md)。
 >
 > 因为包含上游 AGPL-3.0 代码，**整仓（含本项目新写的 Rust 代码）按 AGPL-3.0-or-later 发布**，
@@ -32,7 +32,7 @@
 自己出包：
 
 ```powershell
-powershell -File packaging\build-release.ps1 -Version 0.2.2
+powershell -File packaging\build-release.ps1 -Version 0.2.3
 ```
 
 ## 它是什么 / 不是什么
@@ -47,7 +47,9 @@ powershell -File packaging\build-release.ps1 -Version 0.2.2
 - 六页界面：消息 / 事件流 / 插件 / 人格 / 连接 / 设置
 - 60Hz 帧节奏锁定：动效按真实时间推进，帧步距稳定 17~18ms（`sw-after.txt`）
 - 人格 + 大模型：人格提示词直接作 system prompt，OpenAI 兼容接口（DeepSeek 等）
-- 插件流水线：15 个内置插件，关键词回复 / 入群欢迎 / 消息统计 / 表情包 / 词云 / 随机图 / 翻译天气 / 群管 / 点歌，以及 0.2.2 新增的 **B 站订阅推送**（UP 主更新推群）、**AI 生图**（OpenAI 兼容 API 或本机 ComfyUI）、**长期记忆**（按会话记，聊天时按相关度注入）
+- 插件流水线：18 个内置插件，关键词回复 / 入群欢迎 / 消息统计 / 表情包 / 词云 / 随机图 / 翻译天气 / 群管 / 点歌 / 搬运转发，以及 0.2.2 起的 **B 站订阅推送**（UP 主更新推群）、**AI 生图**（OpenAI 兼容 API 或本机 ComfyUI）、**长期记忆**（按会话记，聊天时按相关度注入）；0.2.3 新增 **名片点赞**、**空间说说**（可定时，走扫码登录拿到的空间登录态）
+- 空间说说要登录态：设置页「QQ 空间登录态 → 扫码登录空间」会拉起独立小窗口，用手机 QQ 扫码后自动保存 cookie（含 HttpOnly 的 `p_skey`）到 `data/qzone_cookie.json`
+- 测试发送白名单：设置页可限定只往指定 QQ / 群发消息，测试期防止误发到别人
 - 会话多时会话条横向滚动，不撑爆窗口
 
 ## 快速开始

@@ -6,6 +6,7 @@ use crate::util::{clip, fmt_time};
 use crate::ws::UiEvent;
 use cpui::Waker;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -13,9 +14,12 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
 pub enum BridgeCmd {
-    /// 一个 OneBot 风格动作，直接下发给 QQ 内脚本执行（fire-and-forget）。
-    /// 发送失败由 action_result 的无等待方分支上抛「QQ 发送失败: …」状态。
-    Action { request: Value },
+    /// 一个 OneBot 风格动作，直接下发给 QQ 内脚本执行。
+    /// `reply` 是动作回执目标：成功 / 失败都往该会话回一条消息（None 只进事件流）。
+    Action {
+        request: Value,
+        reply: Option<(&'static str, i64, String)>,
+    },
     Shutdown,
 }
 
@@ -385,6 +389,8 @@ async fn run(
         }
 
         // 主循环
+        // 带回执的动作：action id → 要回消息的会话（签到 / 点赞 / 发说说这类静默动作靠它出结果）
+        let mut pending: HashMap<String, (&'static str, i64, String)> = HashMap::new();
         loop {
             tokio::select! {
                 line = lines.next_line() => {
@@ -392,14 +398,27 @@ async fn run(
                         Ok(Some(line)) => {
                             let Ok(v) = serde_json::from_str::<Value>(&line) else { continue; };
                             if v.get("type").and_then(Value::as_str) == Some("action_result") {
-                                // 动作是 fire-and-forget：失败必须显形，否则"发不出去"是无声的。
+                                // 带回执的动作把结果送回发起会话；其余动作失败必须显形，
+                                // 否则"发不出去"是无声的。
                                 let resp = v.get("response");
                                 let ok = resp.and_then(|r| r.get("status")).and_then(Value::as_str) == Some("ok");
-                                if !ok {
-                                    let msg = resp
-                                        .and_then(|r| r.get("message"))
-                                        .and_then(Value::as_str)
-                                        .unwrap_or("未知原因");
+                                let msg = resp
+                                    .and_then(|r| r.get("message"))
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("未知原因")
+                                    .to_string();
+                                let id = v.get("id").and_then(Value::as_str).unwrap_or("");
+                                if let Some((mtype, sid, label)) = pending.remove(id) {
+                                    note.send(UiEvent::ActionReply { mtype, id: sid, label, ok, message: msg });
+                                } else if !ok {
+                                    // 没有回执对象的动作（比如签到 / 撤回）失败时也要在事件流留全量原因，
+                                    // 状态栏只有一行，长错误会被截掉
+                                    note.send(UiEvent::Event {
+                                        time: "--:--:--".into(),
+                                        kind: "send.error".into(),
+                                        detail: msg.clone(),
+                                        target: None,
+                                    });
                                     note.send(UiEvent::Status(format!("QQ 发送失败: {msg}")));
                                 }
                             } else if let Some(ev) = convert(&v) {
@@ -435,10 +454,18 @@ async fn run(
                 }
                 cmd = cmd_rx.recv() => {
                     match cmd {
-                        Some(BridgeCmd::Action { request }) => {
+                        Some(BridgeCmd::Action { request, reply }) => {
                             let id = random_hex(16);
+                            // 只留最近一批，防止上游不回包时越攒越多
+                            if pending.len() > 128 {
+                                pending.clear();
+                            }
+                            if let Some(target) = reply {
+                                pending.insert(id.clone(), target);
+                            }
                             let frame = json!({ "type": "action", "id": id, "request": request }).to_string() + "\n";
                             if let Err(e) = lines.get_mut().write_all(frame.as_bytes()).await {
+                                pending.remove(&id);
                                 note.send(UiEvent::Status(format!("动作发送失败: {e}")));
                                 break;
                             }

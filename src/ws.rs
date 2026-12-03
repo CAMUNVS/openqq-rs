@@ -58,6 +58,14 @@ pub enum UiEvent {
         /// 事件涉及的会话目标（"group"/"private"，群号或 QQ 号），可能没有
         target: Option<(&'static str, i64)>,
     },
+    /// 插件动作的回执：动作执行完（成功或失败）后往发起会话回一条消息
+    ActionReply {
+        mtype: &'static str,
+        id: i64,
+        label: String,
+        ok: bool,
+        message: String,
+    },
 }
 
 /// UI 发给后台线程的指令。
@@ -69,9 +77,11 @@ pub enum WsCmd {
         id: i64,
         text: String,
     },
-    /// 直接下发 OneBot 动作（禁言 / 撤回 / 踢人…），fire-and-forget。
+    /// 直接下发 OneBot 动作（禁言 / 撤回 / 踢人…）。
+    /// `reply` 是动作回执目标：成功 / 失败都往该会话回一条消息（None 只进事件流）。
     Action {
         request: Value,
+        reply: Option<(&'static str, i64, String)>,
     },
     Disconnect,
 }
@@ -136,12 +146,22 @@ async fn run(
                     tx.send(UiEvent::Status("补发积压消息失败，3 秒后重连".into()));
                     continue;
                 }
+                // 带回执的动作：echo → 要回消息的会话。重连即失效，所以放在连接生命周期内
+                let mut pending: std::collections::HashMap<String, (&'static str, i64, String)> =
+                    std::collections::HashMap::new();
+                let mut echo_seq: u64 = 0;
                 loop {
                     tokio::select! {
                         incoming = stream.next() => {
                             match incoming {
                                 Some(Ok(Message::Text(t))) => {
-                                    forward(&tx, &t.to_string());
+                                    let raw = t.to_string();
+                                    // 自己发的动作回包（带 echo）先摘出来，别混进事件流
+                                    if let Some(done) = take_reply(&raw, &mut pending) {
+                                        tx.send(done);
+                                        continue;
+                                    }
+                                    forward(&tx, &raw);
                                 }
                                 Some(Ok(_)) => {}
                                 Some(Err(e)) => {
@@ -171,9 +191,26 @@ async fn run(
                                         break;
                                     }
                                 }
-                                Some(WsCmd::Action { request }) => {
-                                    // 管理动作：fire-and-forget，失败由 api.echo 事件显形
-                                    let _ = sink.send(Message::Text(request.to_string().into())).await;
+                                Some(WsCmd::Action { request, reply }) => {
+                                    // 带回执的动作打上 echo，回包在收流分支里配回会话；
+                                    // 不带回执的（撤回等）照旧 fire-and-forget。
+                                    let payload = match reply {
+                                        Some(target) => {
+                                            echo_seq += 1;
+                                            let echo = format!("openqq-{echo_seq}");
+                                            if pending.len() > 128 {
+                                                pending.clear();
+                                            }
+                                            pending.insert(echo.clone(), target);
+                                            let mut req = request;
+                                            if let Some(map) = req.as_object_mut() {
+                                                map.insert("echo".into(), Value::String(echo));
+                                            }
+                                            req.to_string()
+                                        }
+                                        None => request.to_string(),
+                                    };
+                                    let _ = sink.send(Message::Text(payload.into())).await;
                                 }
                                 Some(WsCmd::Disconnect) | None => {
                                     tx.send(UiEvent::Status("已断开连接".into()));
@@ -210,6 +247,32 @@ async fn run(
             }
         }
     }
+}
+
+/// 从一个 OneBot 回包里摘出动作回执：echo 命中我们自己发出去的 id 才算。
+fn take_reply(
+    raw: &str,
+    pending: &mut std::collections::HashMap<String, (&'static str, i64, String)>,
+) -> Option<UiEvent> {
+    let v: Value = serde_json::from_str(raw).ok()?;
+    let echo = v.get("echo")?.as_str()?;
+    if !echo.starts_with("openqq-") {
+        return None;
+    }
+    let (mtype, id, label) = pending.remove(echo)?;
+    let retcode = v.get("retcode").and_then(Value::as_i64).unwrap_or(-1);
+    let ok = v
+        .get("status")
+        .and_then(Value::as_str)
+        .map(|s| s == "ok")
+        .unwrap_or(retcode == 0);
+    let message = v
+        .get("message")
+        .and_then(Value::as_str)
+        .or_else(|| v.get("wording").and_then(Value::as_str))
+        .unwrap_or(if ok { "" } else { "上游没有给原因" })
+        .to_string();
+    Some(UiEvent::ActionReply { mtype, id, label, ok, message })
 }
 
 /// 解析 OneBot 事件并转发给 UI；心跳事件直接丢弃。

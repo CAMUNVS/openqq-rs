@@ -1,11 +1,14 @@
 //! 插件页：四宫格卡片、翻页，以及命令编辑态与作用域的读写。
 use crate::*;
+use cpui::FileDialog;
 
 impl OpenQq {
     pub(crate) fn plugins_page(&mut self, ui: &mut Ui<'_>) {
         const PAGE_SIZE: usize = 4; // 四宫格：每页 2×2
         let theme = ui.theme();
-        let count = self.host.plugins.len();
+        let real = self.host.plugins.len();
+        // 末尾多留一格「添加插件」入口：位子先占住，点开是说明
+        let count = real + 1;
         let total_pages = ((count + PAGE_SIZE - 1) / PAGE_SIZE).max(1);
         if self.plugin_page >= total_pages {
             self.plugin_page = total_pages - 1;
@@ -29,6 +32,21 @@ impl OpenQq {
             // 停稳之后旧页不用再画，省一次布局
             self.plugin_prev = None;
         }
+        // ---- 插件导入：文件对话框异步，结果下一帧到这里 ----
+        let picked: Vec<std::path::PathBuf> = ui
+            .file_dialog_result("import-plugin")
+            .map(|v| v.to_vec())
+            .unwrap_or_default();
+        for p in picked {
+            let outcome = std::fs::read_to_string(&p)
+                .map_err(|e| format!("读文件失败：{e}"))
+                .and_then(|text| self.host.install_decl(&text));
+            self.status = match outcome {
+                Ok(msg) => msg,
+                Err(e) => format!("导入失败：{e}"),
+            };
+        }
+
         // ---- 动作收集（滚动区外执行，避免借用冲突） ----
         let mut toggle: Option<usize> = None;
         let mut select: Option<usize> = None;
@@ -83,6 +101,40 @@ impl OpenQq {
                                     for row in idx.chunks(2) {
                                         ui.row().w_fill().gap(gap).children(|ui| {
                                             for &i in row {
+                                                if i >= real {
+                                                    // 「添加插件」入口：选文件导入声明式插件
+                                                    let card = ui
+                                                        .column()
+                                                        .fill()
+                                                        .h(170)
+                                                        .p(12)
+                                                        .gap(6)
+                                                        .rounded_md()
+                                                        .bordered()
+                                                        .bg(theme.background);
+                                                    card.children(|ui| {
+                                                        ui.text("＋ 添加插件").font_bold();
+                                                        ui.text("选一个插件文件导入（.json）")
+                                                            .text_sm()
+                                                            .muted()
+                                                            .truncate();
+                                                        ui.spacer();
+                                                        ui.text("声明式插件：命令 / 关键词 + 回复，不用写代码。")
+                                                            .text_sm()
+                                                            .muted()
+                                                            .truncate();
+                                                        ui.spacer();
+                                                        if ui.button("选择插件文件").clicked() {
+                                                            ui.show_file_dialog(
+                                                                "import-plugin",
+                                                                FileDialog::open_file()
+                                                                    .title("选择 OpenQQ 插件文件")
+                                                                    .filter("OpenQQ 插件", &["json"]),
+                                                            );
+                                                        }
+                                                    });
+                                                    continue;
+                                                }
                                                 let p = &self.host.plugins[i];
                                                 // 只有弹窗真的开着才显示「设置中…」和高亮，关掉就回到普通状态
                                                 let selected =

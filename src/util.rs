@@ -36,6 +36,11 @@ pub fn app_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// QQ 空间发说说用的网页登录态：由 qzone-login.exe 扫码后写入。
+pub fn qzone_cookie_path() -> PathBuf {
+    app_dir().join("data").join("qzone_cookie.json")
+}
+
 /// 注入器资源定位（openqq-launch.exe / openqq-bootstrap.dll / session.cjs）：
 /// 优先 `OPENQQ_NATIVE_DIR`，其次 exe 旁 `native/`，最后 exe 旁
 /// `third_party/openqq-native/`（源码树里直接跑时用）。
@@ -67,6 +72,148 @@ pub fn native_paths() -> Result<(String, String, String), String> {
         "找不到注入器资源（openqq-launch.exe / openqq-bootstrap.dll / session.cjs）。找过：{}。把 native 目录放到程序旁边，或设置 OPENQQ_NATIVE_DIR",
         tried.join("、")
     ))
+}
+
+/// 一次读完注册表某个键下的所有值（走 `reg.exe query`，不引第三方依赖）。
+///
+/// 不逐值 `reg query /v`：那要起一堆子进程，每起一个都可能闪一下控制台；
+/// 这里加 `CREATE_NO_WINDOW` 彻底不建窗口，整键一次读完也把进程数压到最少。
+fn reg_query_key(key: &str) -> Vec<(String, String)> {
+    let mut cmd = std::process::Command::new("reg");
+    cmd.args(["query", key]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let Ok(out) = cmd.output() else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut vals = Vec::new();
+    for line in text.lines() {
+        let line = line.trim_end();
+        let Some(pos) = line.find("REG_") else {
+            continue;
+        };
+        // 值名与类型之间固定 4 空格；名字本身可能带空格，所以从 REG_ 反推
+        if !line[..pos].ends_with("    ") {
+            continue;
+        }
+        let name = line[..pos].trim();
+        if name.is_empty() {
+            continue;
+        }
+        let rest = &line[pos..];
+        let mut it = rest.splitn(2, "    ");
+        let kind = it.next().unwrap_or("");
+        let value = it.next().unwrap_or("").trim();
+        if kind.starts_with("REG_") && !value.is_empty() {
+            vals.push((name.to_string(), value.to_string()));
+        }
+    }
+    vals
+}
+
+/// 读注册表某个值（内部走整键查询）。
+fn reg_query_value(key: &str, name: &str) -> Option<String> {
+    reg_query_key(key)
+        .into_iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v)
+}
+
+fn first_with_qq_exe(candidates: &[PathBuf]) -> Option<PathBuf> {
+    candidates
+        .iter()
+        .find(|dir| dir.join("QQ.exe").is_file())
+        .cloned()
+}
+
+/// 自动探测 QQ NT 安装目录。
+///
+/// 顺序：注册表（腾讯自写的安装键 + 卸载项的 DisplayIcon / InstallLocation）
+/// → 环境变量指向的标准位置 → 其他盘符的常见位置。
+/// 只认目录里真有 `QQ.exe` 的候选，避免把卸载残留的空目录当成安装目录。
+pub fn detect_qq_root() -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+
+    // 1. 腾讯自己的安装键最准。QQ 是 32 位程序，键落在 WOW6432Node。
+    for key in [
+        r"HKLM\SOFTWARE\WOW6432Node\Tencent\QQNT",
+        r"HKLM\SOFTWARE\Tencent\QQNT",
+        r"HKCU\Software\Tencent\QQNT",
+    ] {
+        if let Some(v) = reg_query_value(key, "Install") {
+            candidates.push(PathBuf::from(v));
+        }
+    }
+    // 2. 卸载项：DisplayIcon 形如 `C:\...\QQ.exe,0`，InstallLocation 本身就是目录。
+    for key in [
+        r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\QQ",
+        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\QQ",
+        r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\QQ",
+    ] {
+        for (name, raw) in reg_query_key(key) {
+            if !(name.eq_ignore_ascii_case("DisplayIcon")
+                || name.eq_ignore_ascii_case("InstallLocation"))
+            {
+                continue;
+            }
+            let cleaned = raw
+                .trim()
+                .trim_matches('"')
+                .trim_end_matches(",0")
+                .trim_matches('"')
+                .trim();
+            if cleaned.is_empty() {
+                continue;
+            }
+            let p = PathBuf::from(cleaned);
+            match p.extension().and_then(|e| e.to_str()) {
+                Some(ext) if ext.eq_ignore_ascii_case("exe") => {
+                    if let Some(parent) = p.parent() {
+                        candidates.push(parent.to_path_buf());
+                    }
+                }
+                _ => candidates.push(p),
+            }
+        }
+    }
+    // 3. 环境变量指向的标准位置。
+    for key in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+        if let Ok(base) = std::env::var(key) {
+            let base = PathBuf::from(base);
+            candidates.push(base.join("Tencent").join("QQNT"));
+            candidates.push(base.join("Programs").join("Tencent").join("QQNT"));
+        }
+    }
+
+    // 正常安装到这一步就命中，不用扫盘
+    if let Some(hit) = first_with_qq_exe(&candidates) {
+        return Some(hit);
+    }
+
+    // 4. 兜底：其他盘符的常见位置（有人装到 D 盘）
+    for letter in 'D'..='Z' {
+        let root = format!("{letter}:\\");
+        if !PathBuf::from(&root).exists() {
+            continue;
+        }
+        for sub in [
+            r"Program Files\Tencent\QQNT",
+            r"Program Files (x86)\Tencent\QQNT",
+            r"Tencent\QQNT",
+            r"QQNT",
+            r"Programs\Tencent\QQNT",
+        ] {
+            candidates.push(PathBuf::from(&root).join(sub));
+        }
+    }
+    first_with_qq_exe(&candidates)
 }
 
 /// 后台串行写盘：先写 `xxx.tmp` 再 rename 原子替换。
