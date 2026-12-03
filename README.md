@@ -32,7 +32,7 @@
 自己出包：
 
 ```powershell
-powershell -File packaging\build-release.ps1 -Version 0.1.1
+powershell -File packaging\build-release.ps1 -Version 0.2.0
 ```
 
 ## 它是什么 / 不是什么

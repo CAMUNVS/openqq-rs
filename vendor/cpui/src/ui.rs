@@ -467,6 +467,22 @@ impl<'a> Ui<'a> {
         self.ctx.clipboard = Some(text.to_string());
     }
 
+    /// Reads the system clipboard, `None` when it holds no text.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # cpui::doctest::show(move |ui| {
+    /// if ui.button("Paste").clicked() {
+    ///     let text = ui.paste_text().unwrap_or_default();
+    ///     println!("{text}");
+    /// }
+    /// # });
+    /// ```
+    pub fn paste_text(&mut self) -> Option<String> {
+        crate::platform::clipboard_text()
+    }
+
     /// Sets the pointer shape. Call it every frame that needs it.
     ///
     /// # Examples

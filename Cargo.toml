@@ -1,6 +1,6 @@
 [package]
 name = "openqq-rs"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 
 [dependencies]
@@ -11,6 +11,10 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "
 tokio-tungstenite = "0.30.0"
 # 大模型调用：阻塞式 HTTPS（rustls），在独立线程里跑，不占 UI 线程
 ureq = { version = "2.12", features = ["tls"] }
+# 表情包 / 词云渲染：解码 + 写 PNG/JPEG；只开需要的格式，别把整个 image 编译全
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+# 文字绘制（表情包图上加字、词云排版），系统字体兜底
+ab_glyph = "0.2"
 
 # 界面是 CPU 光栅渲染：debug 默认不优化，每帧排版/绘制太慢会把动画帧率压到
 # 20~30fps，看起来就是"过渡掉帧"。给 debug 打开优化，滚动和动效才顺。

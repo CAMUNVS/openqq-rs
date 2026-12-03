@@ -18,6 +18,8 @@ pub struct Request {
     pub system: String,
     /// 用户消息（user）
     pub user: String,
+    /// 回复显示名（人格名 / "翻译" 等）
+    pub label: String,
     /// 回给哪个会话
     pub mtype: &'static str,
     pub id: i64,
@@ -29,6 +31,7 @@ pub enum LlmEvent {
         mtype: &'static str,
         id: i64,
         text: String,
+        label: String,
     },
     Error {
         mtype: &'static str,
@@ -45,6 +48,7 @@ pub fn spawn(req: Request, tx: Sender<LlmEvent>, waker: Waker) {
                 mtype: req.mtype,
                 id: req.id,
                 text,
+                label: req.label,
             },
             Err(error) => LlmEvent::Error {
                 mtype: req.mtype,

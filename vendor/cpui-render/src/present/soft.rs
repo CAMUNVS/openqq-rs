@@ -185,39 +185,20 @@ fn flush_copies() {
 #[cfg(not(windows))]
 fn flush_copies() {}
 
-/// 帧节奏锁定：把呈现间隔稳定到显示器刷新周期（约 16.7ms）。
+/// 帧节奏的唯一负责人是 cpui 的 `poll()`：它按 `monitor.refresh_rate_millihertz()`
+/// 用 `last_frame + 一帧间隔` 排下一次重绘。
 ///
-/// cpui 的 CPU 绘制本身不等垂直同步：无上限时每帧约 12~14ms（70~85fps），
-/// 对着 60Hz 屏持续错拍，观感就是"总是有一丝小卡顿"。这里在每次呈现后
-/// 把下一帧对齐到固定时间格：正好 60fps、步距均匀，动效才真正顺。
-/// 偶发超时（单帧超过一个周期）不补帧，直接重新起格，避免连环追赶。
+/// 这里**只提定时器精度，不再自己 sleep**。之前两处都锁节奏，
+/// present 先睡到 16.7ms 网格、poll 又以"呈现完成时刻 + 16.7ms"再等一次，
+/// 两段叠成一个双倍周期，动画就被压到 27~30fps —— 这正是"过渡发涩"的来源。
+/// timeBeginPeriod(1) 仍是必要的：否则 winit 的 WaitUntil 会按 15.6ms 粒度跳。
 #[cfg(windows)]
 #[allow(unsafe_code)]
 fn wait_vblank() {
-    use std::sync::Mutex;
-    use std::time::Duration;
-    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     static GRANULAR: std::sync::Once = std::sync::Once::new();
-    // 把系统定时器精度提到 1ms，sleep 才不会按 15.6ms 粒度跳。
     GRANULAR.call_once(|| unsafe {
         windows_sys::Win32::Media::timeBeginPeriod(1);
     });
-    const PERIOD: Duration = Duration::from_micros(16_667);
-    let Ok(mut last) = LAST.lock() else {
-        return;
-    };
-    if let Some(prev) = *last {
-        let target = prev + PERIOD;
-        let now = Instant::now();
-        if target > now {
-            std::thread::sleep(target - now);
-            *last = Some(target);
-        } else {
-            *last = Some(now);
-        }
-    } else {
-        *last = Some(Instant::now());
-    }
 }
 
 #[cfg(not(windows))]

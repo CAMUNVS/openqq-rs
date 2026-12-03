@@ -30,3 +30,6 @@ packaging/installer/target
 
 # 本地调试脚本与截图，不入库
 /.tmp/
+
+# 大模型请求调试 dump（含人格提示词全文，不入库）
+llm-dump.jsonl

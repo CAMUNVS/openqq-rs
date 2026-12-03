@@ -268,6 +268,8 @@ impl<'a> Ui<'a> {
             ui: self,
             id: dialog_id(key),
             title: None,
+            width: None,
+            pan: (0.0, 0.0),
         }
     }
 
@@ -497,13 +499,15 @@ impl<'a> Ui<'a> {
 
     /// The panel of a dialog `width` wide: in the middle of the window, fading and rising in
     /// with `shown`.
-    fn dialog_panel(&self, width: f32, shown: f32) -> (Place, Style, Option<f32>) {
+    fn dialog_panel(&self, width: f32, pan: (f32, f32), shown: f32) -> (Place, Style, Option<f32>) {
         let t = self.ctx.theme;
         let (window, _) = self.renderer.logical_size();
         let width = width.min(window - 2.0 * DIALOG_MARGIN).max(0.0);
         let style = self.panel_style(t.spacing * 2.5).w(width).gap(t.spacing * 2.0);
         let style = style.shadow(40, 16, self.modal_shadow());
-        let style = style.opacity(shown).offset(0, (1.0 - shown) * DIALOG_RISE);
+        let style = style
+            .opacity(shown)
+            .offset(pan.0, pan.1 + (1.0 - shown) * DIALOG_RISE);
         (Place::Center, style, Some(DIALOG_MARGIN))
     }
 
@@ -902,6 +906,8 @@ pub struct Dialog<'u, 'a> {
     ui: &'u mut Ui<'a>,
     id: Id,
     title: Option<Range<u32>>,
+    width: Option<f32>,
+    pan: (f32, f32),
 }
 
 impl<'a> Dialog<'_, 'a> {
@@ -918,6 +924,20 @@ impl<'a> Dialog<'_, 'a> {
     /// ```
     pub fn title(mut self, title: impl Display) -> Self {
         self.title = Some(self.ui.push_text(title));
+        self
+    }
+
+    /// The width of the panel, 512 logical pixels unless set. It is capped to the window less a
+    /// 16 px margin either side.
+    pub fn w(mut self, width: impl crate::style::Length) -> Self {
+        self.width = Some(width.px());
+        self
+    }
+
+    /// Moves the panel off the middle of the window, in logical pixels: a dialog that is dragged
+    /// by its header.
+    pub fn pan(mut self, x: f32, y: f32) -> Self {
+        self.pan = (x, y);
         self
     }
 
@@ -945,7 +965,8 @@ impl<'a> Dialog<'_, 'a> {
         if shown <= 0.0 {
             return None;
         }
-        let panel = ui.dialog_panel(DIALOG_WIDTH, shown);
+        let width = self.width.unwrap_or(DIALOG_WIDTH);
+        let panel = ui.dialog_panel(width, self.pan, shown);
         let result = ui.modal(panel, (self.title, None), (open, shown), f).0;
         open.then_some(result)
     }
@@ -1392,7 +1413,7 @@ impl AlertDialog<'_, '_> {
         );
         let danger = self.danger;
         let header = (Some(self.title.clone()), description);
-        let frame = ui.dialog_panel(ALERT_WIDTH, shown);
+        let frame = ui.dialog_panel(ALERT_WIDTH, (0.0, 0.0), shown);
         let gap = ui.ctx.theme.spacing;
         let (answer, panel) = ui.modal(frame, header, (open, shown), |ui| {
             ui.row().w_fill().gap(gap).justify_end().children(|ui| {
