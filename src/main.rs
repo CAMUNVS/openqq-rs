@@ -1030,6 +1030,11 @@ impl OpenQq {
                         }
                     });
                 }
+                Out::To { mtype: mt2, id: id2, segs } => {
+                    // 转发到别的会话：登记会话后按普通消息再走一遍分发
+                    self.touch_session(mt2, id2);
+                    self.dispatch_outs(mt2, id2, vec![Out::Msg(segs)], from);
+                }
             }
         }
     }
