@@ -201,7 +201,26 @@ pub(crate) fn load_settings(app: &mut OpenQq) -> Result<(), String> {
         .map(|a| a.to_string())
         .collect::<Vec<_>>()
         .join(",");
+    // 测试发送白名单（调试期只往指定 QQ / 群发消息）
+    if let Some(b) = v.get("test_only").and_then(serde_json::Value::as_bool) {
+        app.test_only = b;
+    }
+    app.test_uids_text = id_list_text(v.get("test_uids"));
+    app.test_groups_text = id_list_text(v.get("test_groups"));
     Ok(())
+}
+
+/// settings.json 里的数字数组 → 逗号分隔的输入框文本。
+fn id_list_text(v: Option<&serde_json::Value>) -> String {
+    v.and_then(serde_json::Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(serde_json::Value::as_i64)
+                .map(|n| n.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .unwrap_or_default()
 }
 
 /// 保存人格 / 大模型配置。
@@ -219,6 +238,9 @@ pub(crate) fn save_settings(app: &OpenQq) -> Result<(), String> {
             serde_json::json!({"name": n, "prompt": p})
         }).collect::<Vec<_>>(),
         "admins": parse_admins(&app.admins_text),
+        "test_only": app.test_only,
+        "test_uids": parse_admins(&app.test_uids_text),
+        "test_groups": parse_admins(&app.test_groups_text),
     });
     let text = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?;
     // 后台原子写盘：写 tmp 再 rename，快速连存不撕裂、中途崩溃不丢旧配置
@@ -603,6 +625,15 @@ pub(crate) struct OpenQq {
     // 插件权限：管理员 QQ 列表（本机账号天然算管理员）
     admins: Vec<i64>,
     admins_text: String,
+    /// 测试发送白名单：开启后只允许发往白名单里的 QQ / 群，其余出站（消息与动作）全部拦下
+    test_only: bool,
+    /// 白名单允许的私聊 QQ（逗号分隔）
+    test_uids_text: String,
+    /// 白名单允许的群号（逗号分隔）
+    test_groups_text: String,
+    /// QQ 会话真的就绪了（收到 native 的 session_ready 才置位，断线清零）：
+    /// 插件心跳在没就绪时先不跑，免得"今天已自动签到"被没连上的空窗白白用掉。
+    qq_ready: bool,
     /// 插件页选中的插件（设置弹窗当前页）
     plugin_sel: Option<usize>,
     /// 每群停用表单（逗号分隔群号）
@@ -631,6 +662,8 @@ pub(crate) struct OpenQq {
     pwin_cmds_for: Option<usize>,
     // QQ 桥接
     qq_root: String,
+    /// 自动检测 QQ 安装目录的后台任务：结果下一帧取，避免卡住界面
+    qq_detect: Option<std::sync::mpsc::Receiver<Option<std::path::PathBuf>>>,
     bridge_rx: Option<Receiver<UiEvent>>,
     bridge_tx: Option<UnboundedSender<BridgeCmd>>,
     // 滚动与插件
@@ -678,10 +711,30 @@ pub(crate) struct OpenQq {
 }
 
 impl OpenQq {
+    /// 拉起扫码登录窗口（qzone-login.exe，和主程序同目录）。
+    /// 登录成功后它把 cookie 写到 data/qzone_cookie.json，说说 / 签到从这里取。
+    pub(crate) fn start_qzone_login(&mut self) {
+        let name = if cfg!(windows) { "qzone-login.exe" } else { "qzone-login" };
+        let exe = util::app_dir().join(name);
+        if !exe.exists() {
+            self.status = format!("找不到 {}（和主程序放同一目录）", exe.display());
+            return;
+        }
+        let out = util::qzone_cookie_path();
+        if let Some(dir) = out.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        match std::process::Command::new(&exe).arg(&out).spawn() {
+            Ok(_) => self.status = "已打开登录窗口：扫码成功后自动保存登录态".into(),
+            Err(e) => self.status = format!("打开登录窗口失败：{e}"),
+        }
+    }
+
     pub(crate) fn mock() -> Self {
         OpenQq {
             ws_url: "ws://127.0.0.1:8080".into(),
             qq_root: r"C:\Program Files\Tencent\QQNT".into(),
+            qq_detect: None,
             status: "未连接".into(),
             auto_scroll: true,
             persona_name: "大肥鱼".into(),
@@ -726,7 +779,13 @@ impl OpenQq {
         }
         for ev in batch {
             match ev {
-                UiEvent::Status(s) => self.status = s,
+                UiEvent::Status(s) => {
+                    // 断开后别让插件心跳继续跑（签到这类动作会立刻失败）
+                    if s.contains("断开") {
+                        self.qq_ready = false;
+                    }
+                    self.status = s;
+                }
                 UiEvent::Message { time, from, text, mtype, id, uid, self_id, msg_id, ats, images } => {
                     let mt: &'static str = if mtype == "group" { "group" } else { "private" };
                     self.last_target = Some((mt, id));
@@ -781,7 +840,26 @@ impl OpenQq {
                         self.touch_session(mtype, id);
                     }
                 }
+                UiEvent::ActionReply { mtype, id, label, ok, message } => {
+                    // 静默动作（签到 / 点赞 / 发说说）的回执：成败都要让发起人看见
+                    let text = if ok {
+                        format!("✅ {label}成功")
+                    } else {
+                        format!("❌ {label}失败：{message}")
+                    };
+                    self.push_event(Event {
+                        time: "--:--:--".into(),
+                        kind: "plugin.action".into(),
+                        detail: text.clone(),
+                        born: std::time::Instant::now(),
+                    });
+                    self.touch_session(mtype, id);
+                    self.dispatch_outs(mtype, id, vec![Out::text(text)], "插件");
+                }
                 UiEvent::Event { time, kind, detail, target } => {
+                    if kind == "session_ready" {
+                        self.qq_ready = true;
+                    }
                     self.push_event(Event {
                         time: time.clone(),
                         kind: kind.clone(),
@@ -879,11 +957,18 @@ impl OpenQq {
             }
         }
         // 插件定时心跳：订阅推送之类（约 5 秒一次，具体间隔由插件自己控制）
-        let tick_due = self.last_tick.map(|t| t.elapsed().as_secs() >= 5).unwrap_or(true);
+        // 没挂接 QQ、也没有 OneBot 通道时先不跑：插件会把"今天已经自动签到"记下来，
+        // 在没连上的空窗里跑一次，等于白白用掉当天的机会。
+        let link_up = self.qq_ready || self.cmd_tx.is_some();
+        let tick_due = link_up && self.last_tick.map(|t| t.elapsed().as_secs() >= 5).unwrap_or(true);
         if tick_due {
             self.last_tick = Some(std::time::Instant::now());
             for (room, out) in self.host.tick() {
                 if room <= 0 {
+                    // 不对准任何会话的定时动作（比如定时发说说）直接下发给 bridge
+                    if matches!(out, Out::Action { .. }) {
+                        self.dispatch_outs("group", 0, vec![out], "插件");
+                    }
                     continue;
                 }
                 // 推送目标可能还没在会话列表里，先登记，不然消息页看不到
@@ -963,12 +1048,15 @@ impl OpenQq {
                             _ => None,
                         })
                         .collect();
-                    let sent = self.enqueue_segs(mtype, id, &segs);
+                    let allowed = self.send_allowed(mtype, id);
+                    let sent = allowed && self.enqueue_segs(mtype, id, &segs);
                     self.push_msg(Msg {
                         from: from.to_string(),
                         time: "--:--".into(),
                         text: if sent {
                             display
+                        } else if !allowed {
+                            format!("{display}  （测试白名单拦截）")
                         } else {
                             format!("{display}  （未发送：尚未连接）")
                         },
@@ -978,17 +1066,26 @@ impl OpenQq {
                         born: std::time::Instant::now(),
                     });
                 }
-                Out::Action { request } => {
+                Out::Action { request, reply } => {
                     let act = request
                         .get("action")
                         .and_then(serde_json::Value::as_str)
                         .unwrap_or("?")
                         .to_string();
+                    if !self.action_allowed(&request) {
+                        self.push_event(Event {
+                            time: "--:--:--".into(),
+                            kind: "send.blocked".into(),
+                            detail: format!("测试白名单：已拦截动作 {act}"),
+                            born: std::time::Instant::now(),
+                        });
+                        continue;
+                    }
                     let ok = if let Some(tx) = &self.bridge_tx {
-                        let _ = tx.send(BridgeCmd::Action { request });
+                        let _ = tx.send(BridgeCmd::Action { request, reply });
                         true
                     } else if let Some(tx) = &self.cmd_tx {
-                        let _ = tx.send(WsCmd::Action { request });
+                        let _ = tx.send(WsCmd::Action { request, reply });
                         true
                     } else {
                         false
@@ -1148,9 +1245,57 @@ impl OpenQq {
         self.enqueue_segs(mtype, id, &vec![Segment::text(text)])
     }
 
+    /// 测试发送白名单：开启时只有名单里的会话允许出站（消息与动作共用）。
+    pub(crate) fn send_allowed(&self, mtype: &str, id: i64) -> bool {
+        if !self.test_only {
+            return true;
+        }
+        let list = if mtype == "group" {
+            parse_admins(&self.test_groups_text)
+        } else {
+            parse_admins(&self.test_uids_text)
+        };
+        list.contains(&id)
+    }
+
+    /// 动作类出站的白名单判断：带目标群的按群判断、带目标人的按 QQ 判断，
+    /// 两头都没有的（发说说这类往公共空间发的）测试期不执行。
+    pub(crate) fn action_allowed(&self, req: &serde_json::Value) -> bool {
+        if !self.test_only {
+            return true;
+        }
+        let params = req.get("params");
+        let id_of = |k: &str| {
+            params
+                .and_then(|p| p.get(k))
+                .and_then(serde_json::Value::as_i64)
+        };
+        // send_msg 私聊带 user_id、群聊带 group_id，群管 / 签到 / 点赞也都带其中之一
+        if let Some(g) = id_of("group_id") {
+            return self.send_allowed("group", g);
+        }
+        if let Some(u) = id_of("user_id") {
+            return self.send_allowed("private", u);
+        }
+        false
+    }
+
     /// 消息段发送：桥接走段数组（图片带 openqq_media 描述符），WS 走 CQ 码字符串。
     pub(crate) fn enqueue_segs(&mut self, mtype: &'static str, id: i64, segs: &OutMsg) -> bool {
         if segs.is_empty() {
+            return false;
+        }
+        if !self.send_allowed(mtype, id) {
+            self.push_event(Event {
+                time: "--:--:--".into(),
+                kind: "send.blocked".into(),
+                detail: format!(
+                    "测试白名单：已拦截发往{} {} 的消息",
+                    if mtype == "group" { "群" } else { " QQ " },
+                    id
+                ),
+                born: std::time::Instant::now(),
+            });
             return false;
         }
         if self.bridge_tx.is_some() {
@@ -1192,7 +1337,7 @@ impl OpenQq {
             };
             let request = serde_json::json!({"action": "send_msg", "params": params});
             if let Some(tx) = &self.bridge_tx {
-                let _ = tx.send(BridgeCmd::Action { request });
+                let _ = tx.send(BridgeCmd::Action { request, reply: None });
             }
             true
         } else if let Some(tx) = &self.cmd_tx {
@@ -1612,5 +1757,48 @@ mod wake_tests {
         assert!(OpenQq::group_wake(false, true, "大肥鱼", "大肥鱼在吗"));
         // 人格名为空时不能 contains("") 恒真，否则每条都回
         assert!(!OpenQq::group_wake(false, true, "", "任何话"));
+    }
+
+    #[test]
+    fn 测试白名单只放过指定会话() {
+        let mut app = OpenQq::mock();
+        // 关着的时候谁都能发
+        assert!(app.send_allowed("group", 123));
+        app.test_only = true;
+        app.test_uids_text = "3340916597".into();
+        app.test_groups_text = "775332630".into();
+        assert!(app.send_allowed("private", 3340916597));
+        assert!(app.send_allowed("group", 775332630));
+        assert!(!app.send_allowed("private", 20002));
+        assert!(!app.send_allowed("group", 20003));
+        // 群号不能当 QQ 用，反过来也不行
+        assert!(!app.send_allowed("private", 775332630));
+        assert!(!app.send_allowed("group", 3340916597));
+    }
+
+    #[test]
+    fn 测试白名单拦截动作() {
+        let mut app = OpenQq::mock();
+        app.test_only = true;
+        app.test_uids_text = "3340916597".into();
+        app.test_groups_text = "775332630".into();
+        let send_group = serde_json::json!({
+            "action": "send_msg",
+            "params": {"message_type": "group", "group_id": 775332630, "message": []}
+        });
+        assert!(app.action_allowed(&send_group));
+        let send_other = serde_json::json!({
+            "action": "send_msg",
+            "params": {"message_type": "group", "group_id": 20003, "message": []}
+        });
+        assert!(!app.action_allowed(&send_other));
+        // 禁言带群号：白名单群照常执行，别的群拦下
+        let mute = serde_json::json!({"action": "set_group_ban", "params": {"group_id": 775332630}});
+        assert!(app.action_allowed(&mute));
+        let mute_other = serde_json::json!({"action": "set_group_ban", "params": {"group_id": 20003}});
+        assert!(!app.action_allowed(&mute_other));
+        // 发说说没有目标会话，测试期一律拦
+        let qzone = serde_json::json!({"action": "qzone_publish", "params": {"content": "hi"}});
+        assert!(!app.action_allowed(&qzone));
     }
 }

@@ -3,6 +3,21 @@ use crate::*;
 
 impl OpenQq {
     pub(crate) fn settings_page(&mut self, ui: &mut Ui<'_>) {
+        // 自动检测在后台线程跑（要起 reg.exe，别卡 UI），结果到这一帧收
+        if let Some(rx) = self.qq_detect.take() {
+            match rx.try_recv() {
+                Ok(Some(dir)) => {
+                    self.qq_root = dir.display().to_string();
+                    self.status = format!("已找到 QQ：{}", self.qq_root);
+                }
+                Ok(None) => {
+                    self.status =
+                        "没找到 QQ 安装目录，请手动填写（一般是 …\\Tencent\\QQNT）".into();
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.qq_detect = Some(rx),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
         ui.scroll().fill().p(16).gap(14).children(|ui| {
             ui.heading("OneBot 连接");
             ui.column().w_fill().gap(8).children(|ui| {
@@ -31,7 +46,27 @@ impl OpenQq {
             ui.heading("QQ 桥接（直接挂接 QQ NT）");
             ui.column().w_fill().gap(8).children(|ui| {
                 ui.text("QQ 安装目录").text_sm().muted();
-                ui.text_input(&mut self.qq_root).placeholder(r"C:\Program Files\Tencent\QQNT");
+                ui.row().w_fill().gap(8).children(|ui| {
+                    ui.text_input(&mut self.qq_root)
+                        .w_fill()
+                        .placeholder(r"C:\Program Files\Tencent\QQNT");
+                    let detecting = self.qq_detect.is_some();
+                    if ui
+                        .button(if detecting { "查找中…" } else { "自动检测" })
+                        .clicked()
+                        && !detecting
+                    {
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        let waker = ui.waker();
+                        std::thread::spawn(move || {
+                            let found = util::detect_qq_root();
+                            let _ = tx.send(found);
+                            waker.wake();
+                        });
+                        self.qq_detect = Some(rx);
+                        self.status = "正在查找 QQ 安装目录…".into();
+                    }
+                });
             });
             ui.text("启动前请先完全退出 QQ，由本程序拉起并挂接。").text_sm().muted();
             ui.row().gap(8).children(|ui| {
@@ -73,6 +108,67 @@ impl OpenQq {
             ui.text("只有管理员能用群管等管理命令；每群开关在「插件」页的插件设置里。")
                 .text_sm()
                 .muted();
+            ui.separator();
+            ui.heading("测试发送白名单");
+            ui.checkbox(&mut self.test_only, "只往白名单里的 QQ / 群发消息（测试模式）");
+            ui.column().w_fill().gap(8).children(|ui| {
+                ui.text("允许的 QQ 号（逗号分隔）").text_sm().muted();
+                ui.text_input(&mut self.test_uids_text)
+                    .w_fill()
+                    .placeholder("例如 3340916597");
+                ui.text("允许的群号（逗号分隔）").text_sm().muted();
+                ui.text_input(&mut self.test_groups_text)
+                    .w_fill()
+                    .placeholder("例如 775332630");
+            });
+            ui.row().gap(8).children(|ui| {
+                if ui.button("保存白名单").clicked() {
+                    self.status = match save_settings(self) {
+                        Ok(()) => "白名单已保存".into(),
+                        Err(e) => e,
+                    };
+                }
+            });
+            ui.text(
+                "开启后：其他会话的回复、禁言 / 撤回等动作、定时说说都不会发出，只在事件流记一条拦截。",
+            )
+            .text_sm()
+            .muted();
+            ui.separator();
+            ui.heading("QQ 空间登录态");
+            let state = match std::fs::metadata(util::qzone_cookie_path()) {
+                Ok(m) => {
+                    let mins = m
+                        .modified()
+                        .ok()
+                        .and_then(|t| std::time::SystemTime::now().duration_since(t).ok())
+                        .map(|d| d.as_secs() / 60)
+                        .unwrap_or(0);
+                    if mins < 2 {
+                        "已登录（刚刚保存）".to_string()
+                    } else if mins < 120 {
+                        format!("已登录（{mins} 分钟前保存）")
+                    } else {
+                        format!("已登录（{} 小时前保存）", mins / 60)
+                    }
+                }
+                Err(_) => "未登录".to_string(),
+            };
+            ui.text(state.as_str()).text_sm();
+            ui.row().gap(8).children(|ui| {
+                if ui.button("扫码登录空间").primary().clicked() {
+                    self.start_qzone_login();
+                }
+                if ui.button("清除登录态").clicked() {
+                    let _ = std::fs::remove_file(util::qzone_cookie_path());
+                    self.status = "已清除 QQ 空间登录态".into();
+                }
+            });
+            ui.text(
+                "扫码窗口用手机 QQ 登录 qzone.qq.com，成功后自动保存 cookie（含 HttpOnly 的 p_skey）。空间说说要靠这份登录态才发得出去。",
+            )
+            .text_sm()
+            .muted();
             ui.separator();
             ui.heading("其他");
             ui.checkbox(&mut self.auto_scroll, "消息自动滚动到底部（吸底跟随）");

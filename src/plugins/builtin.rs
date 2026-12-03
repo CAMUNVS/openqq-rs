@@ -1350,6 +1350,7 @@ impl Plugin for ModTool {
                 let enable = !matches!(args.trim(), "关" | "off" | "0");
                 vec![Out::Action {
                     request: json!({"action": "set_group_whole_ban", "params": {"group_id": ctx.id, "enable": enable}}),
+                    reply: None,
                 }]
             }
             "撤回" => {
@@ -1384,14 +1385,17 @@ impl Plugin for ModTool {
                     "禁言" => vec![Out::Action {
                         request: json!({"action": "set_group_ban", "params": {
                             "group_id": ctx.id, "user_id": target, "duration": mins * 60}}),
+                        reply: None,
                     }],
                     "解禁" => vec![Out::Action {
                         request: json!({"action": "set_group_ban", "params": {
                             "group_id": ctx.id, "user_id": target, "duration": 0}}),
+                        reply: None,
                     }],
                     _ => vec![Out::Action {
                         request: json!({"action": "set_group_kick", "params": {
                             "group_id": ctx.id, "user_id": target}}),
+                        reply: None,
                     }],
                 };
                 if receipt {
@@ -1467,6 +1471,7 @@ impl ModTool {
             let mid: i64 = msg_id.parse().unwrap_or(0);
             Out::Action {
                 request: json!({"action": "delete_msg", "params": {"message_id": mid}}),
+                reply: None,
             }
         } else {
             Out::Action {
@@ -1475,6 +1480,7 @@ impl ModTool {
                     "peerUid": ctx.id.to_string(),
                     "msgId": msg_id,
                 }}}),
+                reply: None,
             }
         }
     }

@@ -62,6 +62,11 @@ function validate(request, params) {
       return { kind: 'emoji_like', ref, emoji, set: flag(params.set, 'set', true) };
     }
     case 'send_like': return { kind: 'send_like', user: user(), times: integer(params.times, 'times', 1, 20, 1) };
+    case 'qzone_publish': {
+      const content = text(params.content, 'content', 4000);
+      if (!content.trim()) throw fail('说说内容不能为空');
+      return { kind: 'qzone_publish', content };
+    }
     case 'get_friend_list': return { kind: 'friend_list' };
     case 'get_group_list': return { kind: 'group_list' };
     case 'get_group_info': return { kind: 'group_info', group: group() };
@@ -73,7 +78,7 @@ function validate(request, params) {
 }
 
 const kinds = new Set(['group_kick', 'group_ban', 'group_whole_ban', 'group_admin', 'group_card', 'group_name', 'group_leave', 'group_request', 'friend_request',
-  'delete_msg', 'emoji_like', 'send_like', 'friend_list', 'group_list', 'group_info', 'group_member_list', 'group_member_info', 'stranger_info']);
+  'delete_msg', 'emoji_like', 'send_like', 'qzone_publish', 'friend_list', 'group_list', 'group_info', 'group_member_list', 'group_member_info', 'stranger_info']);
 
 // QQ reports refusals inside the resolved value; methods that return nothing are treated as accepted.
 function outcome(result, what) {
@@ -100,6 +105,98 @@ function strangerOf(user, detail) {
   const info = detail?.simpleInfo?.baseInfo ?? {};
   const number = value => Number.isSafeInteger(Number(value)) && Number(value) >= 0 ? Number(value) : 0;
   return { user_id: Number(user), nickname: String(core.nick ?? detail?.nick ?? ''), sex: info.sex === 1 ? 'male' : info.sex === 2 ? 'female' : 'unknown', age: number(info.age) };
+}
+
+// 主程序扫码登录后保存的网页登录态（qzone-login.exe 写入 data/qzone_cookie.json）。
+// 新版 QQ 的注入层读不到 cookie，只能靠这份。
+function savedCookie() {
+  try {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const p = path.join(__dirname, '..', 'data', 'qzone_cookie.json');
+    const j = JSON.parse(fs.readFileSync(p, 'utf8'));
+    return typeof j.cookie === 'string' ? j.cookie : '';
+  } catch {
+    return '';
+  }
+}
+
+// QQ 的登录态 cookie 归 MSF 管，按域名换一段 "k=v; k=v"。各版本方法名不一，逐个试。
+async function domainCookies(session, domain) {
+  const services = [];
+  for (const getter of ['getMSFService', 'getWebService', 'getLoginService']) {
+    let svc;
+    try { svc = session[getter]?.(); } catch { continue; }
+    if (svc) services.push(svc);
+  }
+  for (const svc of services) {
+    for (const name of ['getCookies', 'getCookie', 'getCookieString']) {
+      let fn;
+      try { fn = svc[name]; } catch { continue; }
+      if (typeof fn !== 'function') continue;
+      let value;
+      try { value = await fn.call(svc, domain); } catch { continue; }
+      if (typeof value === 'string' && value.includes('=')) return value;
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        const pairs = Object.entries(value).filter(([, v]) => typeof v === 'string' && v);
+        if (pairs.length) return pairs.map(([k, v]) => `${k}=${v}`).join('; ');
+      }
+    }
+  }
+  return '';
+}
+
+// QQ 空间的 g_tk：由 p_skey（没有就用 skey）按 djb2 变体滚出来，取低 31 位。
+function gtkOf(cookie) {
+  const pick = name => {
+    const match = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(cookie);
+    return match ? decodeURIComponent(match[1]) : '';
+  };
+  const skey = pick('p_skey') || pick('skey');
+  if (!skey) return 0;
+  let hash = 5381;
+  for (let i = 0; i < skey.length; i++) hash += (hash << 5) + skey.charCodeAt(i);
+  return hash & 0x7fffffff;
+}
+
+// 发表说说（老 cgi：emotion_cgi_publish_v6）。返回 QQ 空间原始响应文本。
+function qzonePublish(uin, cookie, content) {
+  const body = new URLSearchParams({
+    syn_tweet_verson: '1', paramstr: '1', who: '1', con: content, feedversion: '1', ver: '1',
+    ugc_right: '1', to_sign: '0', hostuin: uin, code_version: '1', format: 'json',
+    qzreferrer: `https://user.qzone.qq.com/${uin}`,
+  }).toString();
+  const url = `https://user.qzone.qq.com/proxy/domain/taotao.qzone.qq.com/cgi-bin/emotion_cgi_publish_v6?g_tk=${gtkOf(cookie)}`;
+  return new Promise((resolve, reject) => {
+    const req = require('node:https').request(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Content-Length': Buffer.byteLength(body),
+        Cookie: cookie,
+        Referer: `https://user.qzone.qq.com/${uin}`,
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
+      },
+      timeout: 15000,
+    }, res => {
+      const chunks = [];
+      res.on('data', chunk => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('timeout', () => req.destroy(new Error('QQ 空间请求超时')));
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+// QQ 空间回的是 _Callback({...}) 或裸 JSON；code=0 才算发出去。
+function qzoneResult(raw) {
+  const body = String(raw).trim().replace(/^_Callback\(/, '').replace(/\);?$/, '');
+  let data;
+  try { data = JSON.parse(body); } catch { return { ok: false, message: 'QQ 空间返回无法解析：' + body.slice(0, 120) }; }
+  const code = Number(data.code ?? data.ret ?? data.subcode ?? -1);
+  if (code === 0) return { ok: true, tid: String(data.tid ?? '') };
+  return { ok: false, message: String(data.message ?? data.msg ?? `code=${code}`) };
 }
 
 async function run(action, ctx) {
@@ -171,6 +268,19 @@ async function run(action, ctx) {
       ensure();
       outcome(await session.getProfileLikeService().setBuddyProfileLike({ friendUid: uid, sourceId: 71, doLikeCount: action.times, doLikeTollCount: 0 }), '点赞');
       return null;
+    }
+    case 'qzone_publish': {
+      const uin = String(ctx.self?.uin ?? '');
+      if (!/^\d+$/.test(uin)) throw fail('拿不到机器人自己的 QQ 号，未发送', 1500);
+      const cookie = savedCookie() || await domainCookies(session, 'qzone.qq.com');
+      ensure();
+      if (!cookie) throw fail('拿不到 QQ 空间登录态（cookie 为空），未发送', 1500);
+      if (!gtkOf(cookie)) throw fail('cookie 里没有 p_skey / skey，算不出 g_tk，未发送', 1500);
+      const res = await qzonePublish(uin, cookie, action.content);
+      ensure();
+      const parsed = qzoneResult(res.text);
+      if (!parsed.ok) throw fail(`QQ 空间拒绝发布：${parsed.message}`, 1500);
+      return parsed;
     }
     case 'friend_list': return ctx.friendList();
     case 'group_list': return (await ctx.groupList(true)).map(groupOf);

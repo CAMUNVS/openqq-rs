@@ -36,7 +36,7 @@ function createSessionHook(report) {
     try {
       if (!/^[1-9]\d*$/.test(self.uin) || !Number.isSafeInteger(Number(self.uin))) throw new Error('会话尚未提供有效 QQ 号');
       const registrations = [];
-      const attachment = { registrations, ready: false };
+      const attachment = { registrations, ready: false, uin: String(self.uin) };
       attached.set(session, attachment);
       const current = () => active && attached.get(session) === attachment;
       const receive = createEventReceiver(session, self, emit, current);
@@ -176,7 +176,9 @@ function createSessionHook(report) {
   }
   async function execute(request) {
     const sessions = [...attached.values()].filter(value => value.ready);
-    if (!active || sessions.length !== 1) throw Object.assign(new Error('需要唯一的已初始化 QQ 会话'), { retcode: 1502 });
+    if (!active || sessions.length === 0) throw Object.assign(new Error('需要唯一的已初始化 QQ 会话'), { retcode: 1502 });
+    // QQ 可能给多个窗口进程各注入一次，同一账号会挂出多个会话；同账号时取先就绪的那个即可。
+    if (new Set(sessions.map(value => value.uin)).size > 1) throw Object.assign(new Error('同时存在多个已登录的 QQ 账号，请只保留一个'), { retcode: 1502 });
     return sessions[0].actions.execute(request);
   }
   return { hookWrapper, dispose, execute };

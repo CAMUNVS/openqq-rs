@@ -52,18 +52,31 @@ if ($env:USERPROFILE -and $env:USERPROFILE -notmatch '\s') {
 
 # ---- 1. 主程序 release ----
 if (-not $SkipBuild) {
-    Write-Host "[1/4] cargo build --release"
+    Write-Host "[1/6] cargo build --release"
     & $cargo build --release
     if ($LASTEXITCODE -ne 0) { throw "release 编译失败" }
+
+    # 扫码登录是独立 crate（WebView2 依赖不进主程序），产物要跟主 exe 放一起：
+    # 主程序按 exe 同目录找 qzone-login.exe，缺了就在状态栏提示找不到。
+    Write-Host "[2/6] cargo build --release (qzone-login)"
+    Push-Location "qzone-login"
+    & $cargo build --release
+    $qzoneCode = $LASTEXITCODE
+    Pop-Location
+    if ($qzoneCode -ne 0) { throw "qzone-login 编译失败" }
+} else {
+    Write-Host "[1/6] 跳过编译"
+    Write-Host "[2/6] 跳过编译（qzone-login）"
 }
 
 # ---- 2. 组装载荷目录（安装器会把它整个嵌进去） ----
-Write-Host "[2/4] 组装 dist\pkg"
+Write-Host "[3/6] 组装 dist\pkg"
 $dist = Join-Path $root "dist"
 $pkg = Join-Path $dist "pkg"
 if (Test-Path $pkg) { Remove-Item -Recurse -Force $pkg }
 New-Item -ItemType Directory -Path $pkg -Force | Out-Null
 Copy-Item "target\release\openqq-rs.exe" $pkg
+Copy-Item "qzone-login\target\release\qzone-login.exe" $pkg
 Copy-Item "target\release\native" $pkg -Recurse
 Copy-Item "settings.example.json", "README.md", "LICENSE", "NOTICE" $pkg
 Copy-Item "packaging\快速开始.txt" $pkg
@@ -71,12 +84,12 @@ Copy-Item "packaging\快速开始.txt" $pkg
 # ---- 3. 编译安装器：先卸载器、再安装器 ----
 # 顺序不能反：安装器在构建期把卸载器 exe 读进二进制里（include_bytes!），
 # 卸载器还没编出来就只能退化成「复制安装器自身」那个 8MB 的大块头。
-Write-Host "[3/5] 编译卸载器"
+Write-Host "[4/6] 编译卸载器"
 Push-Location "packaging\installer"
 & $cargo build --release --bin openqq-rs-uninstaller
 $code = $LASTEXITCODE
 if ($code -eq 0) {
-    Write-Host "[4/5] 编译安装器（嵌入载荷与卸载器）"
+    Write-Host "[5/6] 编译安装器（嵌入载荷与卸载器）"
     & $cargo build --release --bin openqq-rs-setup
     $code = $LASTEXITCODE
 }
@@ -84,7 +97,7 @@ Pop-Location
 if ($code -ne 0) { throw "安装器编译失败" }
 
 # ---- 4. 出包 ----
-Write-Host "[5/5] 打 zip + 收安装包 + 校验和"
+Write-Host "[6/6] 打 zip + 收安装包 + 校验和"
 $stage = Join-Path $dist "OpenQQ-rs-$Version-win64"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Path $stage -Force | Out-Null

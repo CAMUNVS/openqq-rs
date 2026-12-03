@@ -9,7 +9,7 @@
 | 上游版本 | 0.4.0（上游 `package.json`） |
 | 取码时间 | 2026-11 月下旬（上游清空前的快照） |
 | 许可证 | AGPL-3.0-or-later（全文见仓库根 `LICENSE`） |
-| 是否修改 | **未修改**。14 个文件与上游快照逐字节一致 |
+| 是否修改 | **已修改**：`admin.cjs` 增加了 QQ 空间发说说相关代码，见下方「本地改动登记」 |
 | 上游现状 | 上游于 2026-11-30 提交 `9b94a3a`（"chore: keep empty repository shell"）清空了全部源码，仅保留 LICENSE。本目录是清空前的快照 |
 
 ## 保留 Linux 分支的原因
@@ -26,7 +26,13 @@
 
 ## 本地改动登记
 
-（暂无。若修改，请在此追加：日期 / 文件 / 改动）
+| 日期 | 文件 | 改动 |
+|---|---|---|
+| 2026-12-03 | `admin.cjs` | 新增 `savedCookie()`：读主程序扫码登录后写在 `data/qzone_cookie.json` 的网页登录态（新版 QQ 注入层拿不到 cookie）。 |
+| 2026-12-03 | `admin.cjs` | 新增 `domainCookies()` / `gtkOf()` / `qzonePublish()` / `qzoneResult()`，以及 `qzone_publish` 动作：用保存的 cookie 走空间老 CGI（`emotion_cgi_publish_v6`）发说说。 |
+| 2026-12-03 | `admin.cjs` | 曾有 `group_sign` 动作（按方法名候选 + 原型链反射找群签到、退化到网页签到）。因当前 QQ NT 版本 `GroupService` 243 个方法里无签到 API、`qun.qq.com` 签到 CGI 已下线（404），该动作已整体删除。 |
+| 2026-12-03 | `actions.cjs` | `admin.run()` 的上下文多传一个 `self`（发说说要取机器人自己的 uin）。 |
+| 2026-12-03 | `session.cjs` | 同一账号被多个 QQ 窗口进程各注入一次时，不再因「会话数不为 1」直接失败；按 uin 判重，同账号取先就绪的那个，多账号仍报错。 |
 
 ## 版权
 
