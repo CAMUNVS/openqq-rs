@@ -10,7 +10,12 @@ pub mod shell;
 pub mod ui_kit;
 
 pub const APP: &str = "OpenQQ-rs";
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// 发布版本：打包脚本用 `OPENQQ_VERSION` 传进来；单独 `cargo build` 时退回
+/// 安装器自身的 crate 版本（那个号只跟着安装器逻辑走，不代表产品版本）。
+pub const VERSION: &str = match option_env!("OPENQQ_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 /// 控制面板「卸载或更改程序」里的注册表项
 pub const UNINSTALL_KEY: &str =

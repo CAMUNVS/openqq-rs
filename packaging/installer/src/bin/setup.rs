@@ -294,7 +294,7 @@ impl Setup {
         let mut go = false;
         let solid = !self.denied();
         ui.row().w_fill().justify_between().children(|ui| {
-            ui.text(format!("安装包 {} MB · 无需管理员权限", payload_mb()))
+            ui.text(format!("安装后约 {} MB · 无需管理员权限", payload_mb()))
                 .text_sm()
                 .muted();
             ui.row().gap(8).children(|ui| {

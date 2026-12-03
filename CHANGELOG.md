@@ -26,6 +26,12 @@
 - 插件页翻页改为横向滑动
 - 修复帧节奏：去掉垂直同步的补偿 sleep，debug 与 release 均稳定 60fps
 
+### 打包与安装
+- 安装器版本号跟着发布版本走：界面标题、exe 属性、卸载列表里的 DisplayVersion 都是 0.2.0（之前固定成安装器自身 crate 的 0.1.1）
+- 修掉卸载器没被嵌进安装包的问题：以前 build.rs 在卸载器还不存在时不给 cargo 登记依赖，先编卸载器再编安装器的顺序会失效，装出来的 uninstall.exe 退化成复制安装包自身（12 MB）；现在是 2.2 MB 的独立小程序
+- 校验和生成不再依赖 `Get-FileHash`（VsDevCmd 会改 PSModulePath，模块可能加载不到），改用 .NET 实现，SHA256SUMS.txt 不再为空
+- 底栏文案「安装包 12.0 MB」改成「安装后约 12.0 MB」，与实际安装占用一致
+
 ### 代码结构
 - `src/main.rs` 从 2818 行降到 1536 行：六个页面拆到 `src/ui/`（chat / events / plugins / dialog / persona / connect / settings），根文件只留状态机、消息分发与事件循环
 

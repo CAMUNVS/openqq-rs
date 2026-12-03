@@ -12,6 +12,10 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
+# 安装器里的版本号（界面、VERSIONINFO、注册表 DisplayVersion）都跟着这个走，
+# 否则 installer 自己的 crate 版本永远停在 0.x，属性面板和实际发布版对不上。
+$env:OPENQQ_VERSION = $Version
+
 # ---- 环境：把 rc.exe 拉进 PATH，否则 exe 会静默没有图标 ----
 # 只认名字是版本号的目录：bin 下面还有 x64 / x86 这种目录，按字符串降序会把
 # "x64" 排到 10.0.xxxx 前面，拼出来是个不存在的路径（这个坑踩过一次）。
@@ -70,8 +74,15 @@ Copy-Item "$pkg\*" $stage -Recurse
 Compress-Archive -Path $stage -DestinationPath (Join-Path $dist "OpenQQ-rs-$Version-win64-portable.zip") -CompressionLevel Optimal -Force
 Copy-Item "packaging\installer\target\release\openqq-rs-setup.exe" (Join-Path $dist "OpenQQ-rs-Setup-$Version.exe") -Force
 
+# 校验和：不依赖 Get-FileHash（VsDevCmd 会改 PSModulePath，模块可能加载不到）
+$sha = [System.Security.Cryptography.SHA256]::Create()
 Get-ChildItem $dist -File | Where-Object { $_.Extension -in ".zip", ".exe" } | ForEach-Object {
-    $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+    $fs = [IO.File]::OpenRead($_.FullName)
+    try {
+        $h = ([BitConverter]::ToString($sha.ComputeHash($fs)) -replace '-', '').ToLower()
+    } finally {
+        $fs.Dispose()
+    }
     "$h  $($_.Name)"
 } | Set-Content (Join-Path $dist "SHA256SUMS.txt") -Encoding ascii
 
