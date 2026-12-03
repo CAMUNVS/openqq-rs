@@ -596,6 +596,10 @@ pub(crate) struct OpenQq {
     // 插件后台任务（网络 / 渲染）
     job_tx: Option<Sender<JobResult>>,
     job_rx: Option<Receiver<JobResult>>,
+    /// 插件定时心跳（订阅推送之类），约 5 秒一次
+    last_tick: Option<std::time::Instant>,
+    /// 已经起了"每 3 秒唤醒一帧"的心跳线程
+    tick_waker_started: bool,
     // 插件权限：管理员 QQ 列表（本机账号天然算管理员）
     admins: Vec<i64>,
     admins_text: String,
@@ -874,6 +878,19 @@ impl OpenQq {
                 }
             }
         }
+        // 插件定时心跳：订阅推送之类（约 5 秒一次，具体间隔由插件自己控制）
+        let tick_due = self.last_tick.map(|t| t.elapsed().as_secs() >= 5).unwrap_or(true);
+        if tick_due {
+            self.last_tick = Some(std::time::Instant::now());
+            for (room, out) in self.host.tick() {
+                if room <= 0 {
+                    continue;
+                }
+                // 推送目标可能还没在会话列表里，先登记，不然消息页看不到
+                self.touch_session("group", room);
+                self.dispatch_outs("group", room, vec![out], "插件");
+            }
+        }
         self.host.save_if_dirty();
     }
 
@@ -915,10 +932,16 @@ impl OpenQq {
             .get(&(mtype, id))
             .map(|d| d.iter().cloned().collect())
             .unwrap_or_default();
+        // 长期记忆：挑相关条目拼在 system 后面（记忆插件关了就没有）
+        let mut system = self.persona_prompt.clone();
+        if let Some(hint) = self.host.memory_hint(mtype, id, user_text) {
+            system.push_str("\n\n");
+            system.push_str(&hint);
+        }
         self.llm_call_hist(
             mtype,
             id,
-            self.persona_prompt.clone(),
+            system,
             user_text.to_string(),
             self.persona_name.clone(),
             history,
@@ -1243,6 +1266,16 @@ impl App for OpenQq {
                     std::thread::sleep(std::time::Duration::from_millis(16));
                     w.wake();
                 }
+            });
+        }
+        // 定时任务不能靠帧驱动：窗口在后台或被遮挡时可能不重绘，
+        // 订阅推送就会停摆。这里每 3 秒主动唤醒一帧，drain 里的心跳照常跑。
+        if !self.tick_waker_started {
+            self.tick_waker_started = true;
+            let w = ui.waker();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                w.wake();
             });
         }
         if self.pending_connect {

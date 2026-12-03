@@ -32,7 +32,7 @@
 自己出包：
 
 ```powershell
-powershell -File packaging\build-release.ps1 -Version 0.2.1
+powershell -File packaging\build-release.ps1 -Version 0.2.2
 ```
 
 ## 它是什么 / 不是什么
@@ -47,7 +47,7 @@ powershell -File packaging\build-release.ps1 -Version 0.2.1
 - 六页界面：消息 / 事件流 / 插件 / 人格 / 连接 / 设置
 - 60Hz 帧节奏锁定：动效按真实时间推进，帧步距稳定 17~18ms（`sw-after.txt`）
 - 人格 + 大模型：人格提示词直接作 system prompt，OpenAI 兼容接口（DeepSeek 等）
-- 插件流水线：关键词自动回复 / 入群欢迎 / 消息统计，JSON 持久化
+- 插件流水线：15 个内置插件，关键词回复 / 入群欢迎 / 消息统计 / 表情包 / 词云 / 随机图 / 翻译天气 / 群管 / 点歌，以及 0.2.2 新增的 **B 站订阅推送**（UP 主更新推群）、**AI 生图**（OpenAI 兼容 API 或本机 ComfyUI）、**长期记忆**（按会话记，聊天时按相关度注入）
 - 会话多时会话条横向滚动，不撑爆窗口
 
 ## 快速开始
