@@ -10,6 +10,7 @@
 mod builtin;
 mod config;
 mod draw;
+mod forward;
 mod media;
 mod memory;
 mod net;
@@ -18,6 +19,7 @@ mod sub;
 pub use builtin::*;
 pub use config::*;
 pub use draw::*;
+pub use forward::*;
 pub use media::*;
 pub use memory::*;
 pub use sub::*;
@@ -86,6 +88,12 @@ pub enum Out {
     Task {
         label: String,
         job: Box<dyn FnOnce() -> Result<Out, String> + Send>,
+    },
+    /// 发到另一个会话（搬运转发用）：主界面按这里的目标分发
+    To {
+        mtype: &'static str,
+        id: i64,
+        segs: OutMsg,
     },
 }
 
@@ -305,6 +313,7 @@ impl PluginHost {
             Box::new(BiliSub::default()),
             Box::new(AiDraw::default()),
             Box::new(Memory::default()),
+            Box::new(Forward::default()),
         ];
         // 每个插件的配置先补齐默认值，后面 load 再用落盘值覆盖
         for p in &mut plugins {
