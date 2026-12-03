@@ -451,9 +451,19 @@ impl Plugin for RandomImg {
         &mut self.cfg
     }
     fn extra_ui(&mut self, ui: &mut Ui<'_>) {
+        let g = self.cfg.group();
+        if g != 0 {
+            let own = self.cfg.group_value(g, "sources").is_some();
+            let t = if own {
+                format!("群 {g} 的图源（只影响本群）")
+            } else {
+                format!("群 {g} 未单独配置，当前继承全局；改一下就会单独存")
+            };
+            ui.text(t).text_sm().muted();
+        }
         // 提示画在列表上方：列表多时下方会被视口裁掉
-        let bad = self
-            .sources
+        let mut rows = self.srcs_now();
+        let bad = rows
             .iter()
             .filter(|r| r.on)
             .filter(|r| {
@@ -467,8 +477,8 @@ impl Plugin for RandomImg {
                 .text_sm()
                 .text_color(danger);
         }
-        if rows_ui(ui, &mut self.sources, &IMG_LIST) {
-            self.dirty = true;
+        if rows_ui(ui, &mut rows, &IMG_LIST) {
+            self.set_srcs_now(rows);
         }
     }
     fn take_dirty(&mut self) -> bool {
@@ -519,9 +529,36 @@ impl Plugin for RandomImg {
 }
 
 impl RandomImg {
+    /// 当前视角的图源：群视角下有覆盖用自己的，否则继承全局。
+    fn srcs_now(&self) -> Vec<Row> {
+        let g = self.cfg.group();
+        if g != 0 {
+            if let Some(v) = self.cfg.group_value(g, "sources") {
+                if let Ok(rows) = serde_json::from_value::<Vec<Row>>(v.clone()) {
+                    if !rows.is_empty() {
+                        return rows;
+                    }
+                }
+            }
+        }
+        self.sources.clone()
+    }
+
+    /// 写回当前视角；群视角写群层，不动全局。
+    fn set_srcs_now(&mut self, rows: Vec<Row>) {
+        let g = self.cfg.group();
+        if g == 0 {
+            self.sources = rows;
+        } else {
+            let v = serde_json::to_value(&rows).unwrap_or(Value::Null);
+            self.cfg.set_group_value(g, "sources", v);
+        }
+        self.dirty = true;
+    }
+
     fn src(&self) -> String {
-        let urls: Vec<&str> = self
-            .sources
+        let rows = self.srcs_now();
+        let urls: Vec<&str> = rows
             .iter()
             .filter(|r| r.on)
             .map(|r| r.cell(0).trim())

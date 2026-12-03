@@ -291,6 +291,26 @@ impl Cfg {
         self.by_group.get(&g).map(|m| !m.is_empty()).unwrap_or(false)
     }
 
+    /// 读某个群层上的任意值（列表配置也走这里）。
+    pub fn group_value(&self, g: i64, key: &str) -> Option<&Value> {
+        self.by_group.get(&g).and_then(|m| m.get(key))
+    }
+
+    /// 写某个群层上的任意值（列表配置也走这里）。
+    pub fn set_group_value(&mut self, g: i64, key: &str, v: Value) {
+        self.by_group.entry(g).or_default().insert(key.to_string(), v);
+    }
+
+    /// 删掉某个群层上的键。
+    pub fn remove_group_value(&mut self, g: i64, key: &str) {
+        if let Some(m) = self.by_group.get_mut(&g) {
+            m.remove(key);
+            if m.is_empty() {
+                self.by_group.remove(&g);
+            }
+        }
+    }
+
     /// 丢掉某个群的全部覆盖（回到继承全局）。
     pub fn clear_group(&mut self, g: i64) {
         self.by_group.remove(&g);
@@ -312,7 +332,8 @@ impl Cfg {
     }
 
     /// 从落盘数据里吸收所有标量键：数组 / 对象是插件自己的数据结构，跳过。
-    /// `by_group` 例外，它是框架自己的群级覆盖层。
+    /// `by_group` 例外，它是框架自己的群级覆盖层；群层里除了标量，也允许
+    /// 列表型的覆盖（关键词规则 / 欢迎语模板 / 图源）。
     pub fn absorb(&mut self, v: &Value) {
         let Some(m) = v.as_object() else { return };
         for (k, val) in m {
@@ -323,7 +344,7 @@ impl Cfg {
                         let Some(inner) = gv.as_object() else { continue };
                         let mut kv = Map::new();
                         for (kk, vv) in inner {
-                            if vv.is_string() || vv.is_number() || vv.is_boolean() {
+                            if vv.is_string() || vv.is_number() || vv.is_boolean() || vv.is_array() {
                                 kv.insert(kk.clone(), vv.clone());
                             }
                         }
@@ -415,7 +436,8 @@ impl Cfg {
 // ================= 行列表（条目模板组） =================
 
 /// 列表中的一行：若干单元格，`on` 是这一条的开关。
-#[derive(Clone, Default, Debug)]
+/// 群级覆盖层直接按这个结构存（全局层另有各自的旧格式，见各插件 save/load）。
+#[derive(Clone, Default, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Row {
     pub cells: Vec<String>,
     pub on: bool,
