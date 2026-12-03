@@ -17,7 +17,11 @@ const PRODUCT: &str = "OpenQQ-rs";
 fn main() {
     let crate_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".into());
+    let version = std::env::var("OPENQQ_VERSION")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".into()));
+    println!("cargo:rerun-if-env-changed=OPENQQ_VERSION");
 
     let ico = crate_dir.join("../../assets/app.ico");
     let ico = ico.canonicalize().unwrap_or(ico);
@@ -111,6 +115,9 @@ fn main() {
             "/// 没编出卸载器，运行时回退成复制安装器自身（功能一样，只是占空间）\n\
              pub static UNINSTALLER: &[u8] = &[];\n",
         );
+        // 不存在时也要登记：先编卸载器、再编安装器的流程里，这行缺失会让
+        // cargo 复用「没找到」的旧结果，卸载器白编，安装包回退成复制自身。
+        println!("cargo:rerun-if-changed={}", uninstaller.display());
         println!(
             "cargo:warning=没找到 {}，卸载器将回退为复制安装器自身。\
              要生成精简卸载器，先执行 cargo build --release --bin openqq-rs-uninstaller",
