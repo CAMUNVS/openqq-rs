@@ -101,12 +101,15 @@ fn loose_i64(v: Option<&Value>) -> Option<i64> {
     }
 }
 
-/// 把 QQ 内脚本的元素数组粗略转成可读文本（完整转换在 OneBot 映射阶段做）。
+/// 元素数组 → (可读文本, 图片路径, @目标)。
 /// `self_uin` 用于把「@ 机器人自己」标成 `[@我]`，供人格自动回复识别点名。
-fn elements_text(elements: &Value, self_uin: i64) -> String {
+/// 图片取 events.cjs 解析出的本地路径 sourcePath（收图插件要用）。
+fn elements_info(elements: &Value, self_uin: i64) -> (String, Vec<String>, Vec<i64>) {
     let mut out = String::new();
+    let mut images = Vec::new();
+    let mut ats = Vec::new();
     let Some(list) = elements.as_array() else {
-        return String::new();
+        return (out, images, ats);
     };
     for el in list {
         let kind = el.get("elementType").and_then(Value::as_i64).unwrap_or(0);
@@ -126,7 +129,11 @@ fn elements_text(elements: &Value, self_uin: i64) -> String {
                         out.push_str("[@全体]");
                     } else if self_uin != 0 && at_uid == self_uin {
                         out.push_str("[@我]");
+                        ats.push(at_uid);
                     } else {
+                        if at_uid != 0 {
+                            ats.push(at_uid);
+                        }
                         out.push_str(content.trim());
                         if content.trim().is_empty() {
                             out.push_str("[@]");
@@ -134,7 +141,18 @@ fn elements_text(elements: &Value, self_uin: i64) -> String {
                     }
                 }
             }
-            2 => out.push_str("[图片]"),
+            2 => {
+                out.push_str("[图片]");
+                // events.cjs 会把下载好的本地路径挂到元素顶层 sourcePath
+                let path = el
+                    .get("sourcePath")
+                    .or_else(|| el.get("picElement").and_then(|v| v.get("sourcePath")))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty());
+                if let Some(p) = path {
+                    images.push(p.to_string());
+                }
+            }
             3 => out.push_str("[文件]"),
             4 => out.push_str("[语音]"),
             5 => out.push_str("[视频]"),
@@ -146,7 +164,7 @@ fn elements_text(elements: &Value, self_uin: i64) -> String {
             _ => out.push_str("[消息]"),
         }
     }
-    out
+    (out, images, ats)
 }
 
 /// QQ 内脚本事件帧 → 界面事件。
@@ -185,14 +203,18 @@ fn convert(frame: &Value) -> Option<UiEvent> {
                 .or_else(|| loose_i64(frame.get("selfUin")))
                 .or_else(|| frame.get("self").and_then(|s| loose_i64(s.get("uin"))))
                 .unwrap_or(0);
-            let text = msg
-                .get("elements")
-                .map(|els| elements_text(els, self_id))
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "[无法解析的消息]".into());
+            let (text, images, ats) = match msg.get("elements") {
+                Some(els) => elements_info(els, self_id),
+                None => ("[无法解析的消息]".into(), Vec::new(), Vec::new()),
+            };
+            let text = if text.is_empty() { "[无法解析的消息]".into() } else { text };
             let time = loose_i64(msg.get("msgTime"))
                 .map(fmt_time)
                 .unwrap_or_else(|| "--:--:--".into());
+            let msg_id = msg
+                .get("msgId")
+                .map(|v| v.to_string().trim_matches('"').to_string())
+                .unwrap_or_default();
             Some(UiEvent::Message {
                 time,
                 from,
@@ -201,6 +223,9 @@ fn convert(frame: &Value) -> Option<UiEvent> {
                 id,
                 uid: loose_i64(msg.get("senderUin")).or_else(|| loose_i64(msg.get("senderUid"))).unwrap_or(0),
                 self_id,
+                msg_id,
+                ats,
+                images,
             })
         }
         "hello" => None,
@@ -461,13 +486,25 @@ mod tests {
     }
 
     #[test]
-    fn elements_text_标注艾特自己() {
+    fn elements_info_标注艾特自己() {
         let els = json!([{"elementType":1,"textElement":{"content":"@猫猫","atType":2,"atUid":"999"}}]);
-        assert_eq!(elements_text(&els, 999), "[@我]");
+        assert_eq!(elements_info(&els, 999).0, "[@我]");
+        assert_eq!(elements_info(&els, 999).2, vec![999]);
         let els = json!([{"elementType":1,"textElement":{"content":"@全体成员","atType":1}}]);
-        assert_eq!(elements_text(&els, 999), "[@全体]");
+        assert_eq!(elements_info(&els, 999).0, "[@全体]");
         let els = json!([{"elementType":1,"textElement":{"content":"你好","atType":0}}]);
-        assert_eq!(elements_text(&els, 999), "你好");
+        assert_eq!(elements_info(&els, 999).0, "你好");
+    }
+
+    #[test]
+    fn elements_info_抠图片路径() {
+        let els = json!([
+            {"elementType":2,"picElement":{"md5":"x"},"sourcePath":"C:\\cache\\a.jpg"},
+            {"elementType":1,"textElement":{"content":"看图","atType":0}}
+        ]);
+        let (text, images, _) = elements_info(&els, 0);
+        assert_eq!(text, "[图片]看图");
+        assert_eq!(images, vec!["C:\\cache\\a.jpg".to_string()]);
     }
 
     #[test]

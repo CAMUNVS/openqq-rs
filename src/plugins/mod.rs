@@ -1,0 +1,625 @@
+//! 插件框架 v2：
+//! - 消息段模型 `Segment`（文本 / @ / 图片），发送走统一的 `Out` 动作枚举
+//! - 命令框架：`/命令 参数`，别名、冷却、帮助自动注册
+//! - 事件钩子：on_message / on_event / on_command
+//! - 每插件独立存储：`data/<插件id>.json`（走 util::write_file_async 原子写）
+//! - 权限作用域：管理员命令 + 每群单独开关（off_groups）
+//!
+//! 插件本体在 builtin.rs（文本类）与 media.rs（图片类）。
+
+mod builtin;
+mod config;
+mod media;
+
+pub use builtin::*;
+pub use config::*;
+pub use media::*;
+
+use crate::util;
+use cpui::Ui;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+// ---------------- 消息段 ----------------
+
+/// 出站消息段。发送时桥接走 JSON 段数组，OneBot WS 走 CQ 码字符串。
+#[derive(Debug, Clone)]
+pub enum Segment {
+    Text(String),
+    /// @某人；-1 表示 @全体
+    At(i64),
+    /// 本地图片路径
+    Image(String),
+}
+
+pub type OutMsg = Vec<Segment>;
+
+impl Segment {
+    pub fn text(s: impl Into<String>) -> Segment {
+        Segment::Text(s.into())
+    }
+}
+
+/// 把消息段拼成界面可读文本。
+pub fn segs_display(segs: &OutMsg) -> String {
+    let mut out = String::new();
+    for s in segs {
+        match s {
+            Segment::Text(t) => out.push_str(t),
+            Segment::At(q) => {
+                if *q == -1 {
+                    out.push_str("[@全体]");
+                } else {
+                    out.push_str(&format!("[@{q}]"));
+                }
+            }
+            Segment::Image(_) => out.push_str("[图片]"),
+        }
+    }
+    out
+}
+
+/// 插件返回的动作。主界面按类型分发：文本直接发、动作走桥接 / WS、
+/// 大模型和耗时活（网络 / 渲染）进后台线程。
+pub enum Out {
+    /// 发一条消息
+    Msg(OutMsg),
+    /// 直接下发 OneBot 动作（禁言 / 撤回 / 踢人…），fire-and-forget
+    Action {
+        request: Value,
+    },
+    /// 交给大模型按 system 提示词生成回复（翻译等）
+    Llm {
+        label: String,
+        system: String,
+        user: String,
+    },
+    /// 后台任务：网络请求、图片渲染等。完成后再回一条消息
+    Task {
+        label: String,
+        job: Box<dyn FnOnce() -> Result<Out, String> + Send>,
+    },
+}
+
+impl Out {
+    pub fn text(s: impl Into<String>) -> Out {
+        Out::Msg(vec![Segment::text(s)])
+    }
+    pub fn image(path: impl Into<String>) -> Out {
+        Out::Msg(vec![Segment::Image(path.into())])
+    }
+}
+
+// ---------------- 上下文 ----------------
+
+/// 一条消息的上下文。
+pub struct MsgCtx {
+    /// "group" 或 "private"
+    pub mtype: &'static str,
+    /// 群号或 QQ 号
+    pub id: i64,
+    /// 发送者 QQ 号
+    pub uid: i64,
+    /// 发送者昵称 / 群名片
+    pub name: String,
+    /// 本机 QQ 号
+    pub self_id: i64,
+    /// 是不是自己发的（本机账号 = 主人，天然算管理员）
+    pub mine: bool,
+    /// 有没有 @机器人
+    pub at_me: bool,
+    /// 消息里带的 @目标（QQ 号），不含全体
+    pub ats: Vec<i64>,
+    /// 消息里的图片（本地路径或 URL）
+    pub images: Vec<String>,
+    /// 消息 id（撤回用）
+    pub msg_id: String,
+    /// 是否管理员
+    pub is_admin: bool,
+}
+
+/// 命令分发时给插件的宿主视图（帮助菜单 / 最近图片 / 通道类型）。
+pub struct HostView<'a> {
+    /// 全部已注册命令
+    pub cmds: &'a [CmdEntry],
+    /// 本会话最近一张图片（表情包取底图用）
+    pub last_image: Option<&'a str>,
+    /// 通道："bridge" / "ws" / ""（未连接）
+    pub chan: &'static str,
+}
+
+// ---------------- 命令 ----------------
+
+/// 命令声明。全 'static，注册表可以直接借引用。
+pub struct Cmd {
+    pub name: &'static str,
+    pub aliases: &'static [&'static str],
+    /// 用法提示，如 "/签到"
+    pub usage: &'static str,
+    pub desc: &'static str,
+    /// 仅管理员可用
+    pub admin_only: bool,
+    /// 同人同会话冷却秒数
+    pub cooldown: u64,
+}
+
+impl Cmd {
+    pub fn matches(&self, name: &str) -> bool {
+        self.name.eq_ignore_ascii_case(name) || self.aliases.iter().any(|a| a.eq_ignore_ascii_case(name))
+    }
+}
+
+pub struct CmdEntry {
+    pub plugin: &'static str,
+    pub cmd: &'static Cmd,
+    /// 所属插件版本（帮助页可选择性显示）
+    pub version: &'static str,
+}
+
+// ---------------- 插件 ----------------
+
+pub trait Plugin {
+    fn id(&self) -> &'static str;
+    fn name(&self) -> &'static str;
+    fn version(&self) -> &'static str;
+    fn desc(&self) -> &'static str;
+    /// 卡片角标字符
+    fn mark(&self) -> &'static str {
+        "插"
+    }
+    fn enabled(&self) -> bool;
+    fn set_enabled(&mut self, on: bool);
+    fn commands(&self) -> &'static [Cmd] {
+        &[]
+    }
+    fn on_command(&mut self, _ctx: &MsgCtx, _cmd: &str, _args: &str, _view: &HostView) -> Vec<Out> {
+        vec![]
+    }
+    fn on_message(&mut self, _ctx: &MsgCtx, _text: &str) -> Vec<Out> {
+        vec![]
+    }
+    fn on_event(&mut self, _kind: &str, _detail: &str) -> Vec<Out> {
+        vec![]
+    }
+    /// 可配置项声明：设置弹窗按它自动出表单。
+    fn fields(&self) -> &'static [Field] {
+        &[]
+    }
+    /// 配置值容器。
+    #[allow(dead_code)] // 读的一方直接用插件自己的 cfg 字段，这里留着是为了框架接口完整
+    fn cfg(&self) -> &Cfg;
+    fn cfg_mut(&mut self) -> &mut Cfg;
+    /// 通用表单画不了的复杂结构（规则列表之类），自己补一段。
+    fn extra_ui(&mut self, _ui: &mut Ui<'_>) {}
+    /// 配置改没改（决定要不要落盘 plugins.json）
+    fn take_dirty(&mut self) -> bool {
+        false
+    }
+    fn save(&self) -> Value {
+        Value::Null
+    }
+    fn load(&mut self, _v: &Value) {}
+
+    /// 恢复默认配置。有列表结构的插件覆盖它，把条目也清掉。
+    fn reset(&mut self) {
+        let fields = self.fields();
+        self.cfg_mut().reset(fields);
+    }
+}
+
+/// 每插件独立存储：`<app>/data/<id>.json`。
+pub fn data_path(id: &str) -> PathBuf {
+    util::app_dir().join("data").join(format!("{id}.json"))
+}
+
+pub fn load_data(id: &str) -> Option<Value> {
+    let text = std::fs::read_to_string(data_path(id)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+pub fn save_data(id: &str, v: &Value) {
+    util::write_file_async(data_path(id), v.to_string());
+}
+
+// ---------------- 宿主 ----------------
+
+/// 解析 "/命令 参数"。返回 (命令名, 参数)。
+pub fn parse_command(text: &str) -> Option<(&str, &str)> {
+    let body = text.trim().strip_prefix('/')?;
+    let body = body.trim_start();
+    let (name, rest) = match body.find(char::is_whitespace) {
+        Some(i) => (&body[..i], body[i..].trim()),
+        None => (body, ""),
+    };
+    if name.is_empty() {
+        None
+    } else {
+        Some((name, rest))
+    }
+}
+
+pub struct PluginHost {
+    pub plugins: Vec<Box<dyn Plugin>>,
+    /// 配置解析失败提示（界面状态栏显示一次）
+    pub load_error: Option<String>,
+    registry: Vec<CmdEntry>,
+    /// 命令冷却：(会话, 发送者, 命令) → 上次时间
+    cooldowns: HashMap<(String, i64, String), std::time::Instant>,
+    /// 每群单独开关：插件 id → 停用的群号
+    pub off_groups: HashMap<String, Vec<i64>>,
+    /// 每会话最近一张图片（表情包取底图）
+    last_images: HashMap<(&'static str, i64), String>,
+    /// 当前通道："bridge" / "ws" / ""（由主界面每帧同步）
+    chan: &'static str,
+    path: PathBuf,
+    dirty: bool,
+    /// 有插件的配置值被改过：下次落盘把所有插件数据重写一遍（配置就在里面）
+    cfg_touched: bool,
+}
+
+impl Default for PluginHost {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PluginHost {
+    pub fn new() -> PluginHost {
+        let mut host = Self::bare();
+        host.load();
+        host
+    }
+
+    /// 只装内置插件和默认值，不碰磁盘（测试用）。
+    pub fn bare() -> PluginHost {
+        let mut plugins: Vec<Box<dyn Plugin>> = vec![
+            Box::new(KeywordReply::default()),
+            Box::new(Welcome::default()),
+            Box::new(Stats::default()),
+            Box::new(Help::default()),
+            Box::new(Jrrp::default()),
+            Box::new(Sign::default()),
+            Box::new(Meme::default()),
+            Box::new(WordCloud::default()),
+            Box::new(RandomImg::default()),
+            Box::new(ToolBox::default()),
+            Box::new(ModTool::default()),
+            Box::new(Music::default()),
+        ];
+        // 每个插件的配置先补齐默认值，后面 load 再用落盘值覆盖
+        for p in &mut plugins {
+            let fields = p.fields();
+            p.cfg_mut().ensure(fields);
+        }
+        let mut registry: Vec<CmdEntry> = Vec::new();
+        for p in &plugins {
+            for cmd in p.commands() {
+                registry.push(CmdEntry { plugin: p.name(), cmd, version: p.version() });
+            }
+        }
+        let host = PluginHost {
+            plugins,
+            load_error: None,
+            registry,
+            cooldowns: HashMap::new(),
+            off_groups: HashMap::new(),
+            last_images: HashMap::new(),
+            chan: "",
+            path: util::app_dir().join("plugins.json"),
+            dirty: false,
+            cfg_touched: false,
+        };
+        host
+    }
+
+    /// 主界面同步当前通道（"bridge" / "ws" / ""）。
+    pub fn set_chan(&mut self, chan: &'static str) {
+        self.chan = chan;
+    }
+
+    /// 标记配置已改（作用域等宿主侧配置），下次 save_if_dirty 落盘。
+    pub fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
+
+    /// 某个插件的配置值改了：插件数据文件（含配置）下次一起重写。
+    pub fn mark_cfg_dirty(&mut self) {
+        self.cfg_touched = true;
+    }
+
+    fn scope_ok(&self, plugin_id: &str, mtype: &'static str, id: i64) -> bool {
+        if mtype != "group" {
+            return true;
+        }
+        !self.off_groups.get(plugin_id).map(|g| g.contains(&id)).unwrap_or(false)
+    }
+
+    /// 消息流水线入口：命令优先，其余交给各插件 on_message。
+    pub fn on_message(&mut self, ctx: &MsgCtx, text: &str) -> Vec<Out> {
+        // 记录本会话最近图片（表情包 / 后续插件取底图）
+        if let Some(img) = ctx.images.last() {
+            self.last_images.insert((ctx.mtype, ctx.id), img.clone());
+        }
+        // 所有插件统一切到这条消息的群视角：读配置先看本群覆盖
+        let g = if ctx.mtype == "group" { ctx.id } else { 0 };
+        for p in &mut self.plugins {
+            p.cfg_mut().set_group(g);
+        }
+        if let Some((name, args)) = parse_command(text) {
+            // 找命中的命令：先按声明（名字 + 静态别名），再按插件里配的自定义别名
+            let mut hit: Option<(usize, &'static Cmd)> = None;
+            if let Some(e) = self.registry.iter().find(|e| e.cmd.matches(name)) {
+                if let Some(i) = self.plugins.iter().position(|p| p.name() == e.plugin) {
+                    hit = Some((i, e.cmd));
+                }
+            }
+            if hit.is_none() {
+                for (i, p) in self.plugins.iter().enumerate() {
+                    let Some(cn) = p.cfg().cmd_alias_hit(name) else { continue };
+                    if let Some(c) = p.commands().iter().find(|c| c.name == cn) {
+                        hit = Some((i, c));
+                        break;
+                    }
+                }
+            }
+            let Some((idx, cmd)) = hit else {
+                // 以 / 开头就是奔着命令来的，未知命令都给提示（否则会悄无声息掉进闲聊）
+                return vec![Out::text(format!("没有 /{name} 这个命令，发送 /help 看看有哪些"))];
+            };
+            if !self.plugins[idx].enabled() || !self.scope_ok(self.plugins[idx].id(), ctx.mtype, ctx.id) {
+                return vec![];
+            }
+            // 单条命令的开关 / 冷却覆盖
+            let ov = self.plugins[idx].cfg().cmd_ov(cmd.name);
+            if !ov.on {
+                return vec![];
+            }
+            if cmd.admin_only && !ctx.is_admin {
+                return vec![Out::text("这个命令只有管理员能用")];
+            }
+            let cooldown = ov.cd.unwrap_or(cmd.cooldown);
+            if cooldown > 0 {
+                let key = (format!("{}:{}", ctx.mtype, ctx.id), ctx.uid, cmd.name.to_string());
+                if let Some(last) = self.cooldowns.get(&key) {
+                    if last.elapsed().as_secs() < cooldown {
+                        return vec![];
+                    }
+                }
+                self.cooldowns.insert(key, std::time::Instant::now());
+                if self.cooldowns.len() > 4096 {
+                    self.cooldowns.retain(|_, v| v.elapsed().as_secs() < 600);
+                }
+            }
+            let last_image = self.last_images.get(&(ctx.mtype, ctx.id)).cloned();
+            let view = HostView {
+                cmds: &self.registry,
+                last_image: last_image.as_deref(),
+                chan: self.chan,
+            };
+            // 群视角：命令读配置时先看这个群有没有覆盖
+            return self.plugins[idx].on_command(ctx, cmd.name, args, &view);
+        }
+        // 非命令：各插件流水线
+        let mut outs = Vec::new();
+        for i in 0..self.plugins.len() {
+            let (enabled, pid) = {
+                let p = &self.plugins[i];
+                (p.enabled(), p.id())
+            };
+            if !enabled || !self.scope_ok(pid, ctx.mtype, ctx.id) {
+                continue;
+            }
+            outs.extend(self.plugins[i].on_message(ctx, text));
+        }
+        outs
+    }
+
+    pub fn on_event(&mut self, kind: &str, detail: &str) -> Vec<Out> {
+        let mut outs = Vec::new();
+        for p in &mut self.plugins {
+            if !p.enabled() {
+                continue;
+            }
+            // 事件没有固定会话，按全局读，别留着上一条消息的群
+            p.cfg_mut().set_group(0);
+            outs.extend(p.on_event(kind, detail));
+        }
+        outs
+    }
+
+    /// 落盘：每插件的配置 / 数据独立写 `data/<id>.json`；
+    /// plugins.json 只留启用状态与每群开关。
+    pub fn save_if_dirty(&mut self) {
+        let all_cfg = self.cfg_touched;
+        self.cfg_touched = false;
+        for i in 0..self.plugins.len() {
+            // 注意先算 take_dirty，短路会把它跳过
+            let struct_dirty = self.plugins[i].take_dirty();
+            if struct_dirty || all_cfg {
+                let id = self.plugins[i].id();
+                save_data(id, &self.plugins[i].save());
+            }
+        }
+        if !self.dirty {
+            return;
+        }
+        self.dirty = false;
+        let mut plugins = serde_json::Map::new();
+        for p in &self.plugins {
+            plugins.insert(p.id().to_string(), serde_json::json!({"enabled": p.enabled()}));
+        }
+        let doc = serde_json::json!({
+            "off_groups": self.off_groups,
+            "plugins": plugins,
+        });
+        util::write_file_async(self.path.clone(), doc.to_string());
+    }
+
+    fn load(&mut self) {
+        self.load_files();
+        // 落盘值都读完了，再补一遍默认（含"存盘是空串"的回落）。
+        // 放在外层：load_files 里任何提前 return 都不会跳过这一步。
+        for p in &mut self.plugins {
+            let fields = p.fields();
+            p.cfg_mut().ensure(fields);
+        }
+    }
+
+    fn load_files(&mut self) {
+        // 默认全部启用（插件 struct 的 bool 默认 false），持久化配置再按需关掉
+        for p in &mut self.plugins {
+            p.set_enabled(true);
+        }
+        // 每插件独立数据：data/<id>.json（旧版内联在 plugins.json 的 config 也兼容）
+        for p in &mut self.plugins {
+            if let Some(v) = load_data(p.id()) {
+                if !v.is_null() {
+                    p.load(&v);
+                }
+            }
+        }
+        let Ok(text) = std::fs::read_to_string(&self.path) else {
+            return;
+        };
+        let Ok(v) = serde_json::from_str::<Value>(&text) else {
+            self.load_error = Some("plugins.json 解析失败，已用默认配置".into());
+            return;
+        };
+        if let Some(map) = v.get("off_groups").and_then(Value::as_object) {
+            for (k, arr) in map {
+                let groups = arr
+                    .as_array()
+                    .map(|a| a.iter().filter_map(Value::as_i64).collect())
+                    .unwrap_or_default();
+                self.off_groups.insert(k.clone(), groups);
+            }
+        }
+        // 新格式 {plugins:{id:{enabled,config}}}，兼容旧格式 {id:{enabled}} 直接在顶层
+        let map: &Value = v.get("plugins").unwrap_or(&v);
+        if let Value::Object(map) = map {
+            for p in &mut self.plugins {
+                if let Some(pv) = map.get(p.id()) {
+                    let enabled = pv.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+                    p.set_enabled(enabled);
+                    // 旧版把 config 内联在这里；新版在 data/<id>.json（上面已读过）
+                    if load_data(p.id()).is_none() {
+                        if let Some(cfg) = pv.get("config") {
+                            if !cfg.is_null() {
+                                p.load(cfg);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ctx() -> MsgCtx {
+        MsgCtx {
+            mtype: "group",
+            id: 100,
+            uid: 200,
+            name: "tester".into(),
+            self_id: 200,
+            mine: true,
+            at_me: false,
+            ats: vec![],
+            images: vec![],
+            msg_id: "1".into(),
+            is_admin: true,
+        }
+    }
+
+    /// 带 /help 这条命令的插件下标
+    fn help_plugin(host: &PluginHost) -> usize {
+        let pname = host
+            .registry
+            .iter()
+            .find(|e| e.cmd.name == "help")
+            .map(|e| e.plugin)
+            .expect("help 命令");
+        host.plugins.iter().position(|p| p.name() == pname).expect("help 插件")
+    }
+
+    #[test]
+    fn 自定义别名能命中命令() {
+        let mut host = PluginHost::bare();
+        let idx = help_plugin(&host);
+        host.plugins[idx]
+            .cfg_mut()
+            .set("cmd.help.alias", serde_json::json!("h, 菜单"));
+        assert!(!host.on_message(&ctx(), "/h").is_empty());
+        // 换一个会话，避开上一条命令自己的冷却
+        let mut other = ctx();
+        other.id = 101;
+        assert!(!host.on_message(&other, "/菜单").is_empty());
+    }
+
+    #[test]
+    fn 关掉的命令不响应() {
+        let mut host = PluginHost::bare();
+        let idx = help_plugin(&host);
+        assert!(!host.on_message(&ctx(), "/help").is_empty());
+        host.plugins[idx]
+            .cfg_mut()
+            .set("cmd.help.on", serde_json::json!(false));
+        assert!(host.on_message(&ctx(), "/help").is_empty());
+    }
+
+    #[test]
+    fn 冷却覆盖生效() {
+        let mut host = PluginHost::bare();
+        let idx = help_plugin(&host);
+        host.plugins[idx]
+            .cfg_mut()
+            .set("cmd.help.cd", serde_json::json!(99));
+        assert!(!host.on_message(&ctx(), "/help").is_empty());
+        // 第二次被自己的 99 秒冷却挡住
+        assert!(host.on_message(&ctx(), "/help").is_empty());
+    }
+
+    #[test]
+    fn 群级命令开关只影响这个群() {
+        let mut host = PluginHost::bare();
+        let idx = help_plugin(&host);
+        // 只在群 100 里关掉 help
+        host.plugins[idx].cfg().set_group(100);
+        host.plugins[idx]
+            .cfg_mut()
+            .set("cmd.help.on", serde_json::json!(false));
+        host.plugins[idx].cfg().set_group(0);
+
+        let mut g1 = ctx();
+        g1.id = 100;
+        let mut g2 = ctx();
+        g2.id = 200;
+        assert!(host.on_message(&g1, "/help").is_empty());
+        assert!(!host.on_message(&g2, "/help").is_empty());
+    }
+
+    #[test]
+    fn 群级冷却覆盖不串群() {
+        let mut host = PluginHost::bare();
+        let idx = help_plugin(&host);
+        host.plugins[idx].cfg().set_group(100);
+        host.plugins[idx]
+            .cfg_mut()
+            .set("cmd.help.cd", serde_json::json!(99));
+        host.plugins[idx].cfg().set_group(0);
+
+        let mut g1 = ctx();
+        g1.id = 100;
+        let mut g2 = ctx();
+        g2.id = 200;
+        assert!(!host.on_message(&g1, "/help").is_empty());
+        assert!(host.on_message(&g1, "/help").is_empty());
+        // 另一个群不受影响
+        assert!(!host.on_message(&g2, "/help").is_empty());
+    }
+}

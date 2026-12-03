@@ -38,6 +38,12 @@ pub enum UiEvent {
         uid: i64,
         /// 机器人 / 本账号的 QQ 号，用于区分「自己发的」和「别人发的」
         self_id: i64,
+        /// 消息 id（撤回用）
+        msg_id: String,
+        /// 消息里 @ 的目标 QQ 号
+        ats: Vec<i64>,
+        /// 消息里的图片（本地路径或 URL）
+        images: Vec<String>,
     },
     /// 会话名单（群列表 / 好友列表回包）：id → 名称
     Names {
@@ -56,12 +62,16 @@ pub enum UiEvent {
 
 /// UI 发给后台线程的指令。
 pub enum WsCmd {
-    /// 向某个会话发送文本消息。
+    /// 向某个会话发送文本消息（CQ 码字符串，图片等也走这里）。
     Send {
         /// "group" 或 "private"
         mtype: &'static str,
         id: i64,
         text: String,
+    },
+    /// 直接下发 OneBot 动作（禁言 / 撤回 / 踢人…），fire-and-forget。
+    Action {
+        request: Value,
     },
     Disconnect,
 }
@@ -161,6 +171,10 @@ async fn run(
                                         break;
                                     }
                                 }
+                                Some(WsCmd::Action { request }) => {
+                                    // 管理动作：fire-and-forget，失败由 api.echo 事件显形
+                                    let _ = sink.send(Message::Text(request.to_string().into())).await;
+                                }
                                 Some(WsCmd::Disconnect) | None => {
                                     tx.send(UiEvent::Status("已断开连接".into()));
                                     break 'outer;
@@ -183,6 +197,9 @@ async fn run(
                     match cmd {
                         Some(WsCmd::Send { mtype, id, text }) => {
                             queued.push((mtype, id, text));
+                        }
+                        Some(WsCmd::Action { .. }) => {
+                            // 断线期间的管理动作直接丢弃：撤回等动作过期无意义
                         }
                         Some(WsCmd::Disconnect) | None => {
                             tx.send(UiEvent::Status("已断开连接".into()));
@@ -235,8 +252,14 @@ fn forward(tx: &Notifier, raw: &str) {
             .or_else(|| v.get("message"))
             .map(value_to_text)
             .unwrap_or_default();
+        // CQ 码里的 @ 与图片（撤回 / 表情包等插件要用）
+        let (ats, images) = cq_extras(v.get("raw_message").or_else(|| v.get("message")));
         let uid = v.get("user_id").and_then(Value::as_i64).unwrap_or(0);
         let self_id = v.get("self_id").and_then(Value::as_i64).unwrap_or(0);
+        let msg_id = v
+            .get("message_id")
+            .map(|m| m.to_string().trim_matches('"').to_string())
+            .unwrap_or_default();
         tx.send(UiEvent::Message {
             time,
             from,
@@ -245,6 +268,9 @@ fn forward(tx: &Notifier, raw: &str) {
             id,
             uid,
             self_id,
+            msg_id,
+            ats,
+            images,
         });
     } else if v.get("status").is_some() {
         // API 回包：群 / 好友名单转成 Names，其余记入事件流
@@ -325,6 +351,80 @@ fn value_to_text(v: &Value) -> String {
         Value::String(s) => s.clone(),
         other => other.to_string(),
     }
+}
+
+/// 从消息（CQ 字符串或消息段数组）里抠出 @ 目标与图片。
+fn cq_extras(v: Option<&Value>) -> (Vec<i64>, Vec<String>) {
+    let mut ats = Vec::new();
+    let mut images = Vec::new();
+    let Some(v) = v else {
+        return (ats, images);
+    };
+    match v {
+        Value::String(s) => {
+            for seg in s.split("[CQ:").skip(1) {
+                let Some(end) = seg.find(']') else { continue };
+                let body = &seg[..end];
+                let mut parts = body.split(',');
+                let kind = parts.next().unwrap_or("");
+                let params: std::collections::HashMap<&str, &str> = parts
+                    .filter_map(|p| p.split_once('='))
+                    .collect();
+                match kind {
+                    "at" => {
+                        if let Some(qq) = params.get("qq").and_then(|q| q.parse().ok()) {
+                            ats.push(qq);
+                        }
+                    }
+                    "image" => {
+                        if let Some(f) = params.get("url").or_else(|| params.get("file")) {
+                            images.push(cq_unescape(f));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Value::Array(arr) => {
+            for seg in arr {
+                let kind = seg.get("type").and_then(Value::as_str).unwrap_or("");
+                let data = seg.get("data");
+                match kind {
+                    "at" => {
+                        if let Some(qq) = data
+                            .and_then(|d| d.get("qq"))
+                            .and_then(Value::as_str)
+                            .and_then(|q| q.parse().ok())
+                        {
+                            ats.push(qq);
+                        }
+                    }
+                    "image" => {
+                        if let Some(f) = data
+                            .and_then(|d| d.get("url").or_else(|| d.get("file")))
+                            .and_then(Value::as_str)
+                        {
+                            images.push(f.to_string());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+    (ats, images)
+}
+
+/// CQ 值反转义：, → ,　[ → [　] → ]　& → &
+fn cq_unescape(s: &str) -> String {
+    // CQ 实体（逗号/方括号的转义码）不写字面量，用拼接构造，避免被上游转义
+    let ent = |num: &str| format!("&#{num};");
+    let aent = format!("{}amp{}", 38 as char, 59 as char);
+    s.replace(&ent("44"), ",")
+        .replace(&ent("91"), "[")
+        .replace(&ent("93"), "]")
+        .replace(&aent, "&")
 }
 
 /// 构造 send_msg 动作帧（正常发送与断线补发共用）。

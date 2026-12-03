@@ -77,6 +77,9 @@ pub fn write_file_async(path: PathBuf, content: String) {
         let (tx, rx) = channel::<(PathBuf, String)>();
         std::thread::spawn(move || {
             while let Ok((path, content)) = rx.recv() {
+                if let Some(parent) = path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
                 let tmp = path.with_extension("tmp");
                 match std::fs::write(&tmp, &content) {
                     Ok(()) => {

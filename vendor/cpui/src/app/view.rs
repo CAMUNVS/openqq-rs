@@ -785,7 +785,10 @@ fn finish_file_dialog(pending: &mut Option<Arc<Id>>, request: &Arc<Id>) -> Optio
 /// hardware default and Wayland 0 for an unknown rate: use 60 Hz below 20 Hz.
 fn frame_interval(millihertz: Option<u32>) -> Duration {
     let rate = millihertz.filter(|&mhz| mhz >= 20_000).unwrap_or(60_000);
-    Duration::from_micros(1_000_000_000 / u64::from(rate))
+    let period = 1_000_000_000 / u64::from(rate);
+    // 定时器唤醒 + 事件循环调度有约 1ms 的固定开销，从间隔里扣掉，
+    // 否则每帧稳定多出这点时间，60Hz 屏上只能跑到 55fps 左右。
+    Duration::from_micros(period.saturating_sub(1_000))
 }
 
 fn named_key(key: NamedKey) -> Option<Key> {
