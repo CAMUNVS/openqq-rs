@@ -80,6 +80,29 @@ static KEYWORD_LIST: ListSpec = ListSpec {
     keep: 0,
 };
 
+/// 回复内容留空（或写成 {ai}）= 命中后不念固定话术，交给大模型按人格接。
+fn is_ai_reply(v: &str) -> bool {
+    let t = v.trim();
+    t.is_empty() || t.eq_ignore_ascii_case("{ai}")
+}
+
+/// system 留空，由主界面在分发时换成当前人格提示词。
+fn ai_out(text: &str) -> Out {
+    Out::Llm {
+        label: "关键词".into(),
+        system: String::new(),
+        user: text.to_string(),
+    }
+}
+
+fn reply_out(v: &str, text: &str) -> Out {
+    if is_ai_reply(v) {
+        ai_out(text)
+    } else {
+        Out::text(v.trim().to_string())
+    }
+}
+
 static KEYWORD_FIELDS: &[Field] = &[
     select("mode", "匹配方式", "", "包含", &["包含", "全等", "前缀"]),
     boolean("case", "区分大小写", "", false),
@@ -166,7 +189,7 @@ impl Plugin for KeywordReply {
         let hay = if case { text.to_string() } else { text.to_lowercase() };
         // 命中的回复（保持规则添加顺序）；停用或关键词为空的行不参与
         let rows = self.rules_now();
-        let mut hits: Vec<&str> = rows
+        let hits: Vec<&str> = rows
             .iter()
             .filter(|r| r.on && !r.cell(0).trim().is_empty())
             .filter(|r| {
@@ -196,12 +219,27 @@ impl Plugin for KeywordReply {
             }
         }
         match self.cfg.s("multi") {
-            "全部回复" => hits.iter().map(|v| Out::text(*v)).collect(),
+            "全部回复" => {
+                // 留空 / {ai} 的规则交给大模型；多命中只发一次，免得连环请求
+                let mut outs: Vec<Out> = Vec::new();
+                let mut ai_sent = false;
+                for v in &hits {
+                    if is_ai_reply(v) {
+                        if !ai_sent {
+                            ai_sent = true;
+                            outs.push(ai_out(text));
+                        }
+                    } else {
+                        outs.push(Out::text(*v));
+                    }
+                }
+                outs
+            }
             "随机一条" => {
                 let i = (hash64(text) % hits.len() as u64) as usize;
-                vec![Out::text(hits.remove(i))]
+                vec![reply_out(hits[i], text)]
             }
-            _ => vec![Out::text(hits[0])],
+            _ => vec![reply_out(hits[0], text)],
         }
     }
     fn fields(&self) -> &'static [Field] {
@@ -214,6 +252,9 @@ impl Plugin for KeywordReply {
         &mut self.cfg
     }
     fn extra_ui(&mut self, ui: &mut Ui<'_>) {
+        ui.text("回复内容留空（或填 {ai}）＝ 命中后让大模型按当前人格自己接话")
+            .text_sm()
+            .muted();
         let g = self.cfg.group();
         if g != 0 {
             let own = self.cfg.group_value(g, "rules").is_some();
@@ -1652,6 +1693,40 @@ mod tests {
         // 打开就回复
         p.rules[0].on = true;
         assert_eq!(p.on_message(&c, "晚安").len(), 1);
+    }
+
+    #[test]
+    fn 关键词_回复留空交给大模型() {
+        let c = ctx(10001);
+        // 留空：命中后产出 AI 请求，不发固定话术
+        let mut p = KeywordReply::default();
+        p.rules.push(Row::new(&["在吗", ""]));
+        let outs = p.on_message(&c, "你在吗");
+        assert_eq!(outs.len(), 1);
+        assert!(matches!(outs[0], Out::Llm { .. }), "留空应该走大模型");
+
+        // 写成 {ai} 等价
+        let mut p2 = KeywordReply::default();
+        p2.rules.push(Row::new(&["聊聊", "{ai}"]));
+        let outs2 = p2.on_message(&c, "聊聊吧");
+        assert_eq!(outs2.len(), 1);
+        assert!(matches!(outs2[0], Out::Llm { .. }));
+
+        // 有正文的仍是固定话术
+        let mut p3 = KeywordReply::default();
+        p3.rules.push(Row::new(&["晚安", "早点睡"]));
+        let outs3 = p3.on_message(&c, "晚安");
+        assert_eq!(outs3.len(), 1);
+        assert!(matches!(outs3[0], Out::Msg(_)));
+
+        // 全部回复模式：两条空规则只发一次 AI 请求，别连环调接口
+        let mut p4 = KeywordReply::default();
+        p4.cfg.set("multi", serde_json::json!("全部回复"));
+        p4.rules.push(Row::new(&["你好", ""]));
+        p4.rules.push(Row::new(&["在吗", "{ai}"]));
+        let outs4 = p4.on_message(&c, "你好在吗");
+        assert_eq!(outs4.len(), 1);
+        assert!(matches!(outs4[0], Out::Llm { .. }));
     }
 
     #[test]
