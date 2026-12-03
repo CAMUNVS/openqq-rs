@@ -32,6 +32,24 @@ if ($kits) {
 $cargo = Join-Path $env:USERPROFILE ".cargo\bin\cargo.exe"
 if (-not (Test-Path $cargo)) { throw "找不到 cargo：$cargo" }
 
+# ---- 抹掉 exe 里的本机路径 ----
+# 依赖的 panic 位置会把绝对路径编进去：不处理的话，用户看到崩溃栈就能读出
+# C:\Users\<用户名>\.cargo\registry\...，既露了目录结构也露了打包者是谁。
+# 只在出包时注入，日常 cargo build 不受影响；等号右边留空表示整段前缀删掉。
+# RUSTFLAGS 按空白切分、不支持引号，所以路径带空格时干脆跳过（这种情况罕见，
+# 真碰上就得改用 .cargo\config.toml 的 rustflags 数组）。
+if ($env:USERPROFILE -and $env:USERPROFILE -notmatch '\s') {
+    $flag = "--remap-path-prefix=$env:USERPROFILE="
+    if ($env:RUSTFLAGS) {
+        if ($env:RUSTFLAGS -notmatch 'remap-path-prefix') { $env:RUSTFLAGS = "$($env:RUSTFLAGS) $flag" }
+    } else {
+        $env:RUSTFLAGS = $flag
+    }
+    Write-Host "      编译路径已 remap：$env:USERPROFILE → (空)"
+} else {
+    Write-Warning "USERPROFILE 含空格或为空，跳过 remap-path-prefix"
+}
+
 # ---- 1. 主程序 release ----
 if (-not $SkipBuild) {
     Write-Host "[1/4] cargo build --release"
