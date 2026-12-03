@@ -129,21 +129,23 @@ impl Plugin for KeywordReply {
         match sub {
             "加" | "add" => out.extend(self.add_rule(rest)),
             "删" | "del" => {
-                let before = self.rules.len();
-                self.rules.retain(|r| r.cell(0) != rest);
-                if self.rules.len() < before {
-                    self.dirty = true;
+                let mut rows = self.rules_now();
+                let before = rows.len();
+                rows.retain(|r| r.cell(0) != rest);
+                if rows.len() < before {
+                    self.set_rules_now(rows);
                     out.push(Out::text(format!("已删除关键词「{rest}」")));
                 } else {
                     out.push(Out::text(format!("没有找到关键词「{rest}」")));
                 }
             }
             "列表" | "list" => {
-                if self.rules.is_empty() {
+                let rows = self.rules_now();
+                if rows.is_empty() {
                     out.push(Out::text("还没有关键词规则。用「/关键词 加 词|回复」添加"));
                 } else {
                     let mut s = String::from("关键词规则：\n");
-                    for (i, r) in self.rules.iter().enumerate() {
+                    for (i, r) in rows.iter().enumerate() {
                         let off = if r.on { "" } else { " (已停用)" };
                         s.push_str(&format!("{}. {} → {}{off}\n", i + 1, r.cell(0), clip(r.cell(1), 30)));
                     }
@@ -163,8 +165,8 @@ impl Plugin for KeywordReply {
         let case = self.cfg.b("case");
         let hay = if case { text.to_string() } else { text.to_lowercase() };
         // 命中的回复（保持规则添加顺序）；停用或关键词为空的行不参与
-        let mut hits: Vec<&str> = self
-            .rules
+        let rows = self.rules_now();
+        let mut hits: Vec<&str> = rows
             .iter()
             .filter(|r| r.on && !r.cell(0).trim().is_empty())
             .filter(|r| {
@@ -212,8 +214,19 @@ impl Plugin for KeywordReply {
         &mut self.cfg
     }
     fn extra_ui(&mut self, ui: &mut Ui<'_>) {
-        if rows_ui(ui, &mut self.rules, &KEYWORD_LIST) {
-            self.dirty = true;
+        let g = self.cfg.group();
+        if g != 0 {
+            let own = self.cfg.group_value(g, "rules").is_some();
+            let t = if own {
+                format!("群 {g} 的规则（只影响本群）")
+            } else {
+                format!("群 {g} 未单独配置，当前继承全局；改一下就会单独存")
+            };
+            ui.text(t).text_sm().muted();
+        }
+        let mut rows = self.rules_now();
+        if rows_ui(ui, &mut rows, &KEYWORD_LIST) {
+            self.set_rules_now(rows);
         }
     }
     fn take_dirty(&mut self) -> bool {
@@ -265,6 +278,31 @@ impl Plugin for KeywordReply {
 }
 
 impl KeywordReply {
+    /// 当前视角的规则：群视角下有覆盖用自己的，否则继承全局。
+    fn rules_now(&self) -> Vec<Row> {
+        let g = self.cfg.group();
+        if g != 0 {
+            if let Some(v) = self.cfg.group_value(g, "rules") {
+                if let Ok(rows) = serde_json::from_value::<Vec<Row>>(v.clone()) {
+                    return rows;
+                }
+            }
+        }
+        self.rules.clone()
+    }
+
+    /// 写回当前视角；群视角写群层，不动全局。
+    fn set_rules_now(&mut self, rows: Vec<Row>) {
+        let g = self.cfg.group();
+        if g == 0 {
+            self.rules = rows;
+        } else {
+            let v = serde_json::to_value(&rows).unwrap_or(Value::Null);
+            self.cfg.set_group_value(g, "rules", v);
+        }
+        self.dirty = true;
+    }
+
     fn add_rule(&mut self, args: &str) -> Vec<Out> {
         let Some((k, v)) = args.split_once('|') else {
             return vec![Out::text("用法：/关键词 加 <词>|<回复>")];
@@ -273,9 +311,10 @@ impl KeywordReply {
         if k.is_empty() || v.is_empty() {
             return vec![Out::text("关键词和回复都不能为空")];
         }
-        self.rules.retain(|r| r.cell(0) != k);
-        self.rules.push(Row::new(&[&k, &v]));
-        self.dirty = true;
+        let mut rows = self.rules_now();
+        rows.retain(|r| r.cell(0) != k);
+        rows.push(Row::new(&[&k, &v]));
+        self.set_rules_now(rows);
         vec![Out::text(format!("好～有人发「{k}」我就会回"))]
     }
 }
@@ -358,36 +397,42 @@ impl Plugin for Welcome {
                     return vec![Out::text("欢迎语模板不能为空")];
                 }
                 // 设置 = 改第一套，其余模板保留
-                if let Some(first) = self.templates.first_mut() {
+                let mut rows = self.tpls_now();
+                if let Some(first) = rows.first_mut() {
                     first.cells = vec![rest.to_string()];
                 } else {
-                    self.templates.push(Row::new(&[rest]));
+                    rows.push(Row::new(&[rest]));
                 }
-                self.dirty = true;
+                self.set_tpls_now(rows);
                 vec![Out::text(format!("第一套欢迎语已改为：{rest}"))]
             }
             "加" => {
                 if rest.is_empty() {
                     return vec![Out::text("用法：/欢迎语 加 <模板>")];
                 }
-                self.templates.push(Row::new(&[rest]));
-                self.dirty = true;
-                vec![Out::text(format!("已添加第 {} 套欢迎语", self.templates.len()))]
+                let mut rows = self.tpls_now();
+                rows.push(Row::new(&[rest]));
+                let n = rows.len();
+                self.set_tpls_now(rows);
+                vec![Out::text(format!("已添加第 {n} 套欢迎语"))]
             }
             "删" => {
                 let Ok(i) = rest.parse::<usize>() else {
                     return vec![Out::text("用法：/欢迎语 删 <序号>（从 1 开始）")];
                 };
-                if i == 0 || i > self.templates.len() || self.templates.len() <= 1 {
+                let mut rows = self.tpls_now();
+                if i == 0 || i > rows.len() || rows.len() <= 1 {
                     return vec![Out::text("序号不对，或者只剩一套模板删不得")];
                 }
-                self.templates.remove(i - 1);
-                self.dirty = true;
-                vec![Out::text(format!("已删除第 {i} 套，剩 {} 套", self.templates.len()))]
+                rows.remove(i - 1);
+                let n = rows.len();
+                self.set_tpls_now(rows);
+                vec![Out::text(format!("已删除第 {i} 套，剩 {n} 套"))]
             }
             "查看" | "" => {
+                let rows = self.tpls_now();
                 let mut s = String::from("入群欢迎语：\n");
-                for (i, r) in self.templates.iter().enumerate() {
+                for (i, r) in rows.iter().enumerate() {
                     let off = if r.on { "" } else { " (已停用)" };
                     s.push_str(&format!("{}. {}{off}\n", i + 1, r.cell(0)));
                 }
@@ -440,22 +485,33 @@ impl Plugin for Welcome {
         &mut self.cfg
     }
     fn extra_ui(&mut self, ui: &mut Ui<'_>) {
+        let rows = self.tpls_now();
+        let g = self.cfg.group();
+        if g != 0 {
+            let own = self.cfg.group_value(g, "templates").is_some();
+            let t = if own {
+                format!("群 {g} 的欢迎语（只影响本群）")
+            } else {
+                format!("群 {g} 未单独配置，当前继承全局；改一下就会单独存")
+            };
+            ui.text(t).text_sm().muted();
+        }
         // 预览固定看第一条启用的：真发送时才随机，否则每帧刷新会闪
-        let first = self
-            .templates
+        let first = rows
             .iter()
             .filter(|r| r.on)
             .map(|r| r.cell(0).trim())
             .find(|t| !t.is_empty())
             .unwrap_or(DEFAULT_WELCOME);
-        let n = self.templates.iter().filter(|r| r.on).count();
+        let n = rows.iter().filter(|r| r.on).count();
         if n > 1 {
             ui.text(format!("预览（{n} 套随机）：{first}")).text_sm().muted();
         } else {
             ui.text(format!("预览：{first}")).text_sm().muted();
         }
-        if rows_ui(ui, &mut self.templates, &WELCOME_LIST) {
-            self.dirty = true;
+        let mut rows = rows;
+        if rows_ui(ui, &mut rows, &WELCOME_LIST) {
+            self.set_tpls_now(rows);
         }
     }
     fn take_dirty(&mut self) -> bool {
@@ -507,10 +563,37 @@ impl Plugin for Welcome {
 }
 
 impl Welcome {
+    /// 当前视角的模板：群视角下有覆盖用自己的，否则继承全局。
+    fn tpls_now(&self) -> Vec<Row> {
+        let g = self.cfg.group();
+        if g != 0 {
+            if let Some(v) = self.cfg.group_value(g, "templates") {
+                if let Ok(rows) = serde_json::from_value::<Vec<Row>>(v.clone()) {
+                    if !rows.is_empty() {
+                        return rows;
+                    }
+                }
+            }
+        }
+        self.templates.clone()
+    }
+
+    /// 写回当前视角；群视角写群层，不动全局。
+    fn set_tpls_now(&mut self, rows: Vec<Row>) {
+        let g = self.cfg.group();
+        if g == 0 {
+            self.templates = rows;
+        } else {
+            let v = serde_json::to_value(&rows).unwrap_or(Value::Null);
+            self.cfg.set_group_value(g, "templates", v);
+        }
+        self.dirty = true;
+    }
+
     /// 从启用且非空的模板里挑一条；多条时按时间戳随机。
     fn tpl(&self) -> String {
-        let list: Vec<&str> = self
-            .templates
+        let rows = self.tpls_now();
+        let list: Vec<&str> = rows
             .iter()
             .filter(|r| r.on)
             .map(|r| r.cell(0).trim())
@@ -1577,6 +1660,39 @@ mod tests {
         p.rules.push(Row::new(&["", "不该出现"]));
         let c = ctx(10001);
         assert!(p.on_message(&c, "随便说点什么").is_empty());
+    }
+
+    #[test]
+    fn 关键词_群覆盖独立且持久() {
+        let mut p = KeywordReply::default();
+        p.load(&serde_json::json!({ "rules": [{ "kw": "全局词", "reply": "全局回复", "on": true }] }));
+
+        // 群 20002 单独改成一套
+        p.cfg.set_group(20002);
+        let mut rows = p.rules_now();
+        rows.clear();
+        rows.push(Row::new(&["本群词", "本群回复"]));
+        p.set_rules_now(rows);
+        assert_eq!(p.rules_now()[0].cell(0), "本群词");
+
+        // 群里发全局词不再命中，发本群词命中
+        let c = ctx(10001);
+        assert_eq!(p.on_message(&c, "本群词").len(), 1);
+        assert!(p.on_message(&c, "全局词").is_empty());
+
+        // 回到全局视角，原规则没被动过
+        p.cfg.set_group(0);
+        assert_eq!(p.rules_now()[0].cell(0), "全局词");
+
+        // 存盘 → 重载，群覆盖还在（by_group 里带着列表）
+        let v = p.save();
+        assert!(v["by_group"]["20002"]["rules"].is_array());
+        let mut p2 = KeywordReply::default();
+        p2.load(&v);
+        p2.cfg.set_group(20002);
+        assert_eq!(p2.rules_now()[0].cell(0), "本群词");
+        p2.cfg.set_group(0);
+        assert_eq!(p2.rules_now()[0].cell(0), "全局词");
     }
 
     #[test]

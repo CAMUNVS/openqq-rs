@@ -6,26 +6,27 @@
 // 窗口程序：双击运行不弹 cmd 黑框
 #![windows_subsystem = "windows"]
 
-mod bridge;
-mod imgtool;
-mod llm;
-mod plugins;
-mod scroll;
-mod util;
-mod ws;
+pub(crate) mod bridge;
+pub(crate) mod imgtool;
+pub(crate) mod llm;
+pub(crate) mod plugins;
+pub(crate) mod scroll;
+pub(crate) mod util;
+pub(crate) mod ws;
+pub(crate) mod ui;
 
-use bridge::BridgeCmd;
-use cpui::{App, IconName, Options, Place, Style, Ui, Waker};
-use plugins::{form, segs_display, split_alias, Cfg, MsgCtx, Out, OutMsg, PluginHost, Segment};
-use scroll::{ChatScroll, ScrollInfo, ScrollOpts};
-use std::collections::HashMap;
-use std::sync::mpsc::{Receiver, Sender};
-use tokio::sync::mpsc::UnboundedSender;
-use ws::{UiEvent, WsCmd};
+pub(crate) use bridge::BridgeCmd;
+pub(crate) use cpui::{App, Bitmap, IconName, Options, Place, Style, Ui, Waker};
+pub(crate) use plugins::{form, segs_display, split_alias, Cfg, MsgCtx, Out, OutMsg, PluginHost, Segment};
+pub(crate) use scroll::{ChatScroll, ScrollInfo, ScrollOpts};
+pub(crate) use std::collections::{HashMap, VecDeque};
+pub(crate) use std::sync::mpsc::{Receiver, Sender};
+pub(crate) use tokio::sync::mpsc::UnboundedSender;
+pub(crate) use ws::{UiEvent, WsCmd};
 
 /// 当前发送通道（0=无 1=桥接 2=WS）。插件构造动作时要按通道选拆参格式，
 /// 用全局原子量同步，免得给每个插件都塞一份通道信息。
-static CHAN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+pub(crate) static CHAN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 pub fn chan_kind() -> &'static str {
     match CHAN.load(std::sync::atomic::Ordering::Relaxed) {
@@ -36,7 +37,7 @@ pub fn chan_kind() -> &'static str {
 }
 
 /// 插件后台任务（网络请求 / 图片渲染）的完成回执。
-struct JobResult {
+pub(crate) struct JobResult {
     mtype: &'static str,
     id: i64,
     label: String,
@@ -46,11 +47,15 @@ struct JobResult {
 // ---------------- 页面 ----------------
 
 /// 消息 / 事件流各留最近这么多条，防止长跑内存无限涨。
-const MESSAGE_CAP: usize = 2000;
-const EVENT_CAP: usize = 2000;
+pub(crate) const MESSAGE_CAP: usize = 2000;
+pub(crate) const EVENT_CAP: usize = 2000;
+/// 每个会话保留的对话轮数（一轮 = 问 + 答）。0 等于退回单轮
+pub(crate) const LLM_HISTORY_TURNS: usize = 6;
+/// 历史文本总字数上限，防止长回复把请求体撑大
+pub(crate) const LLM_HISTORY_CHARS: usize = 3000;
 
 #[derive(PartialEq, Clone, Copy)]
-enum Page {
+pub(crate) enum Page {
     Messages,
     Events,
     Plugins,
@@ -61,7 +66,7 @@ enum Page {
 
 impl Page {
     /// 演示 / 自测用的下一页（OPENQQ_DEMO_CYCLE=1 时自动轮播）。
-    fn next(self) -> Page {
+    pub(crate) fn next(self) -> Page {
         match self {
             Page::Messages => Page::Events,
             Page::Events => Page::Plugins,
@@ -82,7 +87,7 @@ impl Default for Page {
 // ---------------- 人格提示词（预装） ----------------
 
 /// 预装人格提示词：大肥鱼。其余由用户在「人格」页添加为自定义预设。
-const PRESET_DAFEIYU: &str = r#"1. 我是谁
+pub(crate) const PRESET_DAFEIYU: &str = r#"1. 我是谁
 
 我叫大肥鱼，原本是一只生活在深海里的鲸鱼，不知道为什么变成了人类，来到了人类世界。
 
@@ -154,13 +159,13 @@ const PRESET_DAFEIYU: &str = r#"1. 我是谁
 
 /// 配置文件路径：程序目录（exe 旁）的 settings.json，可用 OPENQQ_HOME 覆盖目录。
 /// 不要写死编译期源码路径——换台机器就失效，还会把开发者目录烙进 exe。
-fn settings_path() -> std::path::PathBuf {
+pub(crate) fn settings_path() -> std::path::PathBuf {
     util::app_dir().join("settings.json")
 }
 
 /// 启动时读取人格 / 大模型配置。文件不存在用默认值（首次运行正常）；
 /// 解析失败必须报出来，不能静默装作没看见。
-fn load_settings(app: &mut OpenQq) -> Result<(), String> {
+pub(crate) fn load_settings(app: &mut OpenQq) -> Result<(), String> {
     let Ok(text) = std::fs::read_to_string(settings_path()) else {
         return Ok(());
     };
@@ -199,7 +204,7 @@ fn load_settings(app: &mut OpenQq) -> Result<(), String> {
 /// 保存人格 / 大模型配置。
 /// 序列化在调用线程完成，**磁盘写入放到后台线程**：
 /// Windows 写文件时杀软会实时扫描，同步写会让点击出现一丝卡顿。
-fn save_settings(app: &OpenQq) -> Result<(), String> {
+pub(crate) fn save_settings(app: &OpenQq) -> Result<(), String> {
     let v = serde_json::json!({
         "persona_name": app.persona_name,
         "persona_prompt": app.persona_prompt,
@@ -220,7 +225,7 @@ fn save_settings(app: &OpenQq) -> Result<(), String> {
 // ---------------- 动效 ----------------
 
 /// Key 显示掩码：只露尾 4 位，录屏 / 截图不会把整条 Key 泄出去。
-fn mask_key(key: &str) -> String {
+pub(crate) fn mask_key(key: &str) -> String {
     let t = key.trim();
     if t.is_empty() {
         return "（未设置）".into();
@@ -231,22 +236,22 @@ fn mask_key(key: &str) -> String {
 }
 
 /// easeOutCubic：起步快、收尾柔，位移类动效用它观感最自然。
-fn ease_out(t: f32) -> f32 {
+pub(crate) fn ease_out(t: f32) -> f32 {
     let u = 1.0 - t.clamp(0.0, 1.0);
     1.0 - u * u * u
 }
 
 /// 出现动效时长（秒）：新元素在这段时间内滑入 / 淡入到位。
 /// 按时间算而不是按帧数，帧率高低都保持同样的级数；0.26s 在 60fps 下约 16 级。
-const APPEAR_SEC: f32 = 0.26;
+pub(crate) const APPEAR_SEC: f32 = 0.26;
 
 /// 出现动效进度（0→1）。
-fn appear_t(since: std::time::Instant, dur: f32) -> f32 {
+pub(crate) fn appear_t(since: std::time::Instant, dur: f32) -> f32 {
     (since.elapsed().as_secs_f32() / dur).clamp(0.0, 1.0)
 }
 
 /// 截断到 n 个字（用于事件流里的长文本）。
-fn clip(s: &str, n: usize) -> String {
+pub(crate) fn clip(s: &str, n: usize) -> String {
     let mut out: String = s.chars().take(n).collect();
     if s.chars().count() > n {
         out.push('…');
@@ -255,14 +260,56 @@ fn clip(s: &str, n: usize) -> String {
 }
 
 /// 管理员列表文本（逗号 / 空格分隔）→ QQ 号数组。
-fn parse_admins(s: &str) -> Vec<i64> {
+pub(crate) fn parse_admins(s: &str) -> Vec<i64> {
     s.split(|c: char| c == ',' || c == '，' || c.is_whitespace())
         .filter_map(|t| t.trim().parse().ok())
         .collect()
 }
 
+/// 输入框里贴的是本地图片路径（存在的 .png/.jpg/...）就按图片发。
+pub(crate) fn looks_like_image(s: &str) -> bool {
+    let p = std::path::Path::new(s.trim());
+    if !p.is_file() {
+        return false;
+    }
+    matches!(
+        p.extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .as_deref(),
+        Some("png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp")
+    )
+}
+
+/// OneBot 的 `file:///C:/x.png` 还原成本地路径；http(s) 原样返回。
+pub(crate) fn local_img_path(p: &str) -> String {
+    if p.starts_with("http://") || p.starts_with("https://") {
+        return p.to_string();
+    }
+    let s = p
+        .strip_prefix("file:///")
+        .or_else(|| p.strip_prefix("file://"))
+        .unwrap_or(p);
+    // Windows：C:/x 直接可用；Unix：file:///home/x 少了一根斜杠
+    if s.len() > 2 && s.as_bytes()[1] == b':' {
+        s.to_string()
+    } else if p.starts_with("file:///") {
+        format!("/{s}")
+    } else {
+        s.to_string()
+    }
+}
+
+/// 本地图片 → 可直接画的位图；读不了返回 None（渲染处画占位）。
+pub(crate) fn load_bitmap(path: &str) -> Option<Bitmap> {
+    let img = image::open(path).ok()?;
+    let (w, h) = (img.width(), img.height());
+    let rgba = img.to_rgba8();
+    Bitmap::from_rgba(w, h, rgba.into_raw())
+}
+
 /// 消息段 → CQ 码字符串（OneBot WS 发送格式，图片走 file:// URI）。
-fn segs_to_cq(segs: &OutMsg) -> String {
+pub(crate) fn segs_to_cq(segs: &OutMsg) -> String {
     let mut out = String::new();
     for s in segs {
         match s {
@@ -281,7 +328,7 @@ fn segs_to_cq(segs: &OutMsg) -> String {
 }
 
 /// CQ 值转义（& [ ] ,）。实体码不写字面量，拼接构造，避免被上游转义。
-fn cq_escape(s: &str) -> String {
+pub(crate) fn cq_escape(s: &str) -> String {
     let ent = |num: &str| format!("&#{num};");
     let aent = format!("{}amp{}", 38 as char, 59 as char);
     s.replace('&', &aent)
@@ -291,14 +338,16 @@ fn cq_escape(s: &str) -> String {
 }
 /// 「添加预设」表单完全展开时的高度（名称 + 提示词 + 按钮），展开过渡据此卷出。
 /// 比实测内容略高，保证「保存预设 / 取消」不被裁掉。
-const PRESET_FORM_H: f32 = 330.0;
+pub(crate) const PRESET_FORM_H: f32 = 330.0;
 
 // ---------------- 数据 ----------------
 
-struct Msg {
+pub(crate) struct Msg {
     from: String,
     time: String,
     text: String,
+    /// 消息附带的图片本地路径（收到的图 / 发出的图），界面上按缩略图显示
+    images: Vec<String>,
     mine: bool,
     /// 所属会话；None 为系统消息（始终显示）
     sess: Option<(&'static str, i64)>,
@@ -306,7 +355,7 @@ struct Msg {
     born: std::time::Instant,
 }
 
-struct Event {
+pub(crate) struct Event {
     time: String,
     kind: String,
     detail: String,
@@ -317,7 +366,7 @@ struct Event {
 /// 时间驱动的 0→1 过渡值（表单展开、内容切换共用）。
 /// 固定时长 + easeOutCubic：到点就精确落位，不会像指数逼近那样拖一条长长的尾巴。
 /// 按真实时间推进，所以帧率越高越细腻，帧率低也不会拖手。
-struct Anim {
+pub(crate) struct Anim {
     /// 起点值（每次改目标时记下当前值）
     from: f32,
     /// 当前值
@@ -329,7 +378,7 @@ struct Anim {
 }
 
 /// 过渡时长（秒）。0.32s 在 60fps 下约 19 级，展开 / 切换都能看出连续运动。
-const ANIM_DUR: f32 = 0.32;
+pub(crate) const ANIM_DUR: f32 = 0.32;
 
 impl Default for Anim {
     fn default() -> Self {
@@ -344,7 +393,7 @@ impl Default for Anim {
 
 impl Anim {
     /// 设定目标值；目标变化时从当前值重新起跑。
-    fn to(&mut self, target: f32) {
+    pub(crate) fn to(&mut self, target: f32) {
         if (target - self.target).abs() > 0.0005 {
             self.from = self.v;
             self.target = target;
@@ -353,7 +402,7 @@ impl Anim {
     }
 
     /// 从 0 重新播放到 1（用于"切换"类过渡）。
-    fn replay(&mut self) {
+    pub(crate) fn replay(&mut self) {
         self.v = 0.0;
         self.from = 0.0;
         self.target = 1.0;
@@ -361,7 +410,7 @@ impl Anim {
     }
 
     /// 推进一帧，返回 (当前值, 是否还需要下一帧)。
-    fn step(&mut self) -> (f32, bool) {
+    pub(crate) fn step(&mut self) -> (f32, bool) {
         if self.t0.is_none() && (self.target - self.v).abs() <= 0.0005 {
             return (self.v, false);
         }
@@ -383,7 +432,7 @@ impl Anim {
 
 /// 帧率探针：设环境变量 OPENQQ_FPS=1 时，每秒把实测帧率 / 最慢帧 / 慢帧数追加到 frames.log。
 /// 平时只多一次 bool 判断，零开销；用于定位"一丝小卡顿"到底是哪来的。
-struct FpsProbe {
+pub(crate) struct FpsProbe {
     on: bool,
     /// OPENQQ_FPS=2：逐帧记间隔，看动画步距是否均匀
     verbose: bool,
@@ -413,7 +462,7 @@ impl Default for FpsProbe {
 }
 
 impl FpsProbe {
-    fn tick(&mut self) {
+    pub(crate) fn tick(&mut self) {
         if !self.on {
             return;
         }
@@ -456,7 +505,7 @@ impl FpsProbe {
     }
 
     /// 日志写盘放后台线程，探针本身不许制造卡顿。
-    fn log(text: String) {
+    pub(crate) fn log(text: String) {
         std::thread::spawn(move || {
             use std::io::Write;
             // 固定写到 exe 同目录：否则结果取决于启动时的工作目录，测出来找不到文件
@@ -477,7 +526,7 @@ impl FpsProbe {
 
 /// 弹窗里某条命令的编辑态（切插件时重建）。
 #[derive(Clone)]
-struct CmdEdit {
+pub(crate) struct CmdEdit {
     name: &'static str,
     desc: &'static str,
     aliases: &'static [&'static str],
@@ -490,7 +539,7 @@ struct CmdEdit {
 }
 
 #[derive(Default)]
-struct OpenQq {
+pub(crate) struct OpenQq {
     page: Page,
     /// 帧计数：驱动自绘动效（滑入 / 淡入 / 页面切换过渡）
     frame: u64,
@@ -506,6 +555,8 @@ struct OpenQq {
     demo_started: bool,
     draft: String,
     messages: Vec<Msg>,
+    /// 消息图片解码缓存：路径 → 位图（None = 读不了，画占位）
+    img_cache: HashMap<String, Option<Bitmap>>,
     events: Vec<Event>,
     auto_scroll: bool,
     verbose: bool,
@@ -526,6 +577,10 @@ struct OpenQq {
     llm_state: String,
     /// 同会话冷却时间，避免自己 / 回显的消息把请求打成连环
     llm_last: Option<((&'static str, i64), std::time::Instant)>,
+    /// 每会话对话历史：(是否用户发言, 文本)，最早的在前
+    llm_hist: HashMap<(&'static str, i64), VecDeque<(bool, String)>>,
+    /// 已发出、等回复的提问文本（只登记人格接话，插件翻译不记历史）
+    llm_pending: HashMap<(&'static str, i64), String>,
     /// 最近一个会话目标（"group"/"private"，群号或 QQ 号），回复消息发给它
     last_target: Option<(&'static str, i64)>,
     /// 手动选定的发送目标（会话选择器），None 表示跟随最近会话
@@ -613,7 +668,7 @@ struct OpenQq {
 }
 
 impl OpenQq {
-    fn mock() -> Self {
+    pub(crate) fn mock() -> Self {
         OpenQq {
             ws_url: "ws://127.0.0.1:8080".into(),
             qq_root: r"C:\Program Files\Tencent\QQNT".into(),
@@ -626,7 +681,7 @@ impl OpenQq {
             llm_model: "gpt-4o-mini".into(),
             ev_scroll: ChatScroll::new(false),
             messages: vec![
-                Msg { from: "系统".into(), time: "--:--".into(), text: "欢迎使用 OpenQQ-rs。在「设置」里填入 OneBot v11 正向 WebSocket 地址并连接，真实消息会显示在这里。".into(), mine: false, sess: None, born: std::time::Instant::now() },
+                Msg { from: "系统".into(), time: "--:--".into(), text: "欢迎使用 OpenQQ-rs。在「设置」里填入 OneBot v11 正向 WebSocket 地址并连接，真实消息会显示在这里。".into(), images: vec![], mine: false, sess: None, born: std::time::Instant::now() },
             ],
             events: vec![
                 Event { time: "--:--:--".into(), kind: "lifecycle".into(), detail: "界面就绪，等待连接".into(), born: std::time::Instant::now() },
@@ -638,7 +693,7 @@ impl OpenQq {
     }
 
     /// 每帧先抽干后台线程送来的事件。
-    fn drain(&mut self) {
+    pub(crate) fn drain(&mut self) {
         // 插件配置解析失败在这里说话（只说一次）
         if let Some(e) = self.host.load_error.take() {
             self.status = e;
@@ -682,6 +737,7 @@ impl OpenQq {
                         from: from.clone(),
                         time,
                         text: text.clone(),
+                        images: images.clone(),
                         mine: false,
                         sess: Some((mt, id)),
                         born: std::time::Instant::now(),
@@ -751,6 +807,10 @@ impl OpenQq {
         for ev in llm_events {
             match ev {
                 llm::LlmEvent::Reply { mtype, id, text, label } => {
+                    // 人格接话才记历史；插件翻译没登记 pending，这里自然跳过
+                    if let Some(q) = self.llm_pending.remove(&(mtype, id)) {
+                        self.push_llm_history(mtype, id, q, text.clone());
+                    }
                     self.llm_state = format!("已收到回复（{} 字）", text.chars().count());
                     self.push_event(Event {
                         time: "--:--:--".into(),
@@ -767,12 +827,15 @@ impl OpenQq {
                         } else {
                             format!("{text}  （未发送：未连接）")
                         },
+                        images: vec![],
                         mine: true,
                         sess: Some((mtype, id)),
                         born: std::time::Instant::now(),
                     });
                 }
                 llm::LlmEvent::Error { mtype, id, error } => {
+                    // 失败就不留这半轮，免得下次带着「有问无答」的历史
+                    self.llm_pending.remove(&(mtype, id));
                     self.llm_state = format!("调用失败：{error}");
                     self.push_event(Event {
                         time: "--:--:--".into(),
@@ -810,7 +873,7 @@ impl OpenQq {
 
     /// 收到别人的消息：配好大模型 API Key 就发一次请求，
     /// system 用当前人格提示词，user 用对方这句话。
-    fn maybe_llm_reply(&mut self, mtype: &'static str, id: i64, user_text: &str) {
+    pub(crate) fn maybe_llm_reply(&mut self, mtype: &'static str, id: i64, user_text: &str) {
         if self.llm_key.trim().is_empty() || user_text.trim().is_empty() {
             return;
         }
@@ -828,22 +891,38 @@ impl OpenQq {
             }
         }
         self.llm_last = Some(((mtype, id), now));
-        self.llm_call(
+        // 记住这次提问：回复回来时和答案一起写进历史
+        self.llm_pending.insert((mtype, id), user_text.to_string());
+        let history: Vec<(bool, String)> = self
+            .llm_hist
+            .get(&(mtype, id))
+            .map(|d| d.iter().cloned().collect())
+            .unwrap_or_default();
+        self.llm_call_hist(
             mtype,
             id,
             self.persona_prompt.clone(),
             user_text.to_string(),
             self.persona_name.clone(),
+            history,
         );
     }
 
     /// 把插件输出分发出去：消息直接发，动作走通道，
     /// 大模型 / 后台任务进各自的线程，结果再回这里。
-    fn dispatch_outs(&mut self, mtype: &'static str, id: i64, outs: Vec<Out>, from: &str) {
+    pub(crate) fn dispatch_outs(&mut self, mtype: &'static str, id: i64, outs: Vec<Out>, from: &str) {
         for out in outs {
             match out {
                 Out::Msg(segs) => {
                     let display = segs_display(&segs);
+                    // 插件发的图（表情包 / 词云 / 随机图）也进消息列表，显示缩略图
+                    let imgs: Vec<String> = segs
+                        .iter()
+                        .filter_map(|s| match s {
+                            Segment::Image(p) => Some(p.clone()),
+                            _ => None,
+                        })
+                        .collect();
                     let sent = self.enqueue_segs(mtype, id, &segs);
                     self.push_msg(Msg {
                         from: from.to_string(),
@@ -853,6 +932,7 @@ impl OpenQq {
                         } else {
                             format!("{display}  （未发送：尚未连接）")
                         },
+                        images: imgs,
                         mine: true,
                         sess: Some((mtype, id)),
                         born: std::time::Instant::now(),
@@ -909,7 +989,7 @@ impl OpenQq {
     }
 
     /// 后台任务通道（懒初始化，和大模型通道同样式）。
-    fn job_sender(&mut self) -> Sender<JobResult> {
+    pub(crate) fn job_sender(&mut self) -> Sender<JobResult> {
         if self.job_tx.is_none() {
             let (tx, rx) = std::sync::mpsc::channel();
             self.job_tx = Some(tx);
@@ -918,8 +998,21 @@ impl OpenQq {
         self.job_tx.as_ref().cloned().expect("job channel")
     }
 
-    /// 发一次大模型调用（人格接话 / 插件翻译等共用）。
-    fn llm_call(&mut self, mtype: &'static str, id: i64, system: String, user: String, label: String) {
+    /// 发一次大模型调用（人格接话 / 插件翻译等共用）。with_history 版才带上下文。
+    pub(crate) fn llm_call(&mut self, mtype: &'static str, id: i64, system: String, user: String, label: String) {
+        self.llm_call_hist(mtype, id, system, user, label, Vec::new());
+    }
+
+    /// 带历史轮次的调用：只在人格接话路径用，插件（翻译等）走空历史。
+    pub(crate) fn llm_call_hist(
+        &mut self,
+        mtype: &'static str,
+        id: i64,
+        system: String,
+        user: String,
+        label: String,
+        history: Vec<(bool, String)>,
+    ) {
         let Some(waker) = self.waker.clone() else {
             return;
         };
@@ -953,6 +1046,7 @@ impl OpenQq {
                 key: self.llm_key.clone(),
                 model: self.llm_model.clone(),
                 system,
+                history,
                 user,
                 label,
                 mtype,
@@ -963,8 +1057,24 @@ impl OpenQq {
         );
     }
 
+    /// 把一轮问答写进会话历史，按轮数与总字数裁剪（成对裁，不留孤立的半轮）。
+    pub(crate) fn push_llm_history(&mut self, mtype: &'static str, id: i64, question: String, answer: String) {
+        let d = self.llm_hist.entry((mtype, id)).or_default();
+        d.push_back((true, question));
+        d.push_back((false, answer));
+        while d.len() > LLM_HISTORY_TURNS * 2 {
+            d.pop_front();
+        }
+        while d.len() > 2
+            && d.iter().map(|(_, s)| s.chars().count()).sum::<usize>() > LLM_HISTORY_CHARS
+        {
+            d.pop_front();
+            d.pop_front();
+        }
+    }
+
     /// 消息入列：超上限裁掉最旧的，长跑内存不无限涨。
-    fn push_msg(&mut self, m: Msg) {
+    pub(crate) fn push_msg(&mut self, m: Msg) {
         self.messages.push(m);
         if self.messages.len() > MESSAGE_CAP {
             let excess = self.messages.len() - MESSAGE_CAP;
@@ -973,7 +1083,7 @@ impl OpenQq {
     }
 
     /// 事件入列（最新在前）：超上限裁掉最旧的。
-    fn push_event(&mut self, e: Event) {
+    pub(crate) fn push_event(&mut self, e: Event) {
         self.events.insert(0, e);
         if self.events.len() > EVENT_CAP {
             self.events.truncate(EVENT_CAP);
@@ -983,12 +1093,12 @@ impl OpenQq {
     /// 把文本排入发送队列（QQ 桥接优先，其次 OneBot WS）。
     /// 返回 false 只表示没有可用通道；入队后的失败由状态栏「QQ 发送失败: …」提示，
     /// 所以这个 bool 是"排上队没有"，不是"对方收到没有"。
-    fn enqueue_text(&mut self, mtype: &'static str, id: i64, text: &str) -> bool {
+    pub(crate) fn enqueue_text(&mut self, mtype: &'static str, id: i64, text: &str) -> bool {
         self.enqueue_segs(mtype, id, &vec![Segment::text(text)])
     }
 
     /// 消息段发送：桥接走段数组（图片带 openqq_media 描述符），WS 走 CQ 码字符串。
-    fn enqueue_segs(&mut self, mtype: &'static str, id: i64, segs: &OutMsg) -> bool {
+    pub(crate) fn enqueue_segs(&mut self, mtype: &'static str, id: i64, segs: &OutMsg) -> bool {
         if segs.is_empty() {
             return false;
         }
@@ -1043,7 +1153,7 @@ impl OpenQq {
     }
 
     /// 会话进入列表（最近活跃提到最前）。
-    fn touch_session(&mut self, mt: &'static str, id: i64) {
+    pub(crate) fn touch_session(&mut self, mt: &'static str, id: i64) {
         if id == 0 {
             return;
         }
@@ -1052,12 +1162,12 @@ impl OpenQq {
     }
 
     /// 会话名（群名 / 昵称），未知名返回 None。
-    fn name_of(&self, mt: &'static str, id: i64) -> Option<String> {
+    pub(crate) fn name_of(&self, mt: &'static str, id: i64) -> Option<String> {
         self.names.get(&(mt, id)).cloned()
     }
 
     /// 会话显示文本：「群名 (20002)」，没有名字就退回「群 20002」。
-    fn session_label(&self, mt: &'static str, id: i64) -> String {
+    pub(crate) fn session_label(&self, mt: &'static str, id: i64) -> String {
         match self.name_of(mt, id) {
             Some(n) => format!("{n} ({id})"),
             None => {
@@ -1071,1240 +1181,17 @@ impl OpenQq {
     }
 
     /// 实际发送目标：手动选定优先，否则跟随最近会话。
-    fn effective_target(&self) -> Option<(&'static str, i64)> {
+    pub(crate) fn effective_target(&self) -> Option<(&'static str, i64)> {
         self.sel_target.or(self.last_target)
     }
 
-    fn target_label(&self) -> String {
+    pub(crate) fn target_label(&self) -> String {
         match self.effective_target() {
             Some((mt, id)) => self.session_label(mt, id),
             None => "暂无会话".into(),
         }
     }
 
-    /// 悬浮滚动条指示 + 回到底部 / 回到最新按钮。`to_bottom` 表示最新消息在底部。
-    fn scroll_floats(&mut self, ui: &mut Ui<'_>, info: &ScrollInfo, to_bottom: bool) {
-        // 滚动条指示：悬停在视口上时淡入
-        let slot = if to_bottom { 0 } else { 1 };
-        self.scroll_thumb(ui, info, scroll::PAD, slot);
-        // 回到底部 / 回到最新：出现时从下方 8px 滑入
-        let need_jump = if to_bottom { !info.at_bottom } else { !info.at_top };
-        if !need_jump {
-            self.jump_since = None;
-            return;
-        }
-        let since = *self.jump_since.get_or_insert_with(std::time::Instant::now);
-        let t = appear_t(since, APPEAR_SEC);
-        if t < 1.0 {
-            ui.request_repaint();
-        }
-        let label = if to_bottom { "回到底部 ↓" } else { "回到最新 ↑" };
-        let bx = info.view.0 + info.view.2 - 150.0;
-        let by = info.view.1 + info.view.3 - 64.0 + (1.0 - ease_out(t)) * 8.0;
-        let mut clicked = false;
-        ui.overlay(Place::At(bx, by)).children(|ui| {
-            if ui.button(label).primary().clicked() {
-                clicked = true;
-            }
-        });
-        if clicked {
-            self.jump_since = None;
-            if to_bottom {
-                self.msg_scroll.jump_to_bottom();
-            } else {
-                self.ev_scroll.jump_to_top();
-            }
-        }
-    }
-
-    /// 自绘滚动区的悬浮滚动条指示（`pad` 与对应滚动区的内边距一致）。
-    /// `slot` 区分同页的多个滚动区，用于记录淡入起始帧。
-    fn scroll_thumb(&mut self, ui: &mut Ui<'_>, info: &ScrollInfo, pad: f32, slot: usize) {
-        let on = info.max_y > 0.5 && info.hover;
-        if !on {
-            self.thumb_since[slot] = None;
-            return;
-        }
-        let since = *self.thumb_since[slot].get_or_insert_with(std::time::Instant::now);
-        let t = appear_t(since, APPEAR_SEC);
-        if t < 1.0 {
-            ui.request_repaint();
-        }
-        let track = (info.view.3 - 2.0 * pad).max(1.0);
-        let view_h = (info.view.3 - 2.0 * pad).max(0.0);
-        let thumb_h = (track * view_h / info.content_h).max(24.0).min(track);
-        let top = (track - thumb_h) * (info.y / info.max_y).clamp(0.0, 1.0);
-        // 淡入 + 由细到正常宽度，悬停时"长出来"
-        let e = ease_out(t);
-        let theme = ui.theme();
-        ui.overlay(Place::At(info.view.0 + info.view.2 - 6.0 - (1.0 - e) * 2.0, info.view.1 + pad + top))
-            .w(4.0)
-            .h(thumb_h * (0.7 + 0.3 * e))
-            .bg(theme.foreground.alpha(0.35 * e))
-            .rounded_full()
-            .children(|_| {});
-    }
-
-    fn messages_page(&mut self, ui: &mut Ui<'_>) {
-        let theme = ui.theme();
-        let mine_bg = theme.background.mix(theme.accent, 0.15);
-        let auto = self.auto_scroll;
-        // 只显示当前会话的消息；系统消息（sess=None）始终显示
-        let eff = self.effective_target();
-        let mut animating = false;
-        let (_r, info) = self.msg_scroll.show(ui, auto, 10.0, |ui| {
-            for m in self.messages.iter().filter(|m| m.sess.is_none() || m.sess == eff) {
-                // 新消息滑入：从下方 14px 上浮到位，时长固定 0.26s（约 16 级）
-                let t = appear_t(m.born, APPEAR_SEC);
-                if t < 1.0 {
-                    animating = true;
-                }
-                let dy = (1.0 - ease_out(t)) * 14.0;
-                let bg = if m.mine { mine_bg } else { theme.background };
-                let mut card = ui
-                    .column()
-                    .w_fill()
-                    .p(10)
-                    .gap(4)
-                    .bg(bg)
-                    .rounded_md()
-                    .bordered()
-                    .offset(0.0, dy);
-                if m.mine {
-                    card = card.w(420);
-                }
-                card.children(|ui| {
-                    ui.row().w_fill().gap(8).children(|ui| {
-                        ui.text(&m.from).text_sm().font_bold();
-                        ui.text(&m.time).text_sm().muted();
-                    });
-                    ui.text(&m.text);
-                });
-            }
-        });
-        if animating {
-            ui.request_repaint();
-        }
-        self.scroll_floats(ui, &info, true);
-    }
-
-    fn events_page(&mut self, ui: &mut Ui<'_>) {
-        let mut animating = false;
-        let (_r, info) = self.ev_scroll.show(ui, false, 0.0, |ui| {
-            for (i, e) in self.events.iter().enumerate() {
-                // 新事件从上方滑入（事件流最新在最上面）
-                let t = appear_t(e.born, APPEAR_SEC);
-                if t < 1.0 {
-                    animating = true;
-                }
-                let dy = -(1.0 - ease_out(t)) * 14.0;
-                let theme = ui.theme();
-                let stripe = theme.background.mix(theme.foreground, 0.035);
-                let bg = if i % 2 == 1 { stripe } else { theme.background };
-                ui.row().w_fill().px(16).gap(12).bg(bg).offset(0.0, dy).children(|ui| {
-                    ui.text(&e.time).text_sm().muted().w(80);
-                    ui.text(&e.kind).text_sm().w(140);
-                    ui.text(&e.detail).text_sm().truncate();
-                });
-            }
-        });
-        if animating {
-            ui.request_repaint();
-        }
-        self.scroll_floats(ui, &info, false);
-    }
-
-    fn plugins_page(&mut self, ui: &mut Ui<'_>) {
-        const PAGE_SIZE: usize = 4; // 四宫格：每页 2×2
-        let theme = ui.theme();
-        let count = self.host.plugins.len();
-        let total_pages = ((count + PAGE_SIZE - 1) / PAGE_SIZE).max(1);
-        if self.plugin_page >= total_pages {
-            self.plugin_page = total_pages - 1;
-        }
-        // 翻页过渡：横向轮播，旧页滑出、新页滑入，方向跟着页码走
-        if self.plugin_last != Some(self.plugin_page) {
-            let old = self.plugin_last;
-            self.plugin_last = Some(self.plugin_page);
-            self.plugin_prev = old.filter(|o| *o != self.plugin_page);
-            self.plugin_dir = match old {
-                Some(o) if o > self.plugin_page => -1.0,
-                _ => 1.0,
-            };
-            self.plugin_anim.replay();
-        }
-        self.plugin_anim.to(1.0);
-        let (pe, more) = self.plugin_anim.step();
-        if more {
-            ui.request_repaint();
-        } else {
-            // 停稳之后旧页不用再画，省一次布局
-            self.plugin_prev = None;
-        }
-        // ---- 动作收集（滚动区外执行，避免借用冲突） ----
-        let mut toggle: Option<usize> = None;
-        let mut select: Option<usize> = None;
-        let mut goto = None;
-        let sel_now = self.plugin_sel;
-
-        ui.scroll().fill().p(16).gap(12).children(|ui| {
-            // 滑动舞台：只露一屏，两页并排一起平移，滑出部分裁掉。
-            // 宽度必须按窗口算死：用 available_width 会读到上一帧（两页撑宽后越滑越多）。
-            let stage_w = (ui.window_size().0 - 200.0 - 40.0).max(320.0);
-            let gap = 12.0;
-            let stage_h = 170.0 * 2.0 + gap; // 两行卡片 + 行距
-            // 前进：舞台从「左=旧页、右=新页」滑到右页；后退反过来，整体右移
-            let (left, right, shift) = if self.plugin_dir >= 0.0 {
-                (
-                    self.plugin_prev.unwrap_or(self.plugin_page),
-                    self.plugin_page,
-                    pe,
-                )
-            } else {
-                (
-                    self.plugin_page,
-                    self.plugin_prev.unwrap_or(self.plugin_page),
-                    1.0 - pe,
-                )
-            };
-            // 只有动画期间才并排画两页；停稳后只画当前页，别白算一遍布局
-            let sliding = self.plugin_prev.is_some();
-            let pages: Vec<usize> = if sliding {
-                vec![left, right]
-            } else {
-                vec![self.plugin_page]
-            };
-            let (content_w, shift) = if sliding {
-                (stage_w * 2.0 + gap, shift)
-            } else {
-                (stage_w, 0.0)
-            };
-            ui.container(Style::row().w(stage_w).h(stage_h).overflow_hidden())
-                .children(|ui| {
-                    ui.row()
-                        .w(content_w)
-                        .h(stage_h)
-                        .gap(gap)
-                        .offset(-shift * (stage_w + gap), 0.0)
-                        .children(|ui| {
-                            for pg in pages {
-                                ui.column().w(stage_w).h(stage_h).gap(gap).children(|ui| {
-                                    let start = pg * PAGE_SIZE;
-                                    let idx: Vec<usize> =
-                                        (start..(start + PAGE_SIZE).min(count)).collect();
-                                    for row in idx.chunks(2) {
-                                        ui.row().w_fill().gap(gap).children(|ui| {
-                                            for &i in row {
-                                                let p = &self.host.plugins[i];
-                                                // 只有弹窗真的开着才显示「设置中…」和高亮，关掉就回到普通状态
-                                                let selected =
-                                                    sel_now == Some(i) && self.pwin_open;
-                                                let mut card = ui
-                                                    .column()
-                                                    .fill()
-                                                    .h(170)
-                                                    .p(12)
-                                                    .gap(6)
-                                                    .rounded_md()
-                                                    .bordered()
-                                                    .bg(theme.background);
-                                                if selected {
-                                                    card = card
-                                                        .bg(theme.background.mix(theme.accent, 0.12));
-                                                }
-                                                card.children(|ui| {
-                                                    ui.row().w_fill().gap(8).children(|ui| {
-                                                        ui.badge(p.mark());
-                                                        ui.text(p.name()).font_bold();
-                                                        ui.spacer();
-                                                        let label = if p.enabled() {
-                                                            "启用中"
-                                                        } else {
-                                                            "已停用"
-                                                        };
-                                                        let mut b = ui.button(label);
-                                                        if !p.enabled() {
-                                                            b = b.primary();
-                                                        }
-                                                        if b.clicked() {
-                                                            toggle = Some(i);
-                                                        }
-                                                    });
-                                                    ui.text(p.desc()).text_sm().muted().truncate();
-                                                    let cmds = p.commands().len();
-                                                    ui.text(if cmds > 0 {
-                                                        format!(
-                                                            "{} 个命令 · v{}",
-                                                            cmds,
-                                                            p.version()
-                                                        )
-                                                    } else {
-                                                        format!("被动生效 · v{}", p.version())
-                                                    })
-                                                    .text_sm()
-                                                    .muted();
-                                                    ui.spacer();
-                                                    let mut sb = ui.button(if selected {
-                                                        "设置中…"
-                                                    } else {
-                                                        "设置"
-                                                    });
-                                                    if selected {
-                                                        sb = sb.primary();
-                                                    }
-                                                    if sb.clicked() {
-                                                        select = Some(i);
-                                                    }
-                                                });
-                                            }
-                                        });
-                                    }
-                                });
-                            }
-                        });
-                });
-            // 分页控件
-            ui.row().w_fill().gap(6).children(|ui| {
-                ui.spacer();
-                if ui.button("◀").clicked() {
-                    goto = Some(self.plugin_page.saturating_sub(1));
-                }
-                for pg in 0..total_pages {
-                    let mut b = ui.button(format!("{}", pg + 1));
-                    if pg == self.plugin_page {
-                        b = b.primary();
-                    }
-                    if b.clicked() {
-                        goto = Some(pg);
-                    }
-                }
-                if ui.button("▶").clicked() {
-                    goto = Some((self.plugin_page + 1).min(total_pages - 1));
-                }
-                ui.spacer();
-            });
-        });
-
-        // ---- 动作执行 ----
-        if let Some(i) = toggle {
-            let on = self.host.plugins[i].enabled();
-            self.host.plugins[i].set_enabled(!on);
-            self.status = format!(
-                "{}已{}",
-                self.host.plugins[i].name(),
-                if on { "停用" } else { "启用" }
-            );
-        }
-        if let Some(i) = select {
-            // 卡片上的「设置」：选中并弹出应用内设置弹窗
-            self.plugin_sel = Some(i);
-            self.load_scope(i);
-            self.pwin_open = true;
-        }
-        if let Some(g) = goto {
-            self.plugin_page = g;
-        }
-    }
-
-    /// 把某个插件已保存的「停用群号」读进表单。
-    fn load_scope(&mut self, i: usize) {
-        let id = self.host.plugins[i].id().to_string();
-        self.scope_text = self
-            .host
-            .off_groups
-            .get(&id)
-            .map(|g| g.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","))
-            .unwrap_or_default();
-    }
-
-    /// 把某个插件的命令声明 + 当前覆盖值装进编辑态。
-    fn load_cmds(&mut self, i: usize) {
-        if self.pwin_cmds_for == Some(i) {
-            return;
-        }
-        let p = &self.host.plugins[i];
-        let cfg = p.cfg();
-        self.pwin_cmds = p
-            .commands()
-            .iter()
-            .map(|c| {
-                let ov = cfg.cmd_ov(c.name);
-                CmdEdit {
-                    name: c.name,
-                    desc: c.desc,
-                    aliases: c.aliases,
-                    admin_only: c.admin_only,
-                    default_cd: c.cooldown,
-                    on: ov.on,
-                    cd: ov.cd.map(|v| v.to_string()).unwrap_or_default(),
-                    alias: cfg.cmd_alias(c.name).to_string(),
-                }
-            })
-            .collect();
-        self.pwin_cmds_for = Some(i);
-    }
-
-    /// 编辑态写回插件 cfg：
-    /// 群视角下，和全局值一样的就不落键（只留差异）；
-    /// 全局视角下，和命令声明默认一样的不落键。
-    fn push_cmds(&mut self, i: usize) {
-        let g = self.pwin_group;
-        let edits = self.pwin_cmds.clone();
-        let p = &mut self.host.plugins[i];
-        let mut base_on: Vec<bool> = Vec::new();
-        let mut base_cd: Vec<Option<u64>> = Vec::new();
-        let mut base_al: Vec<String> = Vec::new();
-        if g != 0 {
-            p.cfg().set_group(0);
-            for e in &edits {
-                let ov = p.cfg().cmd_ov(e.name);
-                base_on.push(ov.on);
-                base_cd.push(ov.cd);
-                base_al.push(p.cfg().cmd_alias(e.name).to_string());
-            }
-            p.cfg().set_group(g);
-        } else {
-            for _ in &edits {
-                base_on.push(true);
-                base_cd.push(None);
-                base_al.push(String::new());
-            }
-        }
-        let cfg = p.cfg_mut();
-        for (k, e) in edits.iter().enumerate() {
-            let on_key = format!("cmd.{}.on", e.name);
-            if e.on == base_on[k] {
-                cfg.remove(&on_key);
-            } else {
-                cfg.set(&on_key, serde_json::Value::Bool(e.on));
-            }
-            let cd = e.cd.trim().parse::<i64>().ok().filter(|v| *v >= 0).map(|v| v as u64);
-            let cd_key = format!("cmd.{}.cd", e.name);
-            if cd == base_cd[k] {
-                cfg.remove(&cd_key);
-            } else {
-                cfg.set(&cd_key, serde_json::Value::from(cd.unwrap_or(0)));
-            }
-            let al_key = format!("cmd.{}.alias", e.name);
-            let al = split_alias(&e.alias).collect::<Vec<_>>().join(",");
-            if al == base_al[k] {
-                cfg.remove(&al_key);
-            } else {
-                cfg.set(&al_key, serde_json::Value::String(al));
-            }
-        }
-    }
-
-    /// 插件设置弹窗：应用内模态（带遮罩、淡入上浮），
-    /// 拖标题栏可以挪位置，拖右下把手可以调宽，✕ / Esc / 点遮罩都能关。
-    fn plugin_settings_dialog(&mut self, ui: &mut Ui<'_>) {
-        const KEY: &str = "plugin-settings";
-        // 打开状态交给 cpui 的 dialog 状态机：关掉后它自己淡出，不用我们管动画
-        if self.pwin_open {
-            ui.open_dialog(KEY);
-        }
-        let (win_w, win_h) = ui.window_size();
-        let down = ui.input().down;
-        let pressed = ui.input().pressed;
-        let ptr = ui.input().pointer;
-        // 松手就结束拖动 / 拉伸
-        if !down {
-            self.pwin_drag = None;
-            self.pwin_resize = None;
-        }
-        // 尺寸和位置收在窗口内，别拖到看不见
-        let max_w = (win_w - 36.0).max(560.0);
-        self.pwin_w = self.pwin_w.clamp(560.0, max_w);
-        let mx = ((win_w - self.pwin_w) * 0.5 - 8.0).max(0.0);
-        let my = (win_h * 0.5 - 120.0).max(0.0);
-        self.pwin_pan.0 = self.pwin_pan.0.clamp(-mx, mx);
-        self.pwin_pan.1 = self.pwin_pan.1.clamp(-my, my);
-
-        let sel = self.plugin_sel.filter(|i| *i < self.host.plugins.len());
-        let theme = ui.theme();
-        let (w, pan) = (self.pwin_w, self.pwin_pan);
-        let mut close = false;
-        let mut pick: Option<usize> = None;
-        let mut toggle: Option<usize> = None;
-        let mut scope_save = false;
-        let mut cfg_dirty = false;
-        let mut cmd_dirty = false;
-        let mut clear_group = false;
-        let mut export = false;
-        let mut import = false;
-        let mut reset = false;
-        // text_input 要 &mut，先在局部改，闭包出来再写回，避免和 host 抢 self
-        let mut search = self.pwin_search.clone();
-        // 当前插件的命令编辑态（换插件时重建）
-        if let Some(i) = self.plugin_sel.filter(|i| *i < self.host.plugins.len()) {
-            // 先切到当前群视角，表单和命令才有正确的生效值
-            self.host.plugins[i].cfg_mut().set_group(self.pwin_group);
-            self.load_cmds(i);
-        }
-
-        let shown = ui
-            .dialog(KEY)
-            .w(w)
-            .pan(pan.0, pan.1)
-            .children(|ui| {
-                // ---- 标题行：兼作拖动区 ----
-                let (_, hdr) = ui.row().w_fill().gap(8).children_with_response(|ui| {
-                    ui.text("插件设置").text_sm().muted();
-                    ui.text("·").text_sm().muted();
-                    match sel {
-                        Some(i) => {
-                            ui.badge(self.host.plugins[i].mark());
-                            ui.text(self.host.plugins[i].name())
-                                .font_bold()
-                                .text_size(theme.font_size_heading);
-                            ui.text(format!("v{}", self.host.plugins[i].version()))
-                                .text_sm()
-                                .muted();
-                            ui.spacer();
-                            let on = self.host.plugins[i].enabled();
-                            ui.badge(if on { "已启用" } else { "已停用" });
-                        }
-                        None => {
-                            ui.text("选一个插件").font_bold();
-                            ui.spacer();
-                        }
-                    }
-                    if ui.button("✕").ghost().clicked() {
-                        close = true;
-                    }
-                });
-                if hdr.hovered() {
-                    ui.set_cursor(cpui::CursorIcon::Grab);
-                }
-                if pressed && hdr.hovered() {
-                    if let Some(p) = ptr {
-                        self.pwin_drag = Some((p, self.pwin_pan));
-                    }
-                }
-                if let (Some((p0, pan0)), Some(p)) = (self.pwin_drag, ptr) {
-                    self.pwin_pan = (pan0.0 + p.0 - p0.0, pan0.1 + p.1 - p0.1);
-                    ui.set_cursor(cpui::CursorIcon::Grabbing);
-                    ui.request_repaint();
-                }
-
-                ui.separator();
-                // ---- 两栏：左插件目录 / 右具体设置 ----
-                // 给两栏一个确定高度：右栏参数多时要能滚，靠内容撑高会把弹窗顶出屏幕
-                let body_h = (win_h - 280.0).clamp(240.0, 540.0);
-                ui.row().w_fill().gap(16).children(|ui| {
-                    ui.column().w(178).h(body_h).gap(6).children(|ui| {
-                        ui.text_input(&mut search).placeholder("搜索插件").w_fill();
-                        ui.scroll().fill().gap(1).children(|ui| {
-                            let q = search.trim().to_lowercase();
-                            let mut hit = 0;
-                            for (k, p) in self.host.plugins.iter().enumerate() {
-                                if !q.is_empty() {
-                                    let hay = format!("{} {} {}", p.id(), p.name(), p.desc())
-                                        .to_lowercase();
-                                    if !hay.contains(&q) {
-                                        continue;
-                                    }
-                                }
-                                hit += 1;
-                                let cur = sel == Some(k);
-                                let (_, r) = ui
-                                    .row()
-                                    .w_fill()
-                                    .h(30)
-                                    .px(8)
-                                    .rounded_md()
-                                    .when(cur, |c| c.bg(theme.accent.alpha(0.14)))
-                                    .hover(|c| c.bg(theme.accent.alpha(0.07)))
-                                    .children_with_response(|ui| {
-                                        ui.text(p.name()).text_sm();
-                                        ui.spacer();
-                                        let on = p.enabled();
-                                        ui.text(if on { "●" } else { "○" })
-                                            .text_sm()
-                                            .text_color(if on {
-                                                theme.success
-                                            } else {
-                                                theme.muted_foreground
-                                            });
-                                    });
-                                if r.clicked() {
-                                    pick = Some(k);
-                                }
-                            }
-                            if hit == 0 {
-                                ui.row().w_fill().px(8).children(|ui| {
-                                    ui.text("没有匹配的插件").text_sm().muted();
-                                });
-                            }
-                        });
-                    });
-                    ui.column().w_fill().h(body_h).gap(10).children(|ui| {
-                        let Some(i) = sel else {
-                            ui.text("从左边挑一个插件，右边就是它的设置。")
-                                .text_sm()
-                                .muted();
-                            return;
-                        };
-                        // 右栏内容会很长（一个插件好几组参数），整栏可滚动
-                        ui.scroll().fill().gap(10).children(|ui| {
-                            ui.text(self.host.plugins[i].desc()).text_sm().muted();
-                            // 按群配置：切到某个群，下面的参数就只改这个群
-                            ui.row().w_fill().gap(8).children(|ui| {
-                                ui.text("配置作用于").text_sm().muted();
-                                let mut opts: Vec<(String, String)> =
-                                    vec![("0".into(), "全局（所有群）".into())];
-                                for (mt, id) in &self.sessions {
-                                    if *mt != "group" {
-                                        continue;
-                                    }
-                                    let v = id.to_string();
-                                    if opts.iter().any(|(x, _)| *x == v) {
-                                        continue;
-                                    }
-                                    let label = self
-                                        .names
-                                        .get(&("group", *id))
-                                        .cloned()
-                                        .unwrap_or_else(|| format!("群 {id}"));
-                                    opts.push((v, label));
-                                }
-                                for g in self.host.plugins[i].cfg().overridden_groups() {
-                                    let v = g.to_string();
-                                    if opts.iter().any(|(x, _)| *x == v) {
-                                        continue;
-                                    }
-                                    opts.push((v, format!("群 {g}")));
-                                }
-                                let mut cur = self.pwin_group.to_string();
-                                if ui.select(&mut cur, &opts).w(190).changed() {
-                                    self.pwin_group = cur.parse().unwrap_or(0);
-                                    // 换视角要重读这个群的命令覆盖
-                                    self.pwin_cmds_for = None;
-                                    self.status = if self.pwin_group == 0 {
-                                        "现在改的是全局配置".to_string()
-                                    } else {
-                                        format!("现在改的是群 {} 的配置", self.pwin_group)
-                                    };
-                                }
-                                if self.pwin_group != 0 {
-                                    if ui.button("清除本群覆盖").ghost().clicked() {
-                                        clear_group = true;
-                                    }
-                                }
-                            });
-                            ui.separator();
-                            let mut on = self.host.plugins[i].enabled();
-                            if ui.switch(&mut on, "启用这个插件").changed() {
-                                toggle = Some(i);
-                            }
-                            ui.separator();
-                            // 作用域默认收成一行：插件参数才是常调的东西
-                            ui.row().w_fill().gap(8).children(|ui| {
-                                ui.text("作用域").font_bold().text_sm();
-                                ui.spacer();
-                                let n = self
-                                    .scope_text
-                                    .split(|c: char| c == ',' || c == '，' || c.is_whitespace())
-                                    .filter(|t| !t.trim().is_empty())
-                                    .count();
-                                ui.text(if n == 0 {
-                                    "全部群启用".to_string()
-                                } else {
-                                    format!("{n} 个群停用")
-                                })
-                                .text_sm()
-                                .muted();
-                                if ui
-                                    .button(if self.pwin_scope_open { "收起" } else { "设置" })
-                                    .ghost()
-                                    .clicked()
-                                {
-                                    self.pwin_scope_open = !self.pwin_scope_open;
-                                }
-                            });
-                            if self.pwin_scope_open {
-                                ui.text("停用的群号，逗号分隔；留空表示所有群都启用。")
-                                    .text_sm()
-                                    .muted();
-                                ui.row().w_fill().gap(8).children(|ui| {
-                                    ui.text_input(&mut self.scope_text).placeholder("例如 20002,20003");
-                                    if ui.button("保存").primary().clicked() {
-                                        scope_save = true;
-                                    }
-                                });
-                            }
-                            ui.separator();
-                            let ptitle = if self.pwin_group == 0 {
-                                "插件参数".to_string()
-                            } else {
-                                format!("插件参数 · 群 {}", self.pwin_group)
-                            };
-                            ui.text(ptitle).font_bold().text_sm();
-                            // schema 驱动的通用表单：字段声明在插件里，这里只管画
-                            let p = &mut self.host.plugins[i];
-                            let fields = p.fields();
-                            if fields.is_empty() {
-                                ui.text("这个插件没有可调参数。").text_sm().muted();
-                            }
-                            {
-                                let cfg: &mut Cfg = p.cfg_mut();
-                                if form(ui, cfg, fields) {
-                                    cfg_dirty = true;
-                                }
-                            }
-                            p.extra_ui(ui);
-                            // 命令级设置：逐条开关 / 冷却覆盖 / 自定义别名
-                            if cmd_section(ui, &mut self.pwin_cmds) {
-                                cmd_dirty = true;
-                            }
-                        });
-                    });
-                });
-
-                ui.separator();
-                // ---- 底栏：统计 + 关窗 + 右下拉伸把手 ----
-                ui.row().w_fill().gap(8).children(|ui| {
-                    let total = self.host.plugins.len();
-                    let live = self.host.plugins.iter().filter(|p| p.enabled()).count();
-                    ui.text(format!("{total} 个插件 · {live} 个启用中"))
-                        .text_sm()
-                        .muted();
-                    ui.spacer();
-                    if sel.is_some() {
-                        if ui.button("导出").ghost().clicked() {
-                            export = true;
-                        }
-                        if ui.button("导入").ghost().clicked() {
-                            import = true;
-                        }
-                        if self.pwin_confirm_reset {
-                            if ui.button("确认重置").primary().clicked() {
-                                reset = true;
-                                self.pwin_confirm_reset = false;
-                            }
-                        } else if ui.button("重置").ghost().clicked() {
-                            self.pwin_confirm_reset = true;
-                            self.status = "再点一次「确认重置」清空这个插件的配置".into();
-                        }
-                    }
-                    // 右下角把手：三道斜线，鼠标悬停时底下浮一层淡蓝，22×22 都能抓
-                    let (_, grip) = ui
-                        .row()
-                        .p(1)
-                        .rounded_sm()
-                        .hover(|c| c.bg(theme.accent.alpha(0.12)))
-                        .children_with_response(|ui| {
-                            ui.canvas(22.0, 22.0).paint(|p| {
-                                let (gw, gh) = p.size();
-                                let c = p.theme().muted_foreground.alpha(0.55);
-                                for k in 0..3 {
-                                    let o = 4.0 + k as f32 * 4.0;
-                                    p.line((gw - o, gh - 3.0), (gw - 3.0, gh - o), 1.4, c);
-                                }
-                            });
-                        });
-                    if grip.hovered() {
-                        ui.set_cursor(cpui::CursorIcon::ResizeHorizontal);
-                    }
-                    if pressed && grip.hovered() {
-                        if let Some(p) = ptr {
-                            self.pwin_resize = Some((p, self.pwin_w));
-                        }
-                    }
-                    if let (Some((p0, w0)), Some(p)) = (self.pwin_resize, ptr) {
-                        self.pwin_w = (w0 + (p.0 - p0.0)).clamp(560.0, max_w);
-                        ui.set_cursor(cpui::CursorIcon::ResizeHorizontal);
-                        ui.request_repaint();
-                    }
-                    if ui.button("关闭").clicked() {
-                        close = true;
-                    }
-                });
-            });
-
-        // ---- 动作执行（出了闭包再动 self，避开借用冲突）----
-        if shown.is_none() {
-            // Esc / 点遮罩 / ✕ 都会让 dialog 关掉，这里同步我们自己的开关
-            self.pwin_open = false;
-            self.pwin_search.clear();
-            self.pwin_confirm_reset = false;
-        }
-        if let Some(k) = pick {
-            self.plugin_sel = Some(k);
-            self.pwin_scope_open = false;
-            self.pwin_confirm_reset = false;
-            self.load_scope(k);
-            self.pwin_open = true;
-        }
-        if let Some(i) = toggle {
-            let on = self.host.plugins[i].enabled();
-            self.host.plugins[i].set_enabled(!on);
-            self.status = format!(
-                "{}已{}",
-                self.host.plugins[i].name(),
-                if on { "停用" } else { "启用" }
-            );
-        }
-        if scope_save {
-            if let Some(i) = self.plugin_sel.filter(|i| *i < self.host.plugins.len()) {
-                let groups: Vec<i64> = self
-                    .scope_text
-                    .split(|c: char| c == ',' || c == '，' || c.is_whitespace())
-                    .filter_map(|t| t.trim().parse().ok())
-                    .collect();
-                let id = self.host.plugins[i].id().to_string();
-                self.host.off_groups.insert(id, groups);
-                self.host.mark_dirty();
-                self.status = "插件作用域已保存".into();
-            }
-        }
-        if cfg_dirty {
-            self.host.mark_cfg_dirty();
-            self.status = "插件参数已保存".into();
-        }
-        if cmd_dirty {
-            if let Some(i) = sel {
-                self.push_cmds(i);
-                self.host.mark_cfg_dirty();
-                self.status = "命令设置已保存".into();
-            }
-        }
-        if clear_group {
-            if let Some(i) = sel {
-                let g = self.pwin_group;
-                self.host.plugins[i].cfg_mut().clear_group(g);
-                self.host.mark_cfg_dirty();
-                self.pwin_cmds_for = None;
-                self.status = format!("群 {g} 的覆盖已清除，改回用全局配置");
-            }
-        }
-        if export {
-            if let Some(i) = sel {
-                let v = self.host.plugins[i].save();
-                let text = serde_json::to_string_pretty(&v).unwrap_or_else(|_| v.to_string());
-                let n = text.chars().count();
-                let name = self.host.plugins[i].name().to_string();
-                ui.copy_text(&text);
-                self.status = format!("{name}的配置已复制到剪贴板（{n} 字符）");
-            }
-        }
-        if import {
-            if let Some(i) = sel {
-                let name = self.host.plugins[i].name().to_string();
-                let parsed = ui
-                    .paste_text()
-                    .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
-                match parsed {
-                    Some(v) if v.is_object() => {
-                        self.host.plugins[i].load(&v);
-                        let fields = self.host.plugins[i].fields();
-                        self.host.plugins[i].cfg_mut().ensure(fields);
-                        self.host.mark_cfg_dirty();
-                        self.pwin_cmds_for = None;
-                        self.status = format!("已导入{name}的配置");
-                    }
-                    _ => self.status = "剪贴板里没有配置 JSON".into(),
-                }
-            }
-        }
-        if reset {
-            if let Some(i) = sel {
-                let name = self.host.plugins[i].name().to_string();
-                self.host.plugins[i].reset();
-                self.host.mark_cfg_dirty();
-                self.pwin_cmds_for = None;
-                self.status = format!("{name}已恢复默认");
-            }
-        }
-        if close {
-            self.pwin_open = false;
-            self.pwin_search.clear();
-            self.pwin_confirm_reset = false;
-            ui.close_dialog(KEY);
-        }
-        // 搜索词写回
-        self.pwin_search = search;
-    }
-
-    fn persona_page(&mut self, ui: &mut Ui<'_>) {
-        // ---- 滚轮路由（按上一帧测量）：指针在提示词输入框上时先滚输入框，
-        //      到顶 / 到底后余量继续滚动整页（滚动衔接） ----
-        let raw = ui.input().scroll;
-        let (inner_wheel, page_wheel) = match &self.prompt_info {
-            Some(info) if info.hover => {
-                let room_down = (info.max_y - info.y).max(0.0);
-                let room_up = info.y.max(0.0);
-                let consumed = if raw > 0.0 { raw.min(room_down) } else { raw.max(-room_up) };
-                (consumed, raw - consumed)
-            }
-            _ => (raw, raw),
-        };
-
-        // ---- 动作收集（在滚动区外执行，避免借用冲突） ----
-        let mut pick: Option<String> = None;
-        let mut add_clicked = false;
-        let mut del_clicked = false;
-        let mut save_preset = false;
-        let mut cancel_add = false;
-        let mut save_config = false;
-        let mut prompt_info_new: Option<ScrollInfo> = None;
-        // 预设名列表（只克隆名字，避免每帧克隆整段提示词）
-        let preset_names: Vec<String> = self.custom_presets.iter().map(|(n, _)| n.clone()).collect();
-
-        let (_r, page_info) = self.persona_scroll.show_with(
-            ui,
-            ScrollOpts {
-                wheel: Some(page_wheel),
-                keys: false,
-                auto: false,
-                gap: 14.0,
-                pad: 16.0,
-                align_end: false,
-                height: None,
-            },
-            |ui| {
-                // 预装人格选择
-                ui.card().w_fill().p(14).gap(10).children(|ui| {
-                    ui.row().w_fill().gap(10).children(|ui| {
-                        ui.icon(IconName::User);
-                        ui.text("预装人格").font_bold();
-                        ui.spacer();
-                        ui.badge(format!("当前：{}", self.persona_name));
-                    });
-                    ui.text("点击切换预设，切换后可在下方微调；也可以把当前提示词存为新的预设。").text_sm().muted();
-                    ui.row().w_fill().gap(8).children(|ui| {
-                        let mut b = ui.button("大肥鱼");
-                        if self.persona_name == "大肥鱼" {
-                            b = b.primary();
-                        }
-                        if b.clicked() {
-                            pick = Some("大肥鱼".into());
-                        }
-                        for name in &preset_names {
-                            let mut b = ui.button(name.as_str());
-                            if self.persona_name == *name {
-                                b = b.primary();
-                            }
-                            if b.clicked() {
-                                pick = Some(name.clone());
-                            }
-                        }
-                        if ui.button("＋ 添加预设").clicked() {
-                            add_clicked = true;
-                        }
-                    });
-                    // 删除当前选中的自定义预设（内置的大肥鱼不可删）
-                    if self.custom_presets.iter().any(|(n, _)| *n == self.persona_name)
-                        && ui.button("删除该预设").clicked()
-                    {
-                        del_clicked = true;
-                    }
-                    // 添加预设：展开 / 收起过渡（高度按进度卷出，内容轻微跟进）
-                    self.preset_anim.to(if self.show_add_preset { 1.0 } else { 0.0 });
-                    let (e, more) = self.preset_anim.step();
-                    if more {
-                        ui.request_repaint();
-                    }
-                    if e > 0.001 {
-                        ui.container(Style {
-                            clip: true,
-                            ..Style::column().w_fill().h(PRESET_FORM_H * e)
-                        })
-                        .children(|ui| {
-                            ui.column()
-                                .w_fill()
-                                .gap(8)
-                                .offset(0.0, -(1.0 - e) * 16.0)
-                                .children(|ui| {
-                                    ui.text("名称").text_sm().muted();
-                                    ui.text_input(&mut self.new_preset_name).placeholder("预设名称");
-                                    ui.text("提示词").text_sm().muted();
-                                    ui.textarea(&mut self.new_preset_prompt)
-                                        .multiline(6)
-                                        .placeholder("这个预设的人格提示词…");
-                                    ui.row().gap(8).children(|ui| {
-                                        if ui.button("保存预设").primary().clicked() {
-                                            save_preset = true;
-                                        }
-                                        if ui.button("取消").clicked() {
-                                            cancel_add = true;
-                                        }
-                                    });
-                                });
-                        });
-                    }
-                });
-                // 人格提示词编辑（切换预设时卡片轻微入场，形成切换过渡）
-                self.prompt_anim.to(1.0);
-                let (pe, more_prompt) = self.prompt_anim.step();
-                if more_prompt {
-                    ui.request_repaint();
-                }
-                ui.card()
-                    .w_fill()
-                    .p(14)
-                    .gap(8)
-                    .offset(0.0, (1.0 - pe) * 10.0)
-                    .children(|ui| {
-                    ui.row().w_fill().gap(10).children(|ui| {
-                        ui.icon(IconName::Edit);
-                        ui.text("人格提示词").font_bold();
-                    });
-                    ui.text("将作为系统提示词发送给大模型，决定 AI 的人设与说话方式。").text_sm().muted();
-                    // 输入框独立滚动区：行数按视口宽度折算换行行数，
-                    // 贴近实际内容高度，滚到底就是文本末尾，随后衔接整页滚动
-                    let units_per_line = self
-                        .prompt_info
-                        .as_ref()
-                        .map(|i| ((i.view.2 - 16.0) / 8.2).max(16.0))
-                        .unwrap_or(92.0);
-                    let rows = self
-                        .persona_prompt
-                        .split('\n')
-                        .map(|l| {
-                            let units: f32 = l
-                                .chars()
-                                .map(|c| if (c as u32) >= 0x2E80 { 2.0 } else { 1.0 })
-                                .sum();
-                            ((units / units_per_line).ceil() as u32).max(1)
-                        })
-                        .sum::<u32>()
-                        .max(8)
-                        + 1;
-                    let (_r, info) = self.prompt_scroll.show_with(
-                        ui,
-                        ScrollOpts {
-                            wheel: Some(inner_wheel),
-                            keys: false,
-                            auto: false,
-                            gap: 0.0,
-                            pad: 0.0,
-                            align_end: false,
-                            height: Some(300.0),
-                        },
-                        |ui| {
-                            ui.textarea(&mut self.persona_prompt)
-                                .multiline(rows)
-                                .placeholder("在这里填写人格提示词…");
-                        },
-                    );
-                    prompt_info_new = Some(info);
-                });
-                // 大模型 API 接入
-                ui.card().w_fill().p(14).gap(8).children(|ui| {
-                    ui.row().w_fill().gap(10).children(|ui| {
-                        ui.icon(IconName::Cloud);
-                        ui.text("大模型 API").font_bold();
-                        ui.badge("接入入口");
-                    });
-                    ui.text("填入 API Key 即可接入大模型，AI 回复会使用上方的人格提示词。").text_sm().muted();
-                    ui.column().w_fill().gap(8).children(|ui| {
-                        ui.text("接口地址").text_sm().muted();
-                        ui.text_input(&mut self.llm_base).placeholder("https://api.openai.com/v1");
-                    });
-                    ui.column().w_fill().gap(8).children(|ui| {
-                        ui.text("API Key").text_sm().muted();
-                        if ui
-                            .button(if self.show_key { "隐藏 Key" } else { "显示 Key" })
-                            .clicked()
-                        {
-                            self.show_key = !self.show_key;
-                        }
-                        if self.show_key {
-                            ui.text_input(&mut self.llm_key).placeholder("sk-…");
-                        } else {
-                            ui.text(mask_key(&self.llm_key)).text_sm().muted();
-                        }
-                    });
-                    ui.column().w_fill().gap(8).children(|ui| {
-                        ui.text("模型名").text_sm().muted();
-                        ui.text_input(&mut self.llm_model).placeholder("gpt-4o-mini");
-                    });
-                    if !self.llm_state.is_empty() {
-                        ui.text(format!("最近状态：{}", self.llm_state))
-                            .text_sm()
-                            .muted();
-                    }
-                    if ui.button("保存配置").primary().clicked() {
-                        save_config = true;
-                    }
-                });
-            },
-        );
-
-        // ---- 自绘滚动条指示（悬停时淡入） ----
-        self.scroll_thumb(ui, &page_info, 16.0, 0);
-        if let Some(info) = &prompt_info_new {
-            self.scroll_thumb(ui, info, 0.0, 2);
-        }
-
-        // ---- 动作执行 ----
-        if add_clicked {
-            self.show_add_preset = !self.show_add_preset;
-        }
-        if del_clicked {
-            self.custom_presets.retain(|(n, _)| *n != self.persona_name);
-            self.persona_name = "大肥鱼".into();
-            self.persona_prompt = PRESET_DAFEIYU.into();
-            self.status = match save_settings(self) {
-                Ok(()) => "预设已删除".into(),
-                Err(e) => format!("保存失败: {e}"),
-            };
-        }
-        if save_preset {
-            let name = self.new_preset_name.trim().to_string();
-            if !name.is_empty() {
-                let prompt = self.new_preset_prompt.clone();
-                self.custom_presets.push((name.clone(), prompt.clone()));
-                self.persona_name = name;
-                self.persona_prompt = prompt;
-                self.new_preset_name.clear();
-                self.new_preset_prompt.clear();
-                self.show_add_preset = false;
-                self.status = match save_settings(self) {
-                    Ok(()) => "预设已保存并选中".into(),
-                    Err(e) => format!("保存失败: {e}"),
-                };
-            }
-        }
-        if cancel_add {
-            self.show_add_preset = false;
-        }
-        if save_config {
-            self.status = match save_settings(self) {
-                Ok(()) => "人格与大模型配置已保存".into(),
-                Err(e) => format!("保存失败: {e}"),
-            };
-        }
-        if let Some(name) = pick {
-            self.persona_name = name.clone();
-            if name == "大肥鱼" {
-                self.persona_prompt = PRESET_DAFEIYU.into();
-            } else if let Some((_, p)) = self.custom_presets.iter().find(|(n, _)| *n == name) {
-                self.persona_prompt = p.clone();
-            }
-            // 提示词整体换掉：卡片重新入场，切换不至于是"啪"地一跳
-            self.prompt_anim.replay();
-        }
-        self.prompt_info = prompt_info_new;
-    }
-
-    fn connections_page(&mut self, ui: &mut Ui<'_>) {
-        ui.scroll().fill().p(16).gap(12).children(|ui| {
-            ui.card().w_fill().p(14).gap(6).children(|ui| {
-                ui.row().w_fill().gap(10).children(|ui| {
-                    ui.icon(IconName::Link);
-                    ui.text("OneBot v11 正向 WebSocket").font_bold();
-                    ui.spacer();
-                    if self.cmd_tx.is_some() {
-                        ui.badge("已连接").icon(IconName::Circle);
-                    } else {
-                        ui.badge("未连接");
-                    }
-                });
-                ui.text(&self.ws_url).text_sm().muted();
-                ui.text(format!("状态：{}", self.status)).text_sm().muted();
-                ui.text(format!("回复目标：{}", self.target_label())).text_sm().muted();
-            });
-            ui.card().w_fill().p(14).gap(6).children(|ui| {
-                ui.icon(IconName::Server);
-                ui.text("QQ 桥接（直接挂接 QQ NT）").font_bold();
-                if self.bridge_tx.is_some() {
-                    ui.badge("运行中").icon(IconName::Circle);
-                    ui.text(&self.qq_root).text_sm().muted();
-                } else {
-                    ui.badge("未启动");
-                    ui.text("在「设置」里填入 QQ 安装目录并挂接").text_sm().muted();
-                }
-            });
-            ui.card().w_fill().p(14).gap(6).children(|ui| {
-                ui.icon(IconName::Server);
-                ui.text("反向 WebSocket / HTTP API").font_bold();
-                ui.text("尚未实现（规划中）").text_sm().muted();
-            });
-        });
-    }
-
-    fn settings_page(&mut self, ui: &mut Ui<'_>) {
-        ui.scroll().fill().p(16).gap(14).children(|ui| {
-            ui.heading("OneBot 连接");
-            ui.column().w_fill().gap(8).children(|ui| {
-                ui.text("正向 WebSocket 地址").text_sm().muted();
-                ui.text_input(&mut self.ws_url).placeholder("ws://127.0.0.1:8080");
-            });
-            ui.column().w_fill().gap(8).children(|ui| {
-                ui.text("access_token（留空则不鉴权）").text_sm().muted();
-                ui.text_input(&mut self.ws_token).placeholder("可选");
-            });
-            ui.row().gap(8).children(|ui| {
-                if ui.button("连接").primary().clicked() {
-                    let (rx, tx) = ws::start(self.ws_url.clone(), self.ws_token.clone(), ui.waker());
-                    self.rx = Some(rx);
-                    self.cmd_tx = Some(tx);
-                }
-                if ui.button("断开").clicked() {
-                    if let Some(tx) = self.cmd_tx.take() {
-                        let _ = tx.send(WsCmd::Disconnect);
-                    }
-                    self.rx = None;
-                    self.status = "未连接".into();
-                }
-            });
-            ui.separator();
-            ui.heading("QQ 桥接（直接挂接 QQ NT）");
-            ui.column().w_fill().gap(8).children(|ui| {
-                ui.text("QQ 安装目录").text_sm().muted();
-                ui.text_input(&mut self.qq_root).placeholder(r"C:\Program Files\Tencent\QQNT");
-            });
-            ui.text("启动前请先完全退出 QQ，由本程序拉起并挂接。").text_sm().muted();
-            ui.row().gap(8).children(|ui| {
-                if ui.button("挂接 QQ").primary().clicked() {
-                    // 旧桥接先停掉：否则反复点会不断起注入器子进程
-                    if let Some(old) = self.bridge_tx.take() {
-                        let _ = old.send(BridgeCmd::Shutdown);
-                    }
-                    // 注入器资源按运行期路径找（exe 旁 native/ 等），不烧编译期源码路径
-                    match util::native_paths() {
-                        Ok((launch, bootstrap, payload)) => {
-                            let (rx, tx) = bridge::start(
-                                self.qq_root.clone(),
-                                launch,
-                                bootstrap,
-                                payload,
-                                ui.waker(),
-                            );
-                            self.bridge_rx = Some(rx);
-                            self.bridge_tx = Some(tx);
-                        }
-                        Err(e) => self.status = e,
-                    }
-                }
-                if ui.button("停止桥接").clicked() {
-                    if let Some(tx) = self.bridge_tx.take() {
-                        let _ = tx.send(BridgeCmd::Shutdown);
-                    }
-                    self.bridge_rx = None;
-                    self.status = "未连接".into();
-                }
-            });
-            ui.separator();
-            ui.heading("插件权限");
-            ui.column().w_fill().gap(8).children(|ui| {
-                ui.text("管理员 QQ 号（逗号分隔；本机账号始终是管理员）").text_sm().muted();
-                ui.text_input(&mut self.admins_text).placeholder("例如 123456789");
-            });
-            ui.text("只有管理员能用群管等管理命令；每群开关在「插件」页的插件设置里。")
-                .text_sm()
-                .muted();
-            ui.separator();
-            ui.heading("其他");
-            ui.checkbox(&mut self.auto_scroll, "消息自动滚动到底部（吸底跟随）");
-            ui.checkbox(&mut self.verbose, "记录原始收发报文（调试用）");
-            ui.text("滚动操作：滚轮 / PageUp / PageDown / Home / End，或点右下角按钮回到最新。")
-                .text_sm()
-                .muted();
-        });
-    }
 }
 
 impl App for OpenQq {
@@ -2441,14 +1328,54 @@ impl App for OpenQq {
                             .text_input(&mut self.draft)
                             .placeholder("输入消息，回车发送…")
                             .submitted();
+                        // 选图发送：对话框是异步的，结果下一帧从 file_dialog_result 取
+                        if ui.button("图片").clicked() {
+                            ui.show_file_dialog(
+                                "send-image",
+                                cpui::FileDialog::open_file()
+                                    .title("选择要发送的图片")
+                                    .filter("图片", &["png", "jpg", "jpeg", "gif", "webp", "bmp"]),
+                            );
+                        }
+                        let picked: Vec<std::path::PathBuf> = ui
+                            .file_dialog_result("send-image")
+                            .map(|v| v.to_vec())
+                            .unwrap_or_default();
+                        for p in picked {
+                            if let Some((mtype, id)) = self.effective_target() {
+                                let path = p.to_string_lossy().to_string();
+                                let ok = self
+                                    .enqueue_segs(mtype, id, &vec![Segment::Image(path.clone())]);
+                                self.push_msg(Msg {
+                                    from: "我".into(),
+                                    time: "现在".into(),
+                                    text: if ok {
+                                        "[图片]".to_string()
+                                    } else {
+                                        "[图片]  （未发送：尚未连接）".to_string()
+                                    },
+                                    images: vec![path],
+                                    mine: true,
+                                    sess: Some((mtype, id)),
+                                    born: std::time::Instant::now(),
+                                });
+                            }
+                        }
                         if ui.button("发送").primary().clicked() || submitted {
                             let text = self.draft.trim().to_string();
                             if text.is_empty() {
                                 return;
                             }
+                            // 贴的是本地图片路径就按图片发（轻量入口，省一个文件对话框）
+                            let is_img = looks_like_image(&text);
+                            let segs: OutMsg = if is_img {
+                                vec![Segment::Image(text.clone())]
+                            } else {
+                                vec![Segment::text(text.clone())]
+                            };
                             let sent = match self.effective_target() {
                                 Some((mtype, id)) => {
-                                    let ok = self.enqueue_text(mtype, id, &text);
+                                    let ok = self.enqueue_segs(mtype, id, &segs);
                                     // 自己发出的消息也走插件流水线（命令 / 统计等）
                                     let outs = self.host.on_message(
                                         &MsgCtx {
@@ -2471,14 +1398,22 @@ impl App for OpenQq {
                                 }
                                 None => false,
                             };
+                            let shown = if is_img {
+                                if sent {
+                                    "[图片]".to_string()
+                                } else {
+                                    "[图片]  （未发送：尚未连接或没有会话目标）".to_string()
+                                }
+                            } else if sent {
+                                text.clone()
+                            } else {
+                                format!("{text}  （未发送：尚未连接或没有会话目标）")
+                            };
                             self.push_msg(Msg {
                                 from: "我".into(),
                                 time: "现在".into(),
-                                text: if sent {
-                                    text
-                                } else {
-                                    format!("{text}  （未发送：尚未连接或没有会话目标）")
-                                },
+                                text: shown,
+                                images: if is_img { vec![text] } else { Vec::new() },
                                 mine: true,
                                 sess: self.effective_target(),
                                 born: std::time::Instant::now(),
@@ -2495,7 +1430,7 @@ impl App for OpenQq {
 }
 
 /// 弹窗右栏的「命令」区：逐条开关 / 冷却覆盖 / 自定义别名。返回是否有改动。
-fn cmd_section(ui: &mut Ui<'_>, cmds: &mut [CmdEdit]) -> bool {
+pub(crate) fn cmd_section(ui: &mut Ui<'_>, cmds: &mut [CmdEdit]) -> bool {
     if cmds.is_empty() {
         return false;
     }
