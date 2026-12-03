@@ -622,4 +622,45 @@ mod tests {
         // 另一个群不受影响
         assert!(!host.on_message(&g2, "/help").is_empty());
     }
+
+    /// 点「停用」后要落盘，重启再读回来还得是停用（否则每次启动全开）。
+    #[test]
+    fn 启用状态落盘再读回() {
+        let dir = std::env::temp_dir().join(format!("openqq-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("建临时目录");
+        let path = dir.join("plugins.json");
+
+        let mut host = PluginHost::bare();
+        host.path = path.clone();
+        host.plugins[0].set_enabled(false);
+        host.plugins[1].set_enabled(true);
+        host.mark_dirty();
+        host.save_if_dirty();
+        // 落盘在后台线程，等它写完（最多 2 秒）
+        let mut ok = false;
+        for _ in 0..200 {
+            if path.is_file() {
+                ok = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(ok, "plugins.json 没写出来");
+
+        let text = std::fs::read_to_string(&path).expect("读 plugins.json");
+        let v: Value = serde_json::from_str(&text).expect("解析 plugins.json");
+        let id = host.plugins[0].id();
+        assert_eq!(v["plugins"][id]["enabled"], Value::Bool(false));
+
+        // 模拟下次启动：同目录新建一个 host 再加载
+        let mut next = PluginHost::bare();
+        next.path = path.clone();
+        next.load_files();
+        assert!(!next.plugins[0].enabled(), "重启后又被打开了");
+        // 存的是启用就还是启用
+        assert!(next.plugins[1].enabled());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

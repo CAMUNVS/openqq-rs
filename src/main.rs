@@ -177,6 +177,9 @@ pub(crate) fn load_settings(app: &mut OpenQq) -> Result<(), String> {
     if let Some(s) = get("llm_base") { app.llm_base = s; }
     if let Some(s) = get("llm_key") { app.llm_key = s; }
     if let Some(s) = get("llm_model") { app.llm_model = s; }
+    if let Some(b) = v.get("llm_wake_name").and_then(serde_json::Value::as_bool) {
+        app.llm_wake_name = b;
+    }
     if let Some(arr) = v.get("custom_presets").and_then(serde_json::Value::as_array) {
         app.custom_presets = arr
             .iter()
@@ -211,6 +214,7 @@ pub(crate) fn save_settings(app: &OpenQq) -> Result<(), String> {
         "llm_base": app.llm_base,
         "llm_key": app.llm_key,
         "llm_model": app.llm_model,
+        "llm_wake_name": app.llm_wake_name,
         "custom_presets": app.custom_presets.iter().map(|(n, p)| {
             serde_json::json!({"name": n, "prompt": p})
         }).collect::<Vec<_>>(),
@@ -660,6 +664,8 @@ pub(crate) struct OpenQq {
     /// API Key 显示 / 隐藏（默认掩码，防录屏、截图把 Key 泄出去）
     show_key: bool,
     llm_model: String,
+    /// 群聊里喊人格名也算在叫我（默认关：只认真正 @ 机器人，免得聊到名字就插话）
+    llm_wake_name: bool,
     /// 用户自定义预设：（名称，提示词）
     custom_presets: Vec<(String, String)>,
     show_add_preset: bool,
@@ -762,7 +768,7 @@ impl OpenQq {
                     self.dispatch_outs(mt, id, outs, "插件");
                     // 别人说的话交给大模型，按人格提示词回一句；命令不接话
                     if !is_self && plugins::parse_command(&text).is_none() {
-                        self.maybe_llm_reply(mt, id, &text);
+                        self.maybe_llm_reply(mt, id, &text, at_me);
                     }
                 }
                 UiEvent::Names { mtype, entries } => {
@@ -873,14 +879,25 @@ impl OpenQq {
 
     /// 收到别人的消息：配好大模型 API Key 就发一次请求，
     /// system 用当前人格提示词，user 用对方这句话。
-    pub(crate) fn maybe_llm_reply(&mut self, mtype: &'static str, id: i64, user_text: &str) {
+    /// 群聊该不该接话：真正 @ 了机器人，或开了「喊名字」且文本里有人格名。
+    /// 单独拎出来是为了能测：以前按 "[CQ:at" 放行，@ 别人也会插话。
+    pub(crate) fn group_wake(at_me: bool, wake_name: bool, persona_name: &str, text: &str) -> bool {
+        if at_me {
+            return true;
+        }
+        wake_name && !persona_name.trim().is_empty() && text.contains(persona_name)
+    }
+
+    pub(crate) fn maybe_llm_reply(&mut self, mtype: &'static str, id: i64, user_text: &str, at_me: bool) {
         if self.llm_key.trim().is_empty() || user_text.trim().is_empty() {
             return;
         }
-        // 群聊只在被点名时才接话，避免群里每条消息都回、刷屏。
-        // 人格名为空时绝不能按"包含"算点名——contains("") 恒真，会每条都回。
-        let named = !self.persona_name.trim().is_empty() && user_text.contains(&self.persona_name);
-        if mtype == "group" && !named && !user_text.contains("[CQ:at") && !user_text.contains("[@我]") {
+        // 群聊只认「真正 @ 了机器人」（at_me 由 self_id 精确匹配算出来），
+        // 不再按"[CQ:at"放行——那会让 @ 别人也插话。
+        // 喊人格名是可选唤醒（默认关），避免群里聊到这几个字就接话。
+        if mtype == "group"
+            && !Self::group_wake(at_me, self.llm_wake_name, &self.persona_name, user_text)
+        {
             return;
         }
         // 同会话 2 秒冷却：避免一条消息的回显 / 连续消息把请求打成连环
@@ -965,6 +982,12 @@ impl OpenQq {
                     });
                 }
                 Out::Llm { label, system, user } => {
+                    // 插件没带 system（关键词回复留空 = 让 AI 自己接）时用当前人格提示词
+                    let system = if system.trim().is_empty() {
+                        self.persona_prompt.clone()
+                    } else {
+                        system
+                    };
                     self.llm_call(mtype, id, system, user, label);
                 }
                 Out::Task { label, job } => {
@@ -1533,4 +1556,23 @@ fn main() -> Result<(), cpui::Error> {
     .expect("icon rgba");
     let options = Options::new("OpenQQ-rs").size(960, 640).icon(icon);
     cpui::run(options, app)
+}
+
+#[cfg(test)]
+mod wake_tests {
+    use super::*;
+
+    #[test]
+    fn 群聊只认真正的at() {
+        // 真 @ 了机器人：回
+        assert!(OpenQq::group_wake(true, false, "大肥鱼", "随便说点"));
+        // 没 @ 机器人，只是消息里有 [CQ:at（@ 的别人）：不回
+        assert!(!OpenQq::group_wake(false, false, "大肥鱼", "[CQ:at,qq=123] 你好"));
+        // 喊名字但开关关着：不回
+        assert!(!OpenQq::group_wake(false, false, "大肥鱼", "大肥鱼在吗"));
+        // 喊名字且开关开着：回
+        assert!(OpenQq::group_wake(false, true, "大肥鱼", "大肥鱼在吗"));
+        // 人格名为空时不能 contains("") 恒真，否则每条都回
+        assert!(!OpenQq::group_wake(false, true, "", "任何话"));
+    }
 }

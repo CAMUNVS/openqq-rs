@@ -177,6 +177,9 @@ impl OpenQq {
         if let Some(i) = toggle {
             let on = self.host.plugins[i].enabled();
             self.host.plugins[i].set_enabled(!on);
+            // 启用状态要落盘，否则重启又全开
+            self.host.mark_dirty();
+            self.host.save_if_dirty();
             self.status = format!(
                 "{}已{}",
                 self.host.plugins[i].name(),

@@ -23,6 +23,7 @@ impl OpenQq {
         let mut save_preset = false;
         let mut cancel_add = false;
         let mut save_config = false;
+        let mut wake_changed = false;
         let mut prompt_info_new: Option<ScrollInfo> = None;
         // 预设名列表（只克隆名字，避免每帧克隆整段提示词）
         let preset_names: Vec<String> = self.custom_presets.iter().map(|(n, _)| n.clone()).collect();
@@ -196,6 +197,16 @@ impl OpenQq {
                         ui.text("模型名").text_sm().muted();
                         ui.text_input(&mut self.llm_model).placeholder("gpt-4o-mini");
                     });
+                    ui.column().w_fill().gap(8).children(|ui| {
+                        ui.text("群聊什么时候回").text_sm().muted();
+                        let label = format!(
+                            "喊「{}」也算叫我（关掉则只有 @ 机器人才回）",
+                            self.persona_name
+                        );
+                        if ui.switch(&mut self.llm_wake_name, label.as_str()).changed() {
+                            wake_changed = true;
+                        }
+                    });
                     if !self.llm_state.is_empty() {
                         ui.text(format!("最近状态：{}", self.llm_state))
                             .text_sm()
@@ -249,6 +260,13 @@ impl OpenQq {
         if save_config {
             self.status = match save_settings(self) {
                 Ok(()) => "人格与大模型配置已保存".into(),
+                Err(e) => format!("保存失败: {e}"),
+            };
+        }
+        // 唤醒开关改了就立刻存，不用再点保存
+        if wake_changed {
+            self.status = match save_settings(self) {
+                Ok(()) => "群聊唤醒方式已保存".into(),
                 Err(e) => format!("保存失败: {e}"),
             };
         }
