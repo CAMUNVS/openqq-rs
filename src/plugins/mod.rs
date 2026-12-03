@@ -9,11 +9,18 @@
 
 mod builtin;
 mod config;
+mod draw;
 mod media;
+mod memory;
+mod net;
+mod sub;
 
 pub use builtin::*;
 pub use config::*;
+pub use draw::*;
 pub use media::*;
+pub use memory::*;
+pub use sub::*;
 
 use crate::util;
 use cpui::Ui;
@@ -182,6 +189,15 @@ pub trait Plugin {
     fn on_event(&mut self, _kind: &str, _detail: &str) -> Vec<Out> {
         vec![]
     }
+    /// 定时心跳（主循环约每 5 秒调一次）。返回 (目标群号, 动作)，由主界面直接发到该群。
+    /// 耗时的网络活别在这里做，包成 Out::PushTask 丢后台。
+    fn on_tick(&mut self) -> Vec<(i64, Out)> {
+        vec![]
+    }
+    /// 给大模型补一段背景（长期记忆）。None = 不插手这次对话。
+    fn memory_hint(&self, _mtype: &str, _id: i64, _query: &str) -> Option<String> {
+        None
+    }
     /// 可配置项声明：设置弹窗按它自动出表单。
     fn fields(&self) -> &'static [Field] {
         &[]
@@ -286,6 +302,9 @@ impl PluginHost {
             Box::new(ToolBox::default()),
             Box::new(ModTool::default()),
             Box::new(Music::default()),
+            Box::new(BiliSub::default()),
+            Box::new(AiDraw::default()),
+            Box::new(Memory::default()),
         ];
         // 每个插件的配置先补齐默认值，后面 load 再用落盘值覆盖
         for p in &mut plugins {
@@ -333,6 +352,25 @@ impl PluginHost {
             return true;
         }
         !self.off_groups.get(plugin_id).map(|g| g.contains(&id)).unwrap_or(false)
+    }
+
+    /// 定时心跳：收集各插件要推到群里的动作（订阅推送之类）。
+    pub fn tick(&mut self) -> Vec<(i64, Out)> {
+        let mut outs = Vec::new();
+        for p in &mut self.plugins {
+            if !p.enabled() {
+                continue;
+            }
+            p.cfg_mut().set_group(0);
+            outs.extend(p.on_tick());
+        }
+        outs
+    }
+
+    /// 长期记忆：把相关记忆拼成一段背景，交给大模型。
+    pub fn memory_hint(&self, mtype: &str, id: i64, query: &str) -> Option<String> {
+        let p = self.plugins.iter().find(|p| p.id() == "memory" && p.enabled())?;
+        p.memory_hint(mtype, id, query)
     }
 
     /// 消息流水线入口：命令优先，其余交给各插件 on_message。
