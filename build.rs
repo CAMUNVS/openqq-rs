@@ -69,14 +69,26 @@ fn main() {
     if let Some(profile_dir) = target_dir {
         let dst = profile_dir.join("native");
         let _ = std::fs::create_dir_all(dst.join("bin"));
-        let _ = std::fs::copy(src.join("session.cjs"), dst.join("session.cjs"));
+        // session.cjs 还会 require 同目录的 events.cjs / actions.cjs 等模块。
+        // 只拷 session.cjs 的话注入端直接 MODULE_NOT_FOUND，原生侧只看得到
+        // "N-API returned 9"（pending exception），表现就是挂接一直等到 30 秒超时。
+        if let Ok(rd) = std::fs::read_dir(src) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if p.extension().and_then(|e| e.to_str()) == Some("cjs") {
+                    if let Some(name) = p.file_name() {
+                        let _ = std::fs::copy(&p, dst.join(name));
+                    }
+                }
+            }
+        }
         for f in ["openqq-launch.exe", "openqq-bootstrap.dll"] {
             let _ = std::fs::copy(src.join("bin").join(f), dst.join("bin").join(f));
         }
     } else {
         println!("cargo:warning=找不到产物目录，native/ 未拷贝");
     }
-    println!("cargo:rerun-if-changed=third_party/openqq-native/session.cjs");
+    println!("cargo:rerun-if-changed=third_party/openqq-native");
     println!("cargo:rerun-if-changed=third_party/openqq-native/bin/openqq-launch.exe");
     println!("cargo:rerun-if-changed=third_party/openqq-native/bin/openqq-bootstrap.dll");
 }
