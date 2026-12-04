@@ -19,6 +19,21 @@ ab_glyph = "0.2"
 # 本地存储：记忆 / 事件进 SQLite 单文件，7x24 常驻也不怕写一半断电。
 # bundled 自带 SQLite 源码，不依赖系统库。
 rusqlite = { version = "0.32", features = ["bundled"] }
+# 工作台：本机 CPU / 内存 / 磁盘 / 网络 / 进程采样
+sysinfo = "0.33"
+# 字幕编辑器：WAV 解码 + MP3 解码（波形峰值），都只读不写
+hound = "3.5"
+minimp3 = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+# 全局启动器：注册系统热键、把窗口叫到前台、ShellExecute 打开快捷方式
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 # 界面是 CPU 光栅渲染：debug 默认不优化，每帧排版/绘制太慢会把动画帧率压到
 # 20~30fps，看起来就是"过渡掉帧"。给 debug 打开优化，滚动和动效才顺。

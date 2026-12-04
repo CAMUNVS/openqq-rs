@@ -9,3 +9,4 @@ pub(crate) mod look;
 pub(crate) mod persona;
 pub(crate) mod plugins;
 pub(crate) mod settings;
+pub(crate) mod workbench;
