@@ -2,6 +2,8 @@
 
 > **非官方重写（unofficial rewrite）**
 >
+> **此项目完全由AI生成，也就是说这是wish coding**
+> 
 > 本项目是 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ) 的 Rust 重实现，由第三方维护，
 > **与上游作者没有隶属、合作或背书关系**。名字里的 "OpenQQ" 仅用于说明来源。
 >
