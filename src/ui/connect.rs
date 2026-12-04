@@ -9,7 +9,7 @@ impl OpenQq {
                     ui.icon(IconName::Link);
                     ui.text("OneBot v11 正向 WebSocket").font_bold();
                     ui.spacer();
-                    if self.cmd_tx.is_some() {
+                    if self.tx.ws_up() {
                         ui.badge("已连接").icon(IconName::Circle);
                     } else {
                         ui.badge("未连接");
@@ -22,7 +22,7 @@ impl OpenQq {
             ui.card().w_fill().p(14).gap(6).children(|ui| {
                 ui.icon(IconName::Server);
                 ui.text("QQ 桥接（直接挂接 QQ NT）").font_bold();
-                if self.bridge_tx.is_some() {
+                if self.tx.bridge_up() {
                     ui.badge("运行中").icon(IconName::Circle);
                     ui.text(&self.qq_root).text_sm().muted();
                 } else {

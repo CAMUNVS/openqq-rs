@@ -46,12 +46,10 @@ impl OpenQq {
                 if ui.button("连接").primary().clicked() {
                     let (rx, tx) = ws::start(self.ws_url.clone(), self.ws_token.clone(), ui.waker());
                     self.rx = Some(rx);
-                    self.cmd_tx = Some(tx);
+                    self.tx.attach_ws(tx);
                 }
                 if ui.button("断开").clicked() {
-                    if let Some(tx) = self.cmd_tx.take() {
-                        let _ = tx.send(WsCmd::Disconnect);
-                    }
+                    self.tx.shutdown_ws();
                     self.rx = None;
                     self.status = "未连接".into();
                 }
@@ -86,13 +84,11 @@ impl OpenQq {
             ui.row().gap(8).children(|ui| {
                 if ui.button("挂接 QQ").primary().clicked() {
                     // 旧桥接先停掉：否则反复点会不断起注入器子进程
-                    if let Some(old) = self.bridge_tx.take() {
-                        let _ = old.send(BridgeCmd::Shutdown);
-                    }
+                    self.tx.shutdown_bridge();
                     // 注入器资源按运行期路径找（exe 旁 native/ 等），不烧编译期源码路径
                     match util::native_paths() {
                         Ok((launch, bootstrap, payload)) => {
-                            let (rx, tx) = bridge::start(
+                            let (rx, tx) = transport::qqbridge::start(
                                 self.qq_root.clone(),
                                 launch,
                                 bootstrap,
@@ -100,15 +96,13 @@ impl OpenQq {
                                 ui.waker(),
                             );
                             self.bridge_rx = Some(rx);
-                            self.bridge_tx = Some(tx);
+                            self.tx.attach_bridge(tx);
                         }
                         Err(e) => self.status = e,
                     }
                 }
                 if ui.button("停止桥接").clicked() {
-                    if let Some(tx) = self.bridge_tx.take() {
-                        let _ = tx.send(BridgeCmd::Shutdown);
-                    }
+                    self.tx.shutdown_bridge();
                     self.bridge_rx = None;
                     self.status = "未连接".into();
                 }

@@ -56,9 +56,12 @@ pub fn qzone_cookie_path() -> PathBuf {
     app_dir().join("data").join("qzone_cookie.json")
 }
 
-/// 注入器资源定位（openqq-launch.exe / openqq-bootstrap.dll / session.cjs）：
-/// 优先 `OPENQQ_NATIVE_DIR`，其次 exe 旁 `native/`，最后 exe 旁
-/// `third_party/openqq-native/`（源码树里直接跑时用）。
+/// 注入器资源定位（`qqbridge-launch.exe` / `qqbridge-hook.dll` / `hook/hook.js`）：
+/// 优先 `OPENQQ_NATIVE_DIR`，其次 exe 旁 `native/`。
+///
+/// 0.4 起 native 是自有实现（见 HANDOVER-0.4.md），上游 `third_party/openqq-native`
+/// 不再进构建和安装包，也就不再作为候选目录——分支上没构建 native 时这里直接
+/// 返回可读的错误，界面照常启动，只提示「还没构建 native」。
 pub fn native_paths() -> Result<(String, String, String), String> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(dir) = std::env::var("OPENQQ_NATIVE_DIR") {
@@ -66,14 +69,12 @@ pub fn native_paths() -> Result<(String, String, String), String> {
             candidates.push(PathBuf::from(dir));
         }
     }
-    let base = app_dir();
-    candidates.push(base.join("native"));
-    candidates.push(base.join("third_party").join("openqq-native"));
+    candidates.push(app_dir().join("native"));
     let mut tried = Vec::new();
     for dir in &candidates {
-        let launch = dir.join("bin").join("openqq-launch.exe");
-        let bootstrap = dir.join("bin").join("openqq-bootstrap.dll");
-        let payload = dir.join("session.cjs");
+        let launch = dir.join("bin").join("qqbridge-launch.exe");
+        let bootstrap = dir.join("bin").join("qqbridge-hook.dll");
+        let payload = dir.join("hook").join("hook.js");
         if launch.is_file() && bootstrap.is_file() && payload.is_file() {
             return Ok((
                 launch.display().to_string(),
@@ -84,7 +85,9 @@ pub fn native_paths() -> Result<(String, String, String), String> {
         tried.push(dir.display().to_string());
     }
     Err(format!(
-        "找不到注入器资源（openqq-launch.exe / openqq-bootstrap.dll / session.cjs）。找过：{}。把 native 目录放到程序旁边，或设置 OPENQQ_NATIVE_DIR",
+        "还没构建 native（需要 bin/qqbridge-launch.exe、bin/qqbridge-hook.dll、hook/hook.js）。\
+         找过：{}。先在 native/ 里按 HANDOVER-0.4.md §3 构建，或用 OPENQQ_NATIVE_DIR 指到已构建的目录。\
+         0.4 的 native 重写还没完成，暂时只能走 OneBot 通道。",
         tried.join("、")
     ))
 }

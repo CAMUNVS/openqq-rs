@@ -77,9 +77,29 @@ if (Test-Path $pkg) { Remove-Item -Recurse -Force $pkg }
 New-Item -ItemType Directory -Path $pkg -Force | Out-Null
 Copy-Item "target\release\openqq-rs.exe" $pkg
 Copy-Item "qzone-login\target\release\qzone-login.exe" $pkg
-Copy-Item "target\release\native" $pkg -Recurse
+# native 只在构建过的时候带上：0.4 M1 起 native 是自有实现，分支上没构建就没有，
+# 这种包照样能出（挂接 QQ 时会提示缺 native），不能因为缺目录直接打包失败。
+if (Test-Path "target\release\native") {
+    Copy-Item "target\release\native" $pkg -Recurse
+} else {
+    Write-Warning "target\release\native 不存在，本次包不带注入器资源（0.4-alpha 允许）"
+}
 Copy-Item "settings.example.json", "README.md", "LICENSE", "NOTICE" $pkg
 Copy-Item "packaging\快速开始.txt" $pkg
+
+# ---- 2.5 硬门：包里不许出现上游 OpenQQ 的源码或二进制 ----
+# 0.4 的完成定义里这条是硬要求，靠人眼看不住：旧构建残留、误拷 third_party 都算。
+# 命中就中止出包，别让带上游文件的包流出去。
+$upstreamNames = @("openqq-launch.exe", "openqq-bootstrap.dll", "session.cjs", "actions.cjs", "events.cjs", "admin.cjs")
+$leaked = Get-ChildItem $pkg -Recurse -File -ErrorAction SilentlyContinue |
+    Where-Object { $upstreamNames -contains $_.Name }
+if ($leaked) {
+    $names = ($leaked | ForEach-Object { $_.FullName.Substring($pkg.Length + 1) }) -join ", "
+    throw "载荷里还有上游 OpenQQ 文件：$names（0.4 不允许随包分发）"
+}
+if (Test-Path (Join-Path $pkg "third_party")) {
+    throw "载荷里出现 third_party/ 目录（0.4 不允许随包分发上游源码）"
+}
 
 # ---- 3. 编译安装器：先卸载器、再安装器 ----
 # 顺序不能反：安装器在构建期把卸载器 exe 读进二进制里（include_bytes!），

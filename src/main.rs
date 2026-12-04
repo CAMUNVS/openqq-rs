@@ -1,13 +1,12 @@
 //! OpenQQ-rs 主界面。
 //! 布局：左侧导航 + 消息 / 事件流 / 插件 / 连接 / 设置五个页面。
-//! 消息与事件来自 OneBot v11 WebSocket 或 QQ 桥接（见 ws / bridge 模块），
+//! 消息与事件来自 OneBot v11 WebSocket 或 QQ 桥接（见 ws / transport 模块），
 //! 插件栏目挂在消息与事件流水线上（见 plugins 模块）。
 
 // 窗口程序：双击运行不弹 cmd 黑框
 #![windows_subsystem = "windows"]
 
 pub(crate) mod audio;
-pub(crate) mod bridge;
 pub(crate) mod imgtool;
 pub(crate) mod launcher;
 pub(crate) mod llm;
@@ -18,19 +17,19 @@ pub(crate) mod scroll;
 pub(crate) mod store;
 pub(crate) mod subtitle;
 pub(crate) mod sysmon;
+pub(crate) mod transport;
 pub(crate) mod util;
 pub(crate) mod workbench;
 pub(crate) mod ws;
 pub(crate) mod ui;
 
-pub(crate) use bridge::BridgeCmd;
+pub(crate) use transport::Transport;
 pub(crate) use cpui::{App, Bitmap, IconName, Options, Place, Style, Ui, Waker};
 pub(crate) use plugins::{form, segs_display, split_alias, Cfg, MsgCtx, Out, OutMsg, PluginHost, Segment};
 pub(crate) use scroll::{ChatScroll, ScrollInfo, ScrollOpts};
 pub(crate) use std::collections::{HashMap, VecDeque};
 pub(crate) use std::sync::mpsc::{Receiver, Sender};
-pub(crate) use tokio::sync::mpsc::UnboundedSender;
-pub(crate) use ws::{UiEvent, WsCmd};
+pub(crate) use ws::UiEvent;
 
 /// 当前发送通道（0=无 1=桥接 2=WS）。插件构造动作时要按通道选拆参格式，
 /// 用全局原子量同步，免得给每个插件都塞一份通道信息。
@@ -619,7 +618,8 @@ pub(crate) struct OpenQq {    page: Page,
     ws_token: String,
     status: String,
     rx: Option<Receiver<UiEvent>>,
-    cmd_tx: Option<UnboundedSender<WsCmd>>,
+    /// 出站通道（桥接 / WS 都在里面，谁有效由传输层决定）
+    tx: Transport,
     /// UI 唤醒器：后台线程（含大模型请求）拿到结果后靠它触发重绘
     waker: Option<Waker>,
     /// 启动时带了 OPENQQ_WS_URL，则在第一帧拿到 waker 后自动连接
@@ -689,7 +689,6 @@ pub(crate) struct OpenQq {    page: Page,
     /// 自动检测 QQ 安装目录的后台任务：结果下一帧取，避免卡住界面
     qq_detect: Option<std::sync::mpsc::Receiver<Option<std::path::PathBuf>>>,
     bridge_rx: Option<Receiver<UiEvent>>,
-    bridge_tx: Option<UnboundedSender<BridgeCmd>>,
     // 滚动与插件
     msg_scroll: ChatScroll,
     ev_scroll: ChatScroll,
@@ -843,13 +842,7 @@ impl OpenQq {
             self.status = e;
         }
         // 同步发送通道给插件（撤回等动作要按通道拆参）
-        let chan = if self.bridge_tx.is_some() {
-            1u8
-        } else if self.cmd_tx.is_some() {
-            2
-        } else {
-            0
-        };
+        let chan = self.tx.chan().code();
         CHAN.store(chan, std::sync::atomic::Ordering::Relaxed);
         self.host.set_chan(chan_kind());
         let mut batch: Vec<UiEvent> = Vec::new();
@@ -1047,7 +1040,7 @@ impl OpenQq {
         // 插件定时心跳：订阅推送之类（约 5 秒一次，具体间隔由插件自己控制）
         // 没挂接 QQ、也没有 OneBot 通道时先不跑：插件会把"今天已经自动签到"记下来，
         // 在没连上的空窗里跑一次，等于白白用掉当天的机会。
-        let link_up = self.qq_ready || self.cmd_tx.is_some();
+        let link_up = self.qq_ready || self.tx.ws_up();
         let tick_due = link_up && self.last_tick.map(|t| t.elapsed().as_secs() >= 5).unwrap_or(true);
         if tick_due {
             self.last_tick = Some(std::time::Instant::now());
@@ -1170,15 +1163,7 @@ impl OpenQq {
                         });
                         continue;
                     }
-                    let ok = if let Some(tx) = &self.bridge_tx {
-                        let _ = tx.send(BridgeCmd::Action { request, reply });
-                        true
-                    } else if let Some(tx) = &self.cmd_tx {
-                        let _ = tx.send(WsCmd::Action { request, reply });
-                        true
-                    } else {
-                        false
-                    };
+                    let ok = self.tx.send_action(request, reply);
                     self.push_event(Event {
                         time: "--:--:--".into(),
                         kind: "plugin.action".into(),
@@ -1368,8 +1353,13 @@ impl OpenQq {
         false
     }
 
-    /// 段数组 → bridge 的 `send_msg` 请求。图片描述符生成失败会进事件流并降级成文本。
-    pub(crate) fn send_request(&mut self, mtype: &'static str, id: i64, segs: &OutMsg) -> serde_json::Value {
+    /// 段数组 → bridge 的 `send_msg` 请求。图片描述符生成失败会随请求一起返回，
+    /// 由调用方决定什么时候进事件流（构造本身不碰事件流，才能在传输层里按需构造）。
+    pub(crate) fn send_request(
+        mtype: &'static str,
+        id: i64,
+        segs: &OutMsg,
+    ) -> (serde_json::Value, Vec<String>) {
         let mut errors: Vec<String> = Vec::new();
         let mut arr = Vec::with_capacity(segs.len());
         for s in segs {
@@ -1392,20 +1382,15 @@ impl OpenQq {
                 },
             }
         }
-        for e in errors {
-            self.push_event(Event {
-                time: "--:--:--".into(),
-                kind: "plugin.error".into(),
-                detail: e,
-                born: std::time::Instant::now(),
-            });
-        }
         let params = if mtype == "group" {
             serde_json::json!({"message_type": "group", "group_id": id, "message": arr})
         } else {
             serde_json::json!({"message_type": "private", "user_id": id, "message": arr})
         };
-        serde_json::json!({"action": "send_msg", "params": params})
+        (
+            serde_json::json!({"action": "send_msg", "params": params}),
+            errors,
+        )
     }
 
     /// 消息段发送：桥接走段数组（图片带 openqq_media 描述符），WS 走 CQ 码字符串。
@@ -1426,18 +1411,28 @@ impl OpenQq {
             });
             return false;
         }
-        if self.bridge_tx.is_some() {
-            let request = self.send_request(mtype, id, segs);
-            if let Some(tx) = &self.bridge_tx {
-                let _ = tx.send(BridgeCmd::Action { request, reply: None });
-            }
-            true
-        } else if let Some(tx) = &self.cmd_tx {
-            let _ = tx.send(WsCmd::Send { mtype, id, text: segs_to_cq(segs) });
-            true
-        } else {
-            false
+        // 两条通道的载荷形状不一样（桥接要段数组、图片要生成描述符；WS 要 CQ 码），
+        // 交给传输层挑，只构造真正走的那一份。
+        let mut errors: Vec<String> = Vec::new();
+        let sent = self.tx.send_message(
+            mtype,
+            id,
+            || {
+                let (request, errs) = Self::send_request(mtype, id, segs);
+                errors = errs;
+                request
+            },
+            || segs_to_cq(segs),
+        );
+        for e in errors {
+            self.push_event(Event {
+                time: "--:--:--".into(),
+                kind: "plugin.error".into(),
+                detail: e,
+                born: std::time::Instant::now(),
+            });
         }
+        sent
     }
 
     /// 会话进入列表（最近活跃提到最前）。
@@ -1526,7 +1521,7 @@ impl App for OpenQq {
             self.pending_connect = false;
             let (rx, tx) = ws::start(self.ws_url.clone(), self.ws_token.clone(), ui.waker());
             self.rx = Some(rx);
-            self.cmd_tx = Some(tx);
+            self.tx.attach_ws(tx);
         }
         self.drain();
         ui.row().fill().children(|ui| {
@@ -1559,7 +1554,7 @@ impl App for OpenQq {
                         Page::Settings => "设置",
                     };
                     ui.heading(title);
-                    if self.cmd_tx.is_some() || self.bridge_tx.is_some() {
+                    if self.tx.is_up() {
                         ui.badge("已连接").icon(IconName::Circle);
                     } else {
                         ui.badge("未连接");

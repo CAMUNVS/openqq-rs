@@ -48,8 +48,9 @@ B. 安装版：运行 OpenQQ-rs-Setup-x.x.x.exe。
 六、许可与来源
 --------------
 本项目是 feijx3/OpenQQ 的非官方 Rust 重写，整仓按 AGPL-3.0-or-later 发布。
-上游注入层代码原样包含在 native 目录，版权归原作者及贡献者。
-详见 LICENSE 与 NOTICE，来源快照记录见仓库内 third_party/openqq-native/UPSTREAM.md。
+0.4 起注入层（native 目录）改为自有实现，随包不再包含上游 OpenQQ 的源码或二进制；
+旧版本（0.2.x / 0.3.x）仍按原样附带，其版权归原作者及贡献者。
+详见 LICENSE 与 NOTICE；对应源码见发布页的源码包（tag 与二进制一一对应）。
 
 免责声明：本项目通过注入方式与本机 QQ 客户端交互，可能违反《QQ 软件许可及服务协议》，
 账号存在被限制或封禁的风险。仅供学习研究，请勿用于商业用途或大规模部署。

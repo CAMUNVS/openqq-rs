@@ -62,9 +62,12 @@ fn main() {
 
     // 把注入器资源拷到产物旁的 native/：发布时拷走 target/release 整个目录即可运行。
     // 路径在运行期解析（见 src/util.rs 的 native_paths），不烧编译期源码路径。
+    // 0.4 起 native 是自有实现（native/bin/*.exe|*.dll + native/hook/*.js），
+    // 上游快照目录不再参与构建；没构建过 native 就跳过——
+    // 「没有 native 也能编译、能启动并给出提示」正是 M1 的验收条件。
     // 找产物目录别数层级：cargo 版本间 build/ 下层级布局会变，
     // 认「放着 openqq-rs.exe 或名字等于 PROFILE 的那个祖先目录」才稳。
-    let src = Path::new("third_party/openqq-native");
+    let src = Path::new("native");
     let profile = std::env::var("PROFILE").unwrap_or_default();
     let target_dir = out
         .ancestors()
@@ -74,29 +77,49 @@ fn main() {
         });
     if let Some(profile_dir) = target_dir {
         let dst = profile_dir.join("native");
-        let _ = std::fs::create_dir_all(dst.join("bin"));
-        // session.cjs 还会 require 同目录的 events.cjs / actions.cjs 等模块。
-        // 只拷 session.cjs 的话注入端直接 MODULE_NOT_FOUND，原生侧只看得到
-        // "N-API returned 9"（pending exception），表现就是挂接一直等到 30 秒超时。
-        if let Ok(rd) = std::fs::read_dir(src) {
-            for entry in rd.flatten() {
-                let p = entry.path();
-                if p.extension().and_then(|e| e.to_str()) == Some("cjs") {
-                    if let Some(name) = p.file_name() {
-                        let _ = std::fs::copy(&p, dst.join(name));
-                    }
-                }
-            }
-        }
-        for f in ["openqq-launch.exe", "openqq-bootstrap.dll"] {
-            let _ = std::fs::copy(src.join("bin").join(f), dst.join("bin").join(f));
+        // 先清空，再按需拷：上一次构建（0.3 时代）可能还留着上游的
+        // openqq-launch.exe / session.cjs，不清理就会被当成"本次产物"打进安装包
+        // ——0.4 明确不许随包带上游二进制。没有 native/ 时也清，宁可删干净。
+        let _ = std::fs::remove_dir_all(&dst);
+        if src.is_dir() {
+            let _ = std::fs::create_dir_all(dst.join("bin"));
+            let _ = std::fs::create_dir_all(dst.join("hook"));
+            // hook 侧是 CommonJS 模块树：hook.js 还会 require 同目录的 events / actions 等，
+            // 只拷 hook.js 的话注入端直接 MODULE_NOT_FOUND，原生侧只看得到
+            // "N-API returned 9"（pending exception），表现就是挂接一直等到 30 秒超时。
+            copy_dir_files(&src.join("hook"), &dst.join("hook"), &["js", "cjs", "json"]);
+            copy_dir_files(&src.join("bin"), &dst.join("bin"), &["exe", "dll"]);
+        } else {
+            println!(
+                "cargo:warning=native/ 还没有构建，本次不拷注入器资源\
+                 （0.4 M1 允许：程序照常起，挂接 QQ 时会提示缺 native）"
+            );
         }
     } else {
         println!("cargo:warning=找不到产物目录，native/ 未拷贝");
     }
-    println!("cargo:rerun-if-changed=third_party/openqq-native");
-    println!("cargo:rerun-if-changed=third_party/openqq-native/bin/openqq-launch.exe");
-    println!("cargo:rerun-if-changed=third_party/openqq-native/bin/openqq-bootstrap.dll");
+    if src.exists() {
+        println!("cargo:rerun-if-changed=native");
+    }
+}
+
+/// 按扩展名把一个目录里的文件拷到目标目录（不递归，不建父目录）。
+fn copy_dir_files(from: &Path, to: &Path, exts: &[&str]) {
+    let Ok(rd) = std::fs::read_dir(from) else { return };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        let ok = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| exts.contains(&e))
+            .unwrap_or(false);
+        if !ok || !p.is_file() {
+            continue;
+        }
+        if let Some(name) = p.file_name() {
+            let _ = std::fs::copy(&p, to.join(name));
+        }
+    }
 }
 
 fn compile(rc: &Path, input: &Path, output: &Path) -> bool {

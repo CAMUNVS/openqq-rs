@@ -1,6 +1,10 @@
-//! QQ 桥接：启动 openqq-launch.exe 注入 QQ，通过命名管道与 QQ 进程内的脚本通信。
-//! 协议与上游 OpenQQ 一致：newline-delimited JSON，hello 握手 + action/action_result/事件帧。
+//! QQ 桥接：启动注入器拉起 QQ，通过命名管道与 QQ 进程内的 hook 通信。
+//! 协议仍是 newline-delimited JSON（hello 握手 + action/action_result/事件帧），
+//! 第一版沿用上游形状，只加版本和能力握手——见 docs/qqbridge-protocol.md。
 //! 事件统一转成 ws::UiEvent，界面层不需要区分数据来自 WS 还是 QQ 桥接。
+//!
+//! 注入器 / hook 归 `native/` 目录：0.4 起是自有实现（qqbridge-launch.exe /
+//! qqbridge-hook.dll / hook/hook.js），不再随包携带上游 OpenQQ 的二进制。
 
 use crate::util::{clip, fmt_time};
 use crate::ws::UiEvent;
@@ -49,7 +53,7 @@ pub fn inspect_qq(root: &str) -> Result<(String, String, String), String> {
     Ok((exe, wrapper, cur))
 }
 
-/// 启动桥接线程。三个路径：launch.exe、bootstrap.dll、QQ 内脚本 session.cjs。
+/// 启动桥接线程。三个路径：注入器 exe、hook dll、QQ 进程内加载的 hook.js。
 pub fn start(
     qq_root: String,
     launch_exe: String,

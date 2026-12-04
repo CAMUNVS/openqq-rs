@@ -1,5 +1,24 @@
 # 更新日志
 
+## 0.4.0-alpha — 未发布（`native-clean` 分支）
+
+0.4 的第一块：把 QQ 注入层从上游快照里摘出来，先让构建链和安装包跟 `third_party/openqq-native` 脱钩。这一版**没有 native**，挂接 QQ 会明确提示缺资源；OneBot 通道不受影响，界面、插件照常用。
+
+### 传输层
+- `src/bridge.rs` → `src/transport/qqbridge.rs`（`git mv`），新增 `src/transport/mod.rs`
+- `bridge_tx` / `cmd_tx` 合并为 `tx: Transport`：桥接优先、WS 回退，界面与设置页不再各自判断走哪条通道
+- 消息发送按通道惰性构造载荷——桥接要段数组（图片带 `openqq_media` 描述符），WS 要 CQ 码字符串
+- 新增 3 个传输层单测：空槽位、桥接优先、停桥接后回落 WS
+
+### 构建与打包
+- `build.rs` 只拷 `native/bin`（exe/dll）与 `native/hook`（js/json），每次构建先清空 `target/<profile>/native`，避免 0.3 残留的上游二进制被当成新产物
+- `packaging/build-release.ps1`：缺 `native` 不再导致出包失败；新增硬门，载荷里出现 `openqq-launch.exe` / `session.cjs` 等上游文件或 `third_party/` 直接中止出包
+- `快速开始.txt` 的许可说明改为「0.4 起 native 为自有实现，随包不再包含上游源码或二进制」
+
+### 文档
+- 新增 `docs/qqbridge-protocol.md`：v1 帧格式、握手、错误 `stage`、能力表与待定项
+- `HANDOVER-0.4.md` 增加 §5.1 M1 落地记录（含与原方案的四处偏差）
+
 ## 0.2.4.1 — 2026-12-04（测试版）
 
 工作台四件套的可试用版本：信息台、日志 / 进程监控、全局启动器、字幕 / 波形编辑器。界面按 1171×804 窗口重新对了一遍边距和对齐，先交给测试者跑，问题继续在 0.2.x 修，稳定后再进 0.3。
