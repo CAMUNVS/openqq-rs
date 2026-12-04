@@ -6,6 +6,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 
+use crate::audio;
 use crate::launcher::AppEntry;
 use crate::subtitle::{Doc, Wave};
 
@@ -52,6 +53,9 @@ pub(crate) struct Workbench {
     // ---- 字幕 ----
     pub sub_doc: Doc,
     pub sub_wave: Wave,
+    /// 当前音频的播放器（MCI），打开音频时建
+    pub player: Option<audio::Player>,
+    pub playing: bool,
     pub sub_rx: Option<Receiver<Result<Wave, String>>>,
     pub sub_err: String,
     pub sub_sel: Option<usize>,

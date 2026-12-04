@@ -1,5 +1,7 @@
 [package]
 name = "openqq-rs"
+# Cargo 只认三段 semver；四段测试版 0.2.4.1 由 packaging/build-release.ps1 用
+# OPENQQ_VERSION 注入（主程序 VERSIONINFO 和安装器都读它）。
 version = "0.2.4"
 edition = "2024"
 
@@ -29,6 +31,7 @@ minimp3 = "0.6"
 # 全局启动器：注册系统热键、把窗口叫到前台、ShellExecute 打开快捷方式
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_Media_Multimedia",
     "Win32_System_Threading",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
