@@ -8,12 +8,17 @@
 
 pub(crate) mod bridge;
 pub(crate) mod imgtool;
+pub(crate) mod launcher;
 pub(crate) mod llm;
+pub(crate) mod logs;
 pub(crate) mod look;
 pub(crate) mod plugins;
 pub(crate) mod scroll;
 pub(crate) mod store;
+pub(crate) mod subtitle;
+pub(crate) mod sysmon;
 pub(crate) mod util;
+pub(crate) mod workbench;
 pub(crate) mod ws;
 pub(crate) mod ui;
 
@@ -65,6 +70,8 @@ pub(crate) enum Page {
     Look,
     Connections,
     Settings,
+    /// 工作台：信息台 / 监控 / 启动器 / 字幕
+    Workbench,
 }
 
 impl Page {
@@ -77,7 +84,8 @@ impl Page {
             Page::Persona => Page::Look,
             Page::Look => Page::Connections,
             Page::Connections => Page::Settings,
-            Page::Settings => Page::Messages,
+            Page::Settings => Page::Workbench,
+            Page::Workbench => Page::Messages,
         }
     }
 }
@@ -742,6 +750,11 @@ pub(crate) struct OpenQq {    page: Page,
     look_dirty_at: Option<std::time::Instant>,
     /// 背景图加载失败的原因（显示在外观页）
     look_error: String,
+    // 工作台
+    /// 本机采样器（首次进工作台时启动）
+    mon: Option<sysmon::Monitor>,
+    /// 工作台界面状态：标签、启动器、字幕文档
+    wb: workbench::Workbench,
 }
 
 impl OpenQq {
@@ -1304,6 +1317,8 @@ impl OpenQq {
 
     /// 事件入列（最新在前）：超上限裁掉最旧的。
     pub(crate) fn push_event(&mut self, e: Event) {
+        // 顺手进「工作台 → 监控 → 日志」的环形缓冲，看最近发生了什么
+        logs::log(format!("[{}] {}  {}", e.time, e.kind, e.detail));
         self.events.insert(0, e);
         if self.events.len() > EVENT_CAP {
             self.events.truncate(EVENT_CAP);
@@ -1524,6 +1539,7 @@ impl App for OpenQq {
                 ui.sidebar_item(&mut self.page, Page::Persona, "人格").icon(IconName::User);
                 ui.sidebar_item(&mut self.page, Page::Look, "外观").icon(IconName::Palette);
                 ui.sidebar_item(&mut self.page, Page::Connections, "连接").icon(IconName::Link);
+                ui.sidebar_item(&mut self.page, Page::Workbench, "工作台").icon(IconName::Zap);
                 ui.sidebar_item(&mut self.page, Page::Settings, "设置").icon(IconName::Settings);
                 ui.spacer();
                 ui.sidebar_label(format!("状态：{}", self.status));
@@ -1538,6 +1554,7 @@ impl App for OpenQq {
                         Page::Persona => "人格",
                         Page::Look => "外观",
                         Page::Connections => "连接",
+                        Page::Workbench => "工作台",
                         Page::Settings => "设置",
                     };
                     ui.heading(title);
@@ -1570,6 +1587,7 @@ impl App for OpenQq {
                         Page::Persona => self.persona_page(ui),
                         Page::Look => self.look_page(ui),
                         Page::Connections => self.connections_page(ui),
+                        Page::Workbench => self.workbench_page(ui),
                         Page::Settings => self.settings_page(ui),
                     }
                 });
@@ -1716,6 +1734,8 @@ impl App for OpenQq {
         });
         // 插件设置弹窗：应用内模态，浮在所有页面之上
         self.plugin_settings_dialog(ui);
+        // 启动器浮层（Ctrl+K / 全局热键），比弹窗再高一层
+        self.launcher_overlay(ui);
     }
 }
 
@@ -1783,6 +1803,7 @@ pub(crate) fn cmd_section(ui: &mut Ui<'_>, cmds: &mut [CmdEdit]) -> bool {
 
 fn main() -> Result<(), cpui::Error> {
     let mut app = OpenQq::mock();
+    logs::log("[启动] OpenQQ-rs 开始运行");
     if let Err(e) = load_settings(&mut app) {
         app.status = e;
     }
@@ -1800,7 +1821,30 @@ fn main() -> Result<(), cpui::Error> {
         Ok("look") => app.page = Page::Look,
         Ok("connections") => app.page = Page::Connections,
         Ok("settings") => app.page = Page::Settings,
+        Ok("workbench") => app.page = Page::Workbench,
         _ => {}
+    }
+    // 测试入口：工作台的四个标签（info / monitor / launcher / sub）
+    match std::env::var("OPENQQ_WB").as_deref() {
+        Ok("monitor") => app.wb.tab = workbench::Tab::Monitor,
+        Ok("launcher") => app.wb.tab = workbench::Tab::Launcher,
+        Ok("sub") => app.wb.tab = workbench::Tab::Sub,
+        _ => {}
+    }
+    if std::env::var_os("OPENQQ_LAUNCHER").is_some() {
+        app.page = Page::Workbench;
+        app.wb.open_launcher();
+    }
+    // 测试入口：直接载入字幕/音频样本
+    if let Some(p) = std::env::var_os("OPENQQ_SUB_SRT") {
+        if let Ok(d) = subtitle::Doc::load(&std::path::PathBuf::from(p)) {
+            app.wb.sub_cursor = d.cues.first().map(|c| c.start).unwrap_or(0.0);
+            app.wb.sub_sel = if d.cues.is_empty() { None } else { Some(0) };
+            app.wb.sub_doc = d;
+        }
+    }
+    if let Some(p) = std::env::var_os("OPENQQ_SUB_AUDIO") {
+        app.wb.sub_wave = subtitle::load_wave(&std::path::PathBuf::from(p)).unwrap_or_default();
     }
     // 测试入口：OPENQQ_DEMO_SETTINGS=1 启动即打开第一个插件的设置弹窗（截图/回归用）
     if std::env::var_os("OPENQQ_DEMO_SETTINGS").is_some() && !app.host.plugins.is_empty() {

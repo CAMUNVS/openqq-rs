@@ -414,7 +414,7 @@ mod tests {
         let mut m = fresh();
         m.push(t, id, "阿鱼", "我生日是三月七号", false);
         // 新实例直接查库，数据不依赖内存副本
-        let q = fresh();
+        let _q = fresh();
         let items = store::mem_all(&key_of(t, id));
         assert_eq!(items.len(), 1);
         assert!(!items[0].auto);
