@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="1024" height="1024" role="img" aria-label="OpenQQ">
+  <title>OpenQQ</title>
+  <defs>
+    <linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="64" y2="64">
+      <stop offset="0" stop-color="#A8D5FF"/>
+      <stop offset="0.52" stop-color="#D8D5FF"/>
+      <stop offset="1" stop-color="#FFC1DA"/>
+    </linearGradient>
+    <radialGradient id="hl" gradientUnits="userSpaceOnUse" cx="18" cy="6" r="46">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.5"/>
+      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.1"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="ds" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="1.1" stdDeviation="1.1" flood-color="#4B4F9E" flood-opacity="0.28"/>
+    </filter>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#bg)"/>
+  <rect width="64" height="64" rx="15" fill="url(#hl)"/>
+  <g filter="url(#ds)">
+    <path d="M33.97 45.26A17 17 0 1 1 45.26 33.97" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round"/>
+    <path d="M30 30 46 46" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="49.5" cy="49.5" r="5.5" fill="#fff"/>
+  </g>
+</svg>
