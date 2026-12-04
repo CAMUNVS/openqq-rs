@@ -1635,6 +1635,7 @@ mod tests {
             at_me: false,
             ats: vec![],
             images: vec![],
+            card: String::new(),
             msg_id: "777".into(),
             is_admin: uid == 999,
             name: "测试".into(),

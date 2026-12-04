@@ -85,8 +85,9 @@ pub use widget::{Element, Response, Widget};
 use std::fmt::{Display, Write as _};
 use std::hash::Hash;
 use std::ops::Range;
+use std::sync::Arc;
 
-use cpui_render::{Color, Font, Renderer};
+use cpui_render::{Color, Font, Renderer, Wallpaper};
 
 use accesskit::Role;
 
@@ -307,6 +308,26 @@ impl<'a> Ui<'a> {
     /// ```
     pub fn set_themes(&mut self, light: Theme, dark: Theme) {
         self.ctx.set_themes(light, dark);
+    }
+
+    /// Sets the window background image, effective immediately; `None` clears it.
+    ///
+    /// The image shows through the window background, the panes and every surface, mixed with
+    /// their colors by the image's own opacity. Text and controls draw over it as usual.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use std::sync::Arc;
+    /// # use cpui::{Wallpaper, WallpaperFit};
+    /// # cpui::doctest::show(move |ui| {
+    /// let rgba = [255_u8; 4 * 4 * 4];
+    /// let image = Wallpaper::new(4, 4, &rgba, 0.3, WallpaperFit::Fill).map(Arc::new);
+    /// ui.set_wallpaper(image);
+    /// # });
+    /// ```
+    pub fn set_wallpaper(&mut self, wallpaper: Option<Arc<Wallpaper>>) {
+        self.ctx.set_wallpaper(wallpaper);
     }
 
     /// Sets light, dark or system appearance, effective immediately.

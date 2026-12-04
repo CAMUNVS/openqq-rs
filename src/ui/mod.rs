@@ -5,6 +5,7 @@ pub(crate) mod chat;
 pub(crate) mod connect;
 pub(crate) mod dialog;
 pub(crate) mod events;
+pub(crate) mod look;
 pub(crate) mod persona;
 pub(crate) mod plugins;
 pub(crate) mod settings;

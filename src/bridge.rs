@@ -23,6 +23,11 @@ pub enum BridgeCmd {
     Shutdown,
 }
 
+/// 动作回执去向：回某个会话（插件动作）。
+enum Pending {
+    Reply(&'static str, i64, String),
+}
+
 /// 查找 QQ 安装目录里的 QQ.exe 与 wrapper.node。
 pub fn inspect_qq(root: &str) -> Result<(String, String, String), String> {
     let root = std::fs::canonicalize(root).map_err(|e| format!("QQ 目录无效: {e}"))?;
@@ -161,7 +166,28 @@ fn elements_info(elements: &Value, self_uin: i64) -> (String, Vec<String>, Vec<i
             4 => out.push_str("[语音]"),
             5 => out.push_str("[视频]"),
             6 => out.push_str("[表情]"),
-            7 => out.push_str("[引用]"),
+            7 => {
+                out.push_str("[引用]");
+                // events.cjs 会把被引用那条消息的文本 / 图片翻出来挂在 replyElement.openqq：
+                // 只给一个 [引用] 的话，问"图里是什么"时模型连图的存在都不知道。
+                if let Some(q) = el.get("replyElement").and_then(|r| r.get("openqq")) {
+                    if let Some(t) = q
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|t| !t.is_empty())
+                    {
+                        out.push_str("「");
+                        out.push_str(&clip(t, 120));
+                        out.push_str("」");
+                    }
+                    if let Some(arr) = q.get("images").and_then(Value::as_array) {
+                        for p in arr.iter().filter_map(Value::as_str).filter(|s| !s.trim().is_empty()) {
+                            images.push(p.to_string());
+                        }
+                    }
+                }
+            }
             10 => out.push_str("[卡片]"),
             11 => out.push_str("[表情]"),
             16 => out.push_str("[转发]"),
@@ -169,6 +195,33 @@ fn elements_info(elements: &Value, self_uin: i64) -> (String, Vec<String>, Vec<i
         }
     }
     (out, images, ats)
+}
+
+/// 合并转发卡片：`elementType: 10` 且 app 是 `com.tencent.multimsg` 时，
+/// 原样返回 `arkElement.bytesData`。这段 JSON 就是卡片本身——标题、摘要行、
+/// `查看 N 条转发消息`、resid 全在里面，发回去即复现同一张卡。
+/// 客户端自己发的卡片同样带空 resid，所以透传不依赖本地上传。
+fn card_of(elements: &Value) -> String {
+    let Some(list) = elements.as_array() else {
+        return String::new();
+    };
+    for el in list {
+        if el.get("elementType").and_then(Value::as_i64) != Some(10) {
+            continue;
+        }
+        let Some(bytes) = el
+            .get("arkElement")
+            .and_then(|a| a.get("bytesData"))
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        // 只认聊天记录卡：其它 ARK（小程序 / 音乐 / 广告）透传没有意义
+        if bytes.contains("com.tencent.multimsg") && bytes.len() <= 65536 {
+            return bytes.to_string();
+        }
+    }
+    String::new()
 }
 
 /// QQ 内脚本事件帧 → 界面事件。
@@ -211,6 +264,7 @@ fn convert(frame: &Value) -> Option<UiEvent> {
                 Some(els) => elements_info(els, self_id),
                 None => ("[无法解析的消息]".into(), Vec::new(), Vec::new()),
             };
+            let card = msg.get("elements").map(card_of).unwrap_or_default();
             let text = if text.is_empty() { "[无法解析的消息]".into() } else { text };
             let time = loose_i64(msg.get("msgTime"))
                 .map(fmt_time)
@@ -230,6 +284,7 @@ fn convert(frame: &Value) -> Option<UiEvent> {
                 msg_id,
                 ats,
                 images,
+                card,
             })
         }
         "hello" => None,
@@ -389,8 +444,8 @@ async fn run(
         }
 
         // 主循环
-        // 带回执的动作：action id → 要回消息的会话（签到 / 点赞 / 发说说这类静默动作靠它出结果）
-        let mut pending: HashMap<String, (&'static str, i64, String)> = HashMap::new();
+        // 退回执的动作：action id → 回执去向（会话 / 重试队列）
+        let mut pending: HashMap<String, Pending> = HashMap::new();
         loop {
             tokio::select! {
                 line = lines.next_line() => {
@@ -408,18 +463,22 @@ async fn run(
                                     .unwrap_or("未知原因")
                                     .to_string();
                                 let id = v.get("id").and_then(Value::as_str).unwrap_or("");
-                                if let Some((mtype, sid, label)) = pending.remove(id) {
-                                    note.send(UiEvent::ActionReply { mtype, id: sid, label, ok, message: msg });
-                                } else if !ok {
-                                    // 没有回执对象的动作（比如签到 / 撤回）失败时也要在事件流留全量原因，
-                                    // 状态栏只有一行，长错误会被截掉
-                                    note.send(UiEvent::Event {
-                                        time: "--:--:--".into(),
-                                        kind: "send.error".into(),
-                                        detail: msg.clone(),
-                                        target: None,
-                                    });
-                                    note.send(UiEvent::Status(format!("QQ 发送失败: {msg}")));
+                                match pending.remove(id) {
+                                    Some(Pending::Reply(mtype, sid, label)) => {
+                                        note.send(UiEvent::ActionReply { mtype, id: sid, label, ok, message: msg });
+                                    }
+                                    None if !ok => {
+                                        // 没有回执对象的动作（比如签到 / 撤回）失败时也要在事件流留全量原因，
+                                        // 状态栏只有一行，长错误会被截掉
+                                        note.send(UiEvent::Event {
+                                            time: "--:--:--".into(),
+                                            kind: "send.error".into(),
+                                            detail: msg.clone(),
+                                            target: None,
+                                        });
+                                        note.send(UiEvent::Status(format!("QQ 发送失败: {msg}")));
+                                    }
+                                    None => {}
                                 }
                             } else if let Some(ev) = convert(&v) {
                                 note.send(ev);
@@ -461,7 +520,7 @@ async fn run(
                                 pending.clear();
                             }
                             if let Some(target) = reply {
-                                pending.insert(id.clone(), target);
+                                pending.insert(id.clone(), Pending::Reply(target.0, target.1, target.2));
                             }
                             let frame = json!({ "type": "action", "id": id, "request": request }).to_string() + "\n";
                             if let Err(e) = lines.get_mut().write_all(frame.as_bytes()).await {

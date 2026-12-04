@@ -67,6 +67,18 @@ function validate(request, params) {
       if (!content.trim()) throw fail('说说内容不能为空');
       return { kind: 'qzone_publish', content };
     }
+    case 'qzone_delete': {
+      const tid = text(params.tid, 'tid', 64, '');
+      return { kind: 'qzone_delete', tid };
+    }
+    case 'qzone_comment': {
+      const content = text(params.content, 'content', 1000);
+      if (!content.trim()) throw fail('评论内容不能为空');
+      return { kind: 'qzone_comment', tid: text(params.tid, 'tid', 64, ''), content };
+    }
+    case 'qzone_forward': {
+      return { kind: 'qzone_forward', tid: text(params.tid, 'tid', 64, ''), content: text(params.content, 'content', 1000, '') };
+    }
     case 'get_friend_list': return { kind: 'friend_list' };
     case 'get_group_list': return { kind: 'group_list' };
     case 'get_group_info': return { kind: 'group_info', group: group() };
@@ -78,7 +90,7 @@ function validate(request, params) {
 }
 
 const kinds = new Set(['group_kick', 'group_ban', 'group_whole_ban', 'group_admin', 'group_card', 'group_name', 'group_leave', 'group_request', 'friend_request',
-  'delete_msg', 'emoji_like', 'send_like', 'qzone_publish', 'friend_list', 'group_list', 'group_info', 'group_member_list', 'group_member_info', 'stranger_info']);
+  'delete_msg', 'emoji_like', 'send_like', 'qzone_publish', 'qzone_delete', 'qzone_comment', 'qzone_forward', 'friend_list', 'group_list', 'group_info', 'group_member_list', 'group_member_info', 'stranger_info']);
 
 // QQ reports refusals inside the resolved value; methods that return nothing are treated as accepted.
 function outcome(result, what) {
@@ -199,6 +211,87 @@ function qzoneResult(raw) {
   return { ok: false, message: String(data.message ?? data.msg ?? `code=${code}`) };
 }
 
+// 老 CGI 的登录失效统一是 -3000「请先登录空间」，顺手给一句能照做的提示。
+function qzoneFail(what, message) {
+  const raw = String(message ?? '');
+  const hint = /请先登录|未登录|not login|-3000/i.test(raw)
+    ? '（空间登录态过期，去设置页「扫码登录空间」重新扫一次）'
+    : '';
+  return fail(`QQ 空间拒绝${what}：${raw}${hint}`, 1500);
+}
+
+// 空间老 CGI 的通用请求。path 可以自带查询串，g_tk 会自动接在后面。
+function qzoneRequest(uin, cookie, method, path, body) {
+  const join = path.includes('?') ? '&' : '?';
+  const url = `https://user.qzone.qq.com/proxy/domain/${path}${join}g_tk=${gtkOf(cookie)}`;
+  const data = body ? new URLSearchParams(body).toString() : null;
+  return new Promise((resolve, reject) => {
+    const headers = {
+      Cookie: cookie,
+      Referer: `https://user.qzone.qq.com/${uin}`,
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
+    };
+    if (data) {
+      headers['Content-Type'] = 'application/x-www-form-urlencoded';
+      headers['Content-Length'] = Buffer.byteLength(data);
+    }
+    const req = require('node:https').request(url, { method, headers, timeout: 15000 }, res => {
+      const chunks = [];
+      res.on('data', chunk => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('timeout', () => req.destroy(new Error('QQ 空间请求超时')));
+    req.on('error', reject);
+    req.end(data ?? undefined);
+  });
+}
+
+// 取自己空间最近一条说说的 tid（body 里的 msglist 按时间倒序）。
+async function qzoneLatestTid(uin, cookie) {
+  const query = new URLSearchParams({
+    uin, ftype: '0', sort: '0', pos: '0', num: '1', replynum: '0',
+    callback: '_preloadCallback', code_version: '1', format: 'jsonp', need_private_comment: '0',
+  }).toString();
+  const res = await qzoneRequest(uin, cookie, 'GET', 'taotao.qzone.qq.com/cgi-bin/emotion_cgi_msglist_v6?' + query);
+  const body = String(res.text).trim().replace(/^_preloadCallback\(/, '').replace(/\);?$/, '');
+  let data;
+  try { data = JSON.parse(body); } catch { throw fail('QQ 空间返回无法解析', 1500); }
+  if (Number(data.code ?? -1) !== 0) throw fail(`QQ 空间拒绝读取说说列表：${data.message ?? data.msg ?? data.code}`, 1500);
+  const list = Array.isArray(data.msglist) ? data.msglist : [];
+  const tid = list.length ? String(list[0].tid ?? '') : '';
+  if (!tid) throw fail('空间里一条说说都没有，没有可操作的 tid', 1404);
+  return tid;
+}
+
+// 删说说：emotion_cgi_del_v6。
+async function qzoneDelete(uin, cookie, tid) {
+  const id = tid || await qzoneLatestTid(uin, cookie);
+  const res = await qzoneRequest(uin, cookie, 'POST', 'taotao.qzone.qq.com/cgi-bin/emotion_cgi_del_v6', {
+    uin, hostUin: '0', format: 'json', tid: id, qzreferrer: `https://user.qzone.qq.com/${uin}`,
+  });
+  return { tid: id, raw: res.text };
+}
+
+// 评论说说：emotion_cgi_comment_v6。
+async function qzoneComment(uin, cookie, tid, content) {
+  const id = tid || await qzoneLatestTid(uin, cookie);
+  const res = await qzoneRequest(uin, cookie, 'POST', 'taotao.qzone.qq.com/cgi-bin/emotion_cgi_comment_v6', {
+    uin, hostUin: '0', format: 'fs', platformid: '50', ref: '0', content,
+    qzreferrer: `https://user.qzone.qq.com/${uin}`, topicId: id, feedsType: '100', inifFeedType: '0', richContent: '',
+  });
+  return { tid: id, raw: res.text };
+}
+
+// 转发说说：emotion_cgi_forward_v6。
+async function qzoneForward(uin, cookie, tid, content) {
+  const id = tid || await qzoneLatestTid(uin, cookie);
+  const res = await qzoneRequest(uin, cookie, 'POST', 'taotao.qzone.qq.com/cgi-bin/emotion_cgi_forward_v6', {
+    uin, hostUin: '0', format: 'json', tid: id, content, reason: '',
+    qzreferrer: `https://user.qzone.qq.com/${uin}`,
+  });
+  return { tid: id, raw: res.text };
+}
+
 async function run(action, ctx) {
   const { session, ensure } = ctx;
   const groups = () => session.getGroupService();
@@ -208,6 +301,16 @@ async function run(action, ctx) {
     if (!(infos instanceof Map)) throw fail('群成员列表结构未适配', 1500);
     ensure();
     return [...infos.values()].filter(info => info && !info.isDelete);
+  };
+  // 空间动作公共前置：拿到自己的 uin 和可用登录态，缺一个就明确报错。
+  const qzoneAuth = async () => {
+    const uin = String(ctx.self?.uin ?? '');
+    if (!/^\d+$/.test(uin)) throw fail('拿不到机器人自己的 QQ 号，未发送', 1500);
+    const cookie = savedCookie() || await domainCookies(session, 'qzone.qq.com');
+    ensure();
+    if (!cookie) throw fail('拿不到 QQ 空间登录态（cookie 为空），未发送', 1500);
+    if (!gtkOf(cookie)) throw fail('cookie 里没有 p_skey / skey，算不出 g_tk，未发送', 1500);
+    return { uin, cookie };
   };
   switch (action.kind) {
     case 'group_kick': {
@@ -270,17 +373,36 @@ async function run(action, ctx) {
       return null;
     }
     case 'qzone_publish': {
-      const uin = String(ctx.self?.uin ?? '');
-      if (!/^\d+$/.test(uin)) throw fail('拿不到机器人自己的 QQ 号，未发送', 1500);
-      const cookie = savedCookie() || await domainCookies(session, 'qzone.qq.com');
-      ensure();
-      if (!cookie) throw fail('拿不到 QQ 空间登录态（cookie 为空），未发送', 1500);
-      if (!gtkOf(cookie)) throw fail('cookie 里没有 p_skey / skey，算不出 g_tk，未发送', 1500);
+      const { uin, cookie } = await qzoneAuth();
       const res = await qzonePublish(uin, cookie, action.content);
       ensure();
       const parsed = qzoneResult(res.text);
-      if (!parsed.ok) throw fail(`QQ 空间拒绝发布：${parsed.message}`, 1500);
+      if (!parsed.ok) throw qzoneFail('发布', parsed.message);
       return parsed;
+    }
+    case 'qzone_delete': {
+      const { uin, cookie } = await qzoneAuth();
+      const res = await qzoneDelete(uin, cookie, action.tid);
+      ensure();
+      const parsed = qzoneResult(res.raw);
+      if (!parsed.ok) throw qzoneFail('删除', parsed.message);
+      return { tid: res.tid };
+    }
+    case 'qzone_comment': {
+      const { uin, cookie } = await qzoneAuth();
+      const res = await qzoneComment(uin, cookie, action.tid, action.content);
+      ensure();
+      const parsed = qzoneResult(res.raw);
+      if (!parsed.ok) throw qzoneFail('评论', parsed.message);
+      return { tid: res.tid };
+    }
+    case 'qzone_forward': {
+      const { uin, cookie } = await qzoneAuth();
+      const res = await qzoneForward(uin, cookie, action.tid, action.content);
+      ensure();
+      const parsed = qzoneResult(res.raw);
+      if (!parsed.ok) throw qzoneFail('转发', parsed.message);
+      return { tid: res.tid };
     }
     case 'friend_list': return ctx.friendList();
     case 'group_list': return (await ctx.groupList(true)).map(groupOf);

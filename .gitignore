@@ -27,6 +27,9 @@ OPEN-SOURCE-CHECKLIST.md
 packaging/installer/target
 # 扫码登录是独立 crate，自带 target
 /qzone-login/target
+# vendor 里的 crate 各自编译，产物同样不入库
+/vendor/cpui/target
+/vendor/cpui-render/target
 # 例外：随包分发的说明文档要入库（上面 *.txt 会误伤）
 !packaging/*.txt
 

@@ -11,10 +11,10 @@ mod builtin;
 mod config;
 mod decl;
 mod draw;
-mod forward;
 mod media;
 mod memory;
 mod net;
+mod rss;
 mod social;
 mod sub;
 
@@ -22,9 +22,9 @@ pub use builtin::*;
 pub use config::*;
 pub use decl::*;
 pub use draw::*;
-pub use forward::*;
 pub use media::*;
 pub use memory::*;
+pub use rss::*;
 pub use social::*;
 pub use sub::*;
 
@@ -95,12 +95,6 @@ pub enum Out {
         label: String,
         job: Box<dyn FnOnce() -> Result<Out, String> + Send>,
     },
-    /// 发到另一个会话（搬运转发用）：主界面按这里的目标分发
-    To {
-        mtype: &'static str,
-        id: i64,
-        segs: OutMsg,
-    },
 }
 
 impl Out {
@@ -134,6 +128,10 @@ pub struct MsgCtx {
     pub ats: Vec<i64>,
     /// 消息里的图片（本地路径或 URL）
     pub images: Vec<String>,
+    /// 合并转发卡片的原始 ARK JSON（`elementType: 10` + `com.tencent.multimsg`）；
+    /// 非卡片消息为空串。留给以后需要处理卡片消息的插件用。
+    #[allow(dead_code)]
+    pub card: String,
     /// 消息 id（撤回用）
     pub msg_id: String,
     /// 是否管理员
@@ -208,6 +206,9 @@ pub trait Plugin {
     fn on_tick(&mut self) -> Vec<(i64, Out)> {
         vec![]
     }
+    /// 后台脉搏：不管有没有连上 QQ 都会跳，给"输入源"抓取用。
+    /// 这里只该做"准备数据"（丢后台线程），要发出去的消息仍然走 `on_tick`。
+    fn on_heartbeat(&mut self) {}
     /// 给大模型补一段背景（长期记忆）。None = 不插手这次对话。
     fn memory_hint(&self, _mtype: &str, _id: i64, _query: &str) -> Option<String> {
         None
@@ -319,7 +320,7 @@ impl PluginHost {
             Box::new(BiliSub::default()),
             Box::new(AiDraw::default()),
             Box::new(Memory::default()),
-            Box::new(Forward::default()),
+            Box::new(Rss::default()),
             Box::new(ProfileLike::default()),
             Box::new(QzonePost::default()),
         ];
@@ -460,6 +461,17 @@ impl PluginHost {
             outs.extend(p.on_tick());
         }
         outs
+    }
+
+    /// 后台脉搏：不要求连接，给输入源抓取/整理用。
+    pub fn heartbeat(&mut self) {
+        for p in &mut self.plugins {
+            if !p.enabled() {
+                continue;
+            }
+            p.cfg_mut().set_group(0);
+            p.on_heartbeat();
+        }
     }
 
     /// 长期记忆：把相关记忆拼成一段背景，交给大模型。
@@ -667,6 +679,7 @@ mod tests {
             at_me: false,
             ats: vec![],
             images: vec![],
+            card: String::new(),
             msg_id: "1".into(),
             is_admin: true,
         }

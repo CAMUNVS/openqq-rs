@@ -1,9 +1,9 @@
-//! 插件设置弹窗：模态、拖动、群作用域、表单与命令区。
+//! 插件设置弹窗：模态、固定居中、群作用域、表单与命令区。
 use crate::*;
 
 impl OpenQq {
-    /// 插件设置弹窗：应用内模态（带遮罩、淡入上浮），
-    /// 拖标题栏可以挪位置，拖右下把手可以调宽，✕ / Esc / 点遮罩都能关。
+    /// 插件设置弹窗：应用内模态（带遮罩、淡入上浮），打开后位置固定居中，
+    /// ✕ / Esc / 点遮罩都能关。
     pub(crate) fn plugin_settings_dialog(&mut self, ui: &mut Ui<'_>) {
         const KEY: &str = "plugin-settings";
         // 打开状态交给 cpui 的 dialog 状态机：关掉后它自己淡出，不用我们管动画
@@ -11,25 +11,13 @@ impl OpenQq {
             ui.open_dialog(KEY);
         }
         let (win_w, win_h) = ui.window_size();
-        let down = ui.input().down;
-        let pressed = ui.input().pressed;
-        let ptr = ui.input().pointer;
-        // 松手就结束拖动 / 拉伸
-        if !down {
-            self.pwin_drag = None;
-            self.pwin_resize = None;
-        }
-        // 尺寸和位置收在窗口内，别拖到看不见
+        // 尺寸收在窗口内：窗口窄的时候别顶出屏幕
         let max_w = (win_w - 36.0).max(560.0);
         self.pwin_w = self.pwin_w.clamp(560.0, max_w);
-        let mx = ((win_w - self.pwin_w) * 0.5 - 8.0).max(0.0);
-        let my = (win_h * 0.5 - 120.0).max(0.0);
-        self.pwin_pan.0 = self.pwin_pan.0.clamp(-mx, mx);
-        self.pwin_pan.1 = self.pwin_pan.1.clamp(-my, my);
 
         let sel = self.plugin_sel.filter(|i| *i < self.host.plugins.len());
         let theme = ui.theme();
-        let (w, pan) = (self.pwin_w, self.pwin_pan);
+        let w = self.pwin_w;
         let mut close = false;
         let mut pick: Option<usize> = None;
         let mut toggle: Option<usize> = None;
@@ -52,10 +40,9 @@ impl OpenQq {
         let shown = ui
             .dialog(KEY)
             .w(w)
-            .pan(pan.0, pan.1)
             .children(|ui| {
                 // ---- 标题行：兼作拖动区 ----
-                let (_, hdr) = ui.row().w_fill().gap(8).children_with_response(|ui| {
+                let _ = ui.row().w_fill().gap(8).children_with_response(|ui| {
                     ui.text("插件设置").text_sm().muted();
                     ui.text("·").text_sm().muted();
                     match sel {
@@ -80,19 +67,6 @@ impl OpenQq {
                         close = true;
                     }
                 });
-                if hdr.hovered() {
-                    ui.set_cursor(cpui::CursorIcon::Grab);
-                }
-                if pressed && hdr.hovered() {
-                    if let Some(p) = ptr {
-                        self.pwin_drag = Some((p, self.pwin_pan));
-                    }
-                }
-                if let (Some((p0, pan0)), Some(p)) = (self.pwin_drag, ptr) {
-                    self.pwin_pan = (pan0.0 + p.0 - p0.0, pan0.1 + p.1 - p0.1);
-                    ui.set_cursor(cpui::CursorIcon::Grabbing);
-                    ui.request_repaint();
-                }
 
                 ui.separator();
                 // ---- 两栏：左插件目录 / 右具体设置 ----
@@ -294,35 +268,7 @@ impl OpenQq {
                             self.status = "再点一次「确认重置」清空这个插件的配置".into();
                         }
                     }
-                    // 右下角把手：三道斜线，鼠标悬停时底下浮一层淡蓝，22×22 都能抓
-                    let (_, grip) = ui
-                        .row()
-                        .p(1)
-                        .rounded_sm()
-                        .hover(|c| c.bg(theme.accent.alpha(0.12)))
-                        .children_with_response(|ui| {
-                            ui.canvas(22.0, 22.0).paint(|p| {
-                                let (gw, gh) = p.size();
-                                let c = p.theme().muted_foreground.alpha(0.55);
-                                for k in 0..3 {
-                                    let o = 4.0 + k as f32 * 4.0;
-                                    p.line((gw - o, gh - 3.0), (gw - 3.0, gh - o), 1.4, c);
-                                }
-                            });
-                        });
-                    if grip.hovered() {
-                        ui.set_cursor(cpui::CursorIcon::ResizeHorizontal);
-                    }
-                    if pressed && grip.hovered() {
-                        if let Some(p) = ptr {
-                            self.pwin_resize = Some((p, self.pwin_w));
-                        }
-                    }
-                    if let (Some((p0, w0)), Some(p)) = (self.pwin_resize, ptr) {
-                        self.pwin_w = (w0 + (p.0 - p0.0)).clamp(560.0, max_w);
-                        ui.set_cursor(cpui::CursorIcon::ResizeHorizontal);
-                        ui.request_repaint();
-                    }
+                    // 弹窗固定尺寸位置，不给拖拽 / 拉伸把手，免得被拖丢
                     if ui.button("关闭").clicked() {
                         close = true;
                     }

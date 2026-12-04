@@ -157,7 +157,7 @@ pub use app::{App, Appearance, Error, Options, Waker, run};
 pub use context::{Context, FrameOutput};
 pub use cpui_render::{
     Color, Covered, Font, FontError, FontKind, FontSet, FontSpec, FontStack, FontWeight,
-    FontWeights, Frame, GenericFamily, Metrics, Rect, Snapshot, Stroke,
+    FontWeights, Frame, GenericFamily, Metrics, Rect, Snapshot, Stroke, Wallpaper, WallpaperFit,
 };
 pub use date::Date;
 pub use file_dialog::{FileDialog, FileDialogKind, FileFilter};

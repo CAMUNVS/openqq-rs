@@ -18,7 +18,21 @@ impl OpenQq {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
             }
         }
-        ui.scroll().fill().p(16).gap(14).children(|ui| {
+        let mut save_whitelist = false;
+        let mut login_qzone = false;
+        // 与人格 / 外观页同一套缓动滚动
+        let (_, page_info) = self.settings_scroll.show_with(
+            ui,
+            ScrollOpts {
+                wheel: None,
+                keys: false,
+                auto: false,
+                gap: 14.0,
+                pad: 16.0,
+                align_end: false,
+                height: None,
+            },
+            |ui| {
             ui.heading("OneBot 连接");
             ui.column().w_fill().gap(8).children(|ui| {
                 ui.text("正向 WebSocket 地址").text_sm().muted();
@@ -123,10 +137,7 @@ impl OpenQq {
             });
             ui.row().gap(8).children(|ui| {
                 if ui.button("保存白名单").clicked() {
-                    self.status = match save_settings(self) {
-                        Ok(()) => "白名单已保存".into(),
-                        Err(e) => e,
-                    };
+                    save_whitelist = true;
                 }
             });
             ui.text(
@@ -157,7 +168,7 @@ impl OpenQq {
             ui.text(state.as_str()).text_sm();
             ui.row().gap(8).children(|ui| {
                 if ui.button("扫码登录空间").primary().clicked() {
-                    self.start_qzone_login();
+                    login_qzone = true;
                 }
                 if ui.button("清除登录态").clicked() {
                     let _ = std::fs::remove_file(util::qzone_cookie_path());
@@ -173,9 +184,20 @@ impl OpenQq {
             ui.heading("其他");
             ui.checkbox(&mut self.auto_scroll, "消息自动滚动到底部（吸底跟随）");
             ui.checkbox(&mut self.verbose, "记录原始收发报文（调试用）");
-            ui.text("滚动操作：滚轮 / PageUp / PageDown / Home / End，或点右下角按钮回到最新。")
+            ui.text("滚轮或触控板上下滚动；内容超出时右侧会出现一条指示。")
                 .text_sm()
                 .muted();
-        });
+            },
+        );
+        self.scroll_thumb(ui, &page_info, 16.0, 4);
+        if login_qzone {
+            self.start_qzone_login();
+        }
+        if save_whitelist {
+            self.status = match save_settings(self) {
+                Ok(()) => "白名单已保存".into(),
+                Err(e) => e,
+            };
+        }
     }
 }

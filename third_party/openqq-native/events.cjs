@@ -379,7 +379,7 @@ function createEventReceiver(session, self, report, current, { memberRetryMs = M
 
   // get_msg: one message from QQ's local records, prepared like a received one but without downloading media
   // (get_image does that on demand) and without expanding merged forwards (their id still works with get_forward_msg).
-  async function fetchMessage(ref) {
+  async function fetchMessage(ref, options = {}) {
     let timer;
     let result;
     try {
@@ -399,7 +399,7 @@ function createEventReceiver(session, self, report, current, { memberRetryMs = M
     // Like forwarded authors, a sender that cannot be resolved keeps the nickname with user_id 0 instead of failing the read.
     try { senderUin = await uin(found.senderUid, found.senderUin); } catch (error) { if (!current()) throw error; }
     const elements = await prepare(found.elements, { peer: { chatType: ref.chatType, peerUid: ref.peerUid }, root: ref.msgId,
-      depth: FORWARD_DEPTH, budget: { left: 0 }, skipDownload: true }, ref.msgId);
+      depth: FORWARD_DEPTH, budget: { left: 0 }, skipDownload: options.skipDownload !== false, inQuote: options.inQuote === true }, ref.msgId);
     return { ...found, senderUin, elements };
   }
 
@@ -448,8 +448,30 @@ function createEventReceiver(session, self, report, current, { memberRetryMs = M
         return resolved ? { ...element, picElement: { ...pic, sourcePath: resolved } } : element;
       }
       if (element.elementType === 7 && element.replyElement) {
+        if (ctx.inQuote) return element;
         const quoted = await quotedMessageId(ctx.peer, element.replyElement);
-        return quoted ? { ...element, replyElement: { ...element.replyElement, openqq: { msgId: quoted } } } : element;
+        if (!quoted) return element;
+        // 把被引用的那条读出来：文本给模型看，图片下到本地路径，问"图里是什么"才有东西可看
+        const openqq = { msgId: quoted };
+        try {
+          const q = await fetchMessage({ chatType: ctx.peer.chatType, peerUid: ctx.peer.peerUid, msgId: quoted }, { skipDownload: false, inQuote: true });
+          if (q) {
+            const texts = [];
+            const pics = [];
+            for (const item of q.elements || []) {
+              if (item.elementType === 1) {
+                const t = String(item.textElement?.content ?? '').trim();
+                if (t) texts.push(t);
+              } else if (item.elementType === 2) {
+                const p = String(item.picElement?.sourcePath ?? '').trim();
+                if (p) pics.push(p);
+              } else if (item.elementType === 6 || item.elementType === 11) texts.push('[表情]');
+            }
+            if (texts.length) openqq.text = texts.join(' ').slice(0, 200);
+            if (pics.length) openqq.images = pics;
+          }
+        } catch { /* 引用取不到就只留 msgId，这条消息本身照常上报 */ }
+        return { ...element, replyElement: { ...element.replyElement, openqq } };
       }
       if ([3, 4, 5].includes(element.elementType)) rememberMedia(element, ctx, msgId);
       const forward = element.multiForwardMsgElement;

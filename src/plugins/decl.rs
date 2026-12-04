@@ -261,6 +261,7 @@ mod tests {
             at_me: false,
             ats: vec![],
             images: vec![],
+            card: String::new(),
             msg_id: "1".into(),
             is_admin: false,
         }
