@@ -30,6 +30,12 @@ packaging/installer/target
 # vendor 里的 crate 各自编译，产物同样不入库
 /vendor/cpui/target
 /vendor/cpui-render/target
+# native 构建产物与靶场临时文件（0.4 起自有注入层）
+/native/bin
+/native/build
+/native/range/*.node
+# 上面 *.txt 会误伤 CMakeLists.txt（它算 .txt），要放行
+!native/CMakeLists.txt
 # 例外：随包分发的说明文档要入库（上面 *.txt 会误伤）
 !packaging/*.txt
 

@@ -1,0 +1,3 @@
+LIBRARY qqbridge-hook
+EXPORTS
+    napi_register_module_v1

@@ -1,6 +1,6 @@
 # OpenQQ-rs 0.4 交接文档：native 独立
 
-> 状态：M1 已完成（2026-12-04，`native-clean` 分支）；M2 未启动  
+> 状态：M1 已完成；M2 进行中（靶场通过，注入器未做）  
 > 最后更新：2026-12-04  
 > 目标版本：0.4  
 > 适用范围：`native-clean` 分支；0.3 主线不受影响
@@ -124,7 +124,7 @@ UI 和插件不再直接判断 `bridge_tx` / `cmd_tx`，由 transport 层决定�
 | 里程碑 | 目标时间 | 交付 | 验收 |
 |---|---|---|---|
 | M1 摘依赖 ✅ | 2026-12 | `native-clean` 分支；`Transport` 抽象；构建/打包移除 `third_party` | `cargo build` / `cargo test` 通过；安装包不含 OpenQQ 源码或二进制；无 native 时能启动并提示 |
-| M2 注入靶场 | 2027-01 上 | 自有 launcher + bootstrap + CMake；Electron/N-API 测试靶 | 能加载 DLL、拿到 N-API env、完成 hello/ready 往返；失败有 stage 日志 |
+| M2 注入靶场 🟡 | 2027-01 上 | 自有 launcher + bootstrap + CMake；Electron/N-API 测试靶 | 能加载 DLL、拿到 N-API env、完成 hello/ready 往返；失败有 stage 日志 |
 | M3 QQ 文本闭环 | 2027-01 下 | 自有 `hook.js`；QQ 测试号 | `session_ready`、收消息、发文本；连续 100 条无崩溃；断线可恢复 |
 | M4 动作 parity | 2027-02–03 | 图片、@、撤回、禁言、踢人、群/好友列表、合并转发；空间动作搬 Rust | 功能对照表全过；未支持动作有明确降级提示 |
 | M5 发布 | 2027-04 | 源码构建进 CI；AGPL 源码包；安装包；0.4 Release | 干净机器可重建 native；安装/卸载通过；7 天 soak 通过 |
@@ -160,6 +160,22 @@ UI 和插件不再直接判断 `bridge_tx` / `cmd_tx`，由 transport 层决定�
 - `cargo build --release` 通过；`cargo test --release` 93 passed（新增 `transport` 3 个单测）。
 - 无 native 时 release exe 正常启动（settings 页启动后存活，窗口句柄有效）；点「挂接 QQ」走 `native_paths()` 错误分支，状态栏说明缺 native。
 - `0.4.0-alpha` 包跑通 `packaging/build-release.ps1`，上游文件硬门未命中。
+
+### 5.2 M2 靶场记录（2026-12-04）
+
+结论：**env 捕获这一关过了**——宿主是 Electron，DLL 用 `process.dlopen` 加载。**真注入（launcher）还没做**，所以 M2 只能算半程。
+
+- 新增 `native/`：`CMakeLists.txt` + `build.ps1` + `bootstrap/bootstrap.cpp` + `hook/hook.js` + `range/`（Electron 靶场）。
+- `qqbridge-hook.dll` 145 KB，`/MT` 静态运行库；**不链 `node.lib`、不用 `node_api.h`**，`napi_*` 按符号名从宿主模块动态解析（先主模块，再扫已加载模块）。好处是构建机不需要 Node 头文件，同一份 DLL 能进任意宿主。
+- 靶场实测（`native/range`，退出码 0）：`stage=env`（打印 env 指针）→ `stage=api` → `stage=hook` → `stage=hook_started` → `stage=hook_connected` → `hello ok` → `session_ready ok` → `stage=action`（这行是 JS 调 `native.stage()` 打出来的，证明回调通）→ `action_result ok`。
+- 工具链：CMake 4.4.4、MSVC 14.44 + Windows SDK 10.0.26100、Electron 33.4.11（只装在 `native/range/node_modules`，不进包）。CMake 被 winget 装进 `Packages` 目录、PATH 没生效，`build.ps1` 按候选路径找。
+- 两个坑：源码 UTF-8 无 BOM 时 MSVC 按 GBK 读中文字符串会 C2001，必须加 `/utf-8`；`DllMain` 里不能开文件（loader lock），加载日志只走 `OutputDebugString`。
+
+M2 剩余（注入器，估计半天到一天）：
+
+- `launcher/`：找 QQ、校验 `versions/config.json`、`CreateRemoteThread` 注入、把 `pipe`/`token` 交给 hook、收尸并等 30 秒握手。
+- 失败要能分 `spawn` / `inject` / `handshake` 三个 stage——否则 M3 的失败原因会全糊在一起。
+- 做完这条，Rust 侧「挂接 QQ」才真正能连上；在那之前仍只会报缺 native。
 
 ## 6. 技术约束与实现要点
 

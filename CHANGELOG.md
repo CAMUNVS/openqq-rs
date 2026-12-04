@@ -19,6 +19,12 @@
 - 新增 `docs/qqbridge-protocol.md`：v1 帧格式、握手、错误 `stage`、能力表与待定项
 - `HANDOVER-0.4.md` 增加 §5.1 M1 落地记录（含与原方案的四处偏差）
 
+### native 靶场（M2 前半段）
+- 新增 `native/`：CMake + `bootstrap/bootstrap.cpp`（N-API env 捕获、拉起 hook.js）+ `hook/hook.js`（管道协议骨架）
+- `qqbridge-hook.dll` 不链 `node.lib`、不用 `node_api.h`：`napi_*` 按符号名从宿主动态解析，构建机不需要 Node 头文件
+- 新增 `native/range`：Electron 33 靶场，验「env 捕获 → 加载 hook.js → JS 回调 C++ → hello/session_ready/action_result 回环」
+- 注入器 `launcher/` 未实现，Rust 侧「挂接 QQ」仍会提示缺 native
+
 ## 0.2.4.1 — 2026-12-04（测试版）
 
 工作台四件套的可试用版本：信息台、日志 / 进程监控、全局启动器、字幕 / 波形编辑器。界面按 1171×804 窗口重新对了一遍边距和对齐，先交给测试者跑，问题继续在 0.2.x 修，稳定后再进 0.3。

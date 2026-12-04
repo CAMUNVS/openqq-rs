@@ -1,0 +1,13 @@
+{
+  "name": "qqbridge-range",
+  "private": true,
+  "version": "0.0.1",
+  "description": "qqbridge M2 靶场：Electron 主进程加载 qqbridge-hook.dll，验证 N-API env 捕获与 hello/ready 回环",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^33.0.0"
+  }
+}
