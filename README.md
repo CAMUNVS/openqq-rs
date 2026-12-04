@@ -2,7 +2,7 @@
   <img src="assets/icon.svg" width="96" height="96" alt="OpenQQ-rs" />
 </p>
 
-# OpenQQ-rs
+<h1 align="center">OpenQQ-rs</h1>
 
 > **非官方重写（unofficial rewrite）**
 >
