@@ -234,14 +234,48 @@ static QZ_LIST: ListSpec = ListSpec {
     keep: 0,
 };
 
-static QP_CMDS: &[Cmd] = &[Cmd {
-    name: "发动态",
-    aliases: &["发说说", "说说", "qzone"],
-    usage: "/发动态 <内容>",
-    desc: "把内容发到 QQ 空间说说",
-    admin_only: true,
-    cooldown: 60,
-}];
+static QP_CMDS: &[Cmd] = &[
+    Cmd {
+        name: "发动态",
+        aliases: &["发说说", "说说", "qzone"],
+        usage: "/发动态 <内容>",
+        desc: "把内容发到 QQ 空间说说",
+        admin_only: true,
+        cooldown: 60,
+    },
+    Cmd {
+        name: "删动态",
+        aliases: &["删说说", "delqzone"],
+        usage: "/删动态 [tid]（不带 tid 就删最新一条）",
+        desc: "删掉空间里自己的一条说说",
+        admin_only: true,
+        cooldown: 10,
+    },
+    Cmd {
+        name: "说说评论",
+        aliases: &["评论说说", "qzcomment"],
+        usage: "/说说评论 [tid] <内容>",
+        desc: "在自己的一条说说下面评论",
+        admin_only: true,
+        cooldown: 10,
+    },
+    Cmd {
+        name: "说说转发",
+        aliases: &["转发说说", "qzforward"],
+        usage: "/说说转发 [tid] [附言]",
+        desc: "转发自己的一条说说",
+        admin_only: true,
+        cooldown: 10,
+    },
+];
+
+/// "123456 正文" 拆成 (tid, 正文)；第一个词不是纯数字就都当正文。
+fn split_tid(body: &str) -> (&str, &str) {
+    match body.split_once(char::is_whitespace) {
+        Some((first, rest)) if !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()) => (first, rest),
+        _ => ("", body),
+    }
+}
 
 impl Plugin for QzonePost {
     fn id(&self) -> &'static str {
@@ -251,10 +285,10 @@ impl Plugin for QzonePost {
         "空间说说"
     }
     fn version(&self) -> &'static str {
-        "0.2.0"
+        "0.2.1"
     }
     fn desc(&self) -> &'static str {
-        "让机器人替你在 QQ 空间发一条说说（纯文字，可定时）"
+        "让机器人替你在 QQ 空间发/删/评论/转发说说（纯文字，可定时）"
     }
     fn mark(&self) -> &'static str {
         "空"
@@ -268,22 +302,52 @@ impl Plugin for QzonePost {
     fn commands(&self) -> &'static [Cmd] {
         QP_CMDS
     }
-    fn on_command(&mut self, ctx: &MsgCtx, _cmd: &str, args: &str, _view: &HostView) -> Vec<Out> {
+    fn on_command(&mut self, ctx: &MsgCtx, cmd: &str, args: &str, _view: &HostView) -> Vec<Out> {
         if ctx.mine && !self.cfg.b("allow_self") {
             return vec![];
         }
         let body = args.trim();
-        if body.is_empty() {
-            return vec![Out::text("要发什么？用法：/发动态 今天天气不错")];
+        match cmd {
+            "删动态" | "删说说" | "delqzone" => {
+                if !body.is_empty() && !body.chars().all(|c| c.is_ascii_digit()) {
+                    return vec![Out::text("tid 只能是数字。用法：/删动态 [tid]，不带就删最新一条")];
+                }
+                vec![Out::Action {
+                    request: json!({"action": "qzone_delete", "params": {"tid": body}}),
+                    reply: Some((ctx.mtype, ctx.id, "删说说".into())),
+                }]
+            }
+            "说说评论" | "评论说说" | "qzcomment" => {
+                let (tid, content) = split_tid(body);
+                if content.trim().is_empty() {
+                    return vec![Out::text("要评论什么？用法：/说说评论 [tid] 内容")];
+                }
+                vec![Out::Action {
+                    request: json!({"action": "qzone_comment", "params": {"tid": tid, "content": content.trim()}}),
+                    reply: Some((ctx.mtype, ctx.id, "评论说说".into())),
+                }]
+            }
+            "说说转发" | "转发说说" | "qzforward" => {
+                let (tid, content) = split_tid(body);
+                vec![Out::Action {
+                    request: json!({"action": "qzone_forward", "params": {"tid": tid, "content": content.trim()}}),
+                    reply: Some((ctx.mtype, ctx.id, "转发说说".into())),
+                }]
+            }
+            _ => {
+                if body.is_empty() {
+                    return vec![Out::text("要发什么？用法：/发动态 今天天气不错")];
+                }
+                let content = format!("{}{}{}", self.cfg.s("prefix"), body, self.cfg.s("suffix"));
+                if content.chars().count() > 1000 {
+                    return vec![Out::text("太长了，说说正文超过 1000 字发不出去")];
+                }
+                vec![Out::Action {
+                    request: json!({"action": "qzone_publish", "params": {"content": content}}),
+                    reply: Some((ctx.mtype, ctx.id, "发说说".into())),
+                }]
+            }
         }
-        let content = format!("{}{}{}", self.cfg.s("prefix"), body, self.cfg.s("suffix"));
-        if content.chars().count() > 1000 {
-            return vec![Out::text("太长了，说说正文超过 1000 字发不出去")];
-        }
-        vec![Out::Action {
-            request: json!({"action": "qzone_publish", "params": {"content": content}}),
-            reply: Some((ctx.mtype, ctx.id, "发说说".into())),
-        }]
     }
     fn on_tick(&mut self) -> Vec<(i64, Out)> {
         let (today, hour, minute) = beijing_now_hm();
@@ -332,6 +396,9 @@ impl Plugin for QzonePost {
         &mut self.cfg
     }
     fn extra_ui(&mut self, ui: &mut Ui<'_>) {
+        ui.text("除了发说说，还能 /删动态、/说说评论、/说说转发；不带 tid 就作用于最新一条。")
+            .text_sm()
+            .muted();
         ui.text("到点自动发到 QQ 空间，同一分钟只发一次（重启也不会重发）。")
             .text_sm()
             .muted();
@@ -425,6 +492,7 @@ mod tests {
             at_me: false,
             ats: vec![],
             images: vec![],
+            card: String::new(),
             msg_id: "1".into(),
             is_admin: true,
         }

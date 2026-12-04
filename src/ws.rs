@@ -44,6 +44,8 @@ pub enum UiEvent {
         ats: Vec<i64>,
         /// 消息里的图片（本地路径或 URL）
         images: Vec<String>,
+        /// 合并转发卡片的原始 ARK JSON（非卡片消息为空串）
+        card: String,
     },
     /// 会话名单（群列表 / 好友列表回包）：id → 名称
     Names {
@@ -334,6 +336,8 @@ fn forward(tx: &Notifier, raw: &str) {
             msg_id,
             ats,
             images,
+            // WS 通道没有原始 ARK 数据，卡片只能靠 QQ 桥接拿到
+            card: String::new(),
         });
     } else if v.get("status").is_some() {
         // API 回包：群 / 好友名单转成 Names，其余记入事件流

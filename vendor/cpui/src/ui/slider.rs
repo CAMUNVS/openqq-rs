@@ -238,6 +238,24 @@ impl<N: Num> Widget for Slider<'_, N> {
             value = value_at(x, before.last_rect, (lo, hi), step);
         }
         let t = fraction_of(value, lo, hi);
+        // 移动动效：欠阻尼弹簧，跳值时会轻轻冲过头再回弹；拖动时换成更硬的参数紧跟指针。
+        // 用真实时间积分，帧率高低速度一致。
+        let dragging = before.pressed;
+        let (shown_t, moving) = ui.local_mut(
+            ("slider-spring", id),
+            || (t, 0.0f32, std::time::Instant::now()),
+            |s| {
+                let now = std::time::Instant::now();
+                let dt = (now - s.2).as_secs_f32().clamp(0.0, 0.05);
+                s.2 = now;
+                let (k, c) = if dragging { (1800.0, 92.0) } else { (520.0, 32.0) };
+                let moving = spring_step(&mut s.0, &mut s.1, t, k, c, dt);
+                (s.0, moving)
+            },
+        );
+        if moving {
+            ui.request_repaint();
+        }
         let hover = before.hovered || before.pressed;
         let mut response = ui.canvas(width, THUMB).paint(|p| {
             let (w, h) = p.size();
@@ -248,7 +266,8 @@ impl<N: Num> Widget for Slider<'_, N> {
                 theme.accent
             };
             let y = (h - TRACK) / 2.0;
-            let x = t * (w - THUMB) + THUMB / 2.0;
+            // 弹簧会略微冲过头，画的时候夹回轨道内，避免跑到两端外面
+            let x = shown_t.clamp(0.0, 1.0) * (w - THUMB) + THUMB / 2.0;
             p.rounded(Rect::new(0.0, y, w, TRACK), TRACK / 2.0, theme.muted);
             p.rounded(Rect::new(0.0, y, x, TRACK), TRACK / 2.0, accent);
             thumb(p, x, accent, ring, hover);
@@ -555,4 +574,44 @@ fn thumb(p: &mut Painter<'_>, x: f32, accent: Color, ring: f32, hover: bool) {
         THUMB - 2.0 * inner,
     );
     p.rounded(core, core.w / 2.0, theme.surface);
+}
+
+/// 一步弹簧积分：半隐式欧拉 + 两个子步，大步长下也稳。返回是否还在动。
+fn spring_step(x: &mut f32, v: &mut f32, target: f32, k: f32, c: f32, dt: f32) -> bool {
+    let h = dt / 2.0;
+    for _ in 0..2 {
+        let a = (target - *x) * k - *v * c;
+        *v += a * h;
+        *x += *v * h;
+    }
+    let settled = (target - *x).abs() < 0.0004 && v.abs() < 0.004;
+    if settled {
+        *x = target;
+        *v = 0.0;
+    }
+    !settled
+}
+
+#[cfg(test)]
+mod tests {
+    use super::spring_step;
+
+    /// 跳值时会冲过目标再回弹（不是单调逼近），最后稳稳落住。
+    #[test]
+    fn spring_overshoots_then_settles() {
+        let (mut x, mut v) = (0.0f32, 0.0f32);
+        let mut peak = 0.0f32;
+        let mut frames = 0;
+        loop {
+            let moving = spring_step(&mut x, &mut v, 1.0, 520.0, 32.0, 1.0 / 60.0);
+            peak = peak.max(x);
+            frames += 1;
+            if !moving || frames > 300 {
+                break;
+            }
+        }
+        assert!(peak > 1.01, "应当有可见回弹，peak={peak}");
+        assert!(peak < 1.12, "回弹别太夸张，peak={peak}");
+        assert!((x - 1.0).abs() < 1e-3, "最终要落在目标上，x={x}");
+    }
 }

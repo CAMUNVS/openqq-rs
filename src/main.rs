@@ -9,8 +9,10 @@
 pub(crate) mod bridge;
 pub(crate) mod imgtool;
 pub(crate) mod llm;
+pub(crate) mod look;
 pub(crate) mod plugins;
 pub(crate) mod scroll;
+pub(crate) mod store;
 pub(crate) mod util;
 pub(crate) mod ws;
 pub(crate) mod ui;
@@ -60,6 +62,7 @@ pub(crate) enum Page {
     Events,
     Plugins,
     Persona,
+    Look,
     Connections,
     Settings,
 }
@@ -71,7 +74,8 @@ impl Page {
             Page::Messages => Page::Events,
             Page::Events => Page::Plugins,
             Page::Plugins => Page::Persona,
-            Page::Persona => Page::Connections,
+            Page::Persona => Page::Look,
+            Page::Look => Page::Connections,
             Page::Connections => Page::Settings,
             Page::Settings => Page::Messages,
         }
@@ -207,6 +211,13 @@ pub(crate) fn load_settings(app: &mut OpenQq) -> Result<(), String> {
     }
     app.test_uids_text = id_list_text(v.get("test_uids"));
     app.test_groups_text = id_list_text(v.get("test_groups"));
+    // 个性化：整个 look 对象，缺字段按默认补（老配置文件也能读）
+    if let Some(o) = v.get("look") {
+        match serde_json::from_value::<look::Look>(o.clone()) {
+            Ok(l) => app.look = l,
+            Err(e) => app.status = format!("外观配置有误（已用默认）：{e}"),
+        }
+    }
     Ok(())
 }
 
@@ -241,6 +252,7 @@ pub(crate) fn save_settings(app: &OpenQq) -> Result<(), String> {
         "test_only": app.test_only,
         "test_uids": parse_admins(&app.test_uids_text),
         "test_groups": parse_admins(&app.test_groups_text),
+        "look": app.look,
     });
     let text = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?;
     // 后台原子写盘：写 tmp 再 rename，快速连存不撕裂、中途崩溃不丢旧配置
@@ -265,6 +277,14 @@ pub(crate) fn mask_key(key: &str) -> String {
 pub(crate) fn ease_out(t: f32) -> f32 {
     let u = 1.0 - t.clamp(0.0, 1.0);
     1.0 - u * u * u
+}
+
+/// easeOutBack：冲过终点一点点再落回，带一点回弹，进场更灵动（幅度小，不晃眼）。
+pub(crate) fn ease_back(t: f32) -> f32 {
+    const C1: f32 = 1.4;
+    const C3: f32 = C1 + 1.0;
+    let u = t.clamp(0.0, 1.0) - 1.0;
+    1.0 + C3 * u * u * u + C1 * u * u
 }
 
 /// 出现动效时长（秒）：新元素在这段时间内滑入 / 淡入到位。
@@ -565,8 +585,7 @@ pub(crate) struct CmdEdit {
 }
 
 #[derive(Default)]
-pub(crate) struct OpenQq {
-    page: Page,
+pub(crate) struct OpenQq {    page: Page,
     /// 帧计数：驱动自绘动效（滑入 / 淡入 / 页面切换过渡）
     frame: u64,
     /// 帧率探针（OPENQQ_FPS=1 时开启）
@@ -620,6 +639,8 @@ pub(crate) struct OpenQq {
     job_rx: Option<Receiver<JobResult>>,
     /// 插件定时心跳（订阅推送之类），约 5 秒一次
     last_tick: Option<std::time::Instant>,
+    /// 后台脉搏：不管连没连上都跳，给输入源抓取用
+    last_beat: Option<std::time::Instant>,
     /// 已经起了"每 3 秒唤醒一帧"的心跳线程
     tick_waker_started: bool,
     // 插件权限：管理员 QQ 列表（本机账号天然算管理员）
@@ -640,14 +661,8 @@ pub(crate) struct OpenQq {
     scope_text: String,
     /// 插件设置弹窗是否打开（实际显隐由 cpui 的 dialog 状态机接管，关掉后会自己淡出）
     pwin_open: bool,
-    /// 弹窗宽度，可拖右下角把手调整
+    /// 弹窗宽度（固定居中显示，不提供拖动 / 拉伸）
     pwin_w: f32,
-    /// 弹窗相对窗口中心的偏移，可拖标题栏移动
-    pwin_pan: (f32, f32),
-    /// 拖动中的起点：(按下时的指针, 按下时的偏移)
-    pwin_drag: Option<((f32, f32), (f32, f32))>,
-    /// 拉伸中的起点：(按下时的指针, 按下时的宽度)
-    pwin_resize: Option<((f32, f32), f32)>,
     /// 弹窗里的「作用域」表单是否展开（默认收起，省高度）
     pwin_scope_open: bool,
     /// 弹窗左栏的插件搜索词
@@ -671,12 +686,19 @@ pub(crate) struct OpenQq {
     ev_scroll: ChatScroll,
     /// 人格页整页滚动（自绘，支持与提示词输入框滚动衔接）
     persona_scroll: ChatScroll,
+    /// 外观页整页滚动（与人格页同一套缓动，手感统一）
+    look_scroll: ChatScroll,
+    /// 设置页整页滚动
+    settings_scroll: ChatScroll,
+    /// 插件页整页滚动
+    plugins_scroll: ChatScroll,
     /// 人格提示词输入框独立滚动视口
     prompt_scroll: ChatScroll,
     /// 上一帧提示词视口测量（用于滚轮在输入框/整页之间的衔接）
     prompt_info: Option<ScrollInfo>,
-    /// 滚动条指示开始显示的帧（淡入用），每个滚动区一个槽位
-    thumb_since: [Option<std::time::Instant>; 3],
+    /// 滚动条指示开始显示的帧（淡入用），每个滚动区一个槽位：
+    /// 0 消息 / 1 事件 / 2 人格 / 3 外观 / 4 设置 / 5 插件
+    thumb_since: [Option<std::time::Instant>; 6],
     /// 「回到底部」按钮开始显示的时刻（滑入 + 淡入用）
     jump_since: Option<std::time::Instant>,
     /// 「添加预设」表单的展开 / 收起进度（0 闭合，1 完全展开）
@@ -708,6 +730,18 @@ pub(crate) struct OpenQq {
     show_add_preset: bool,
     new_preset_name: String,
     new_preset_prompt: String,
+    // 个性化（0.2.4）：主题色 / 明暗 / 圆角字号 / 背景图，存在 settings.json 的 look 段
+    look: look::Look,
+    /// 当前壁纸（None = 纯色背景）。只有参数变了才重建
+    look_wall: Option<std::sync::Arc<cpui::Wallpaper>>,
+    /// 背景图解码 / 模糊缓存：拖模糊、强度滑块时不重复读盘、不重复糊整张图
+    look_cache: look::WallCache,
+    /// 壁纸参数的指纹，用来判断要不要重新解码
+    look_wall_key: String,
+    /// 上次改外观的时间：停手 600ms 再落盘，拖滑块别把磁盘写爆
+    look_dirty_at: Option<std::time::Instant>,
+    /// 背景图加载失败的原因（显示在外观页）
+    look_error: String,
 }
 
 impl OpenQq {
@@ -730,8 +764,41 @@ impl OpenQq {
         }
     }
 
-    pub(crate) fn mock() -> Self {
-        OpenQq {
+    /// 外观改了：标脏（停手 600ms 后落盘）。
+    /// 壁纸要不要重建交给 apply_look 的指纹判断 —— 这里别再清 key，
+    /// 否则拖圆角、字号这种跟背景无关的滑块也会每帧重糊一遍背景图。
+    pub(crate) fn look_changed(&mut self) {
+        self.look_dirty_at = Some(std::time::Instant::now());
+    }
+
+    /// 每帧把外观配置落到主题和壁纸上。参数没变时几乎零开销。
+    fn apply_look(&mut self, ui: &mut Ui<'_>) {
+        let key = self.look.wall_key();
+        if key != self.look_wall_key {
+            match look::build_wallpaper_cached(&self.look, &mut self.look_cache) {
+                Ok(w) => {
+                    self.look_error.clear();
+                    self.look_wall = w;
+                }
+                Err(e) => {
+                    self.look_error = e;
+                    self.look_wall = None;
+                }
+            }
+            self.look_wall_key = key;
+        }
+        ui.set_theme(self.look.theme());
+        ui.set_wallpaper(self.look_wall.clone());
+        // 拖滑块会连改很多次，攒到停手再写盘
+        if let Some(t) = self.look_dirty_at
+            && t.elapsed().as_millis() >= 600
+        {
+            self.look_dirty_at = None;
+            let _ = save_settings(self);
+        }
+    }
+
+    pub(crate) fn mock() -> Self {        OpenQq {
             ws_url: "ws://127.0.0.1:8080".into(),
             qq_root: r"C:\Program Files\Tencent\QQNT".into(),
             qq_detect: None,
@@ -786,7 +853,7 @@ impl OpenQq {
                     }
                     self.status = s;
                 }
-                UiEvent::Message { time, from, text, mtype, id, uid, self_id, msg_id, ats, images } => {
+                UiEvent::Message { time, from, text, mtype, id, uid, self_id, msg_id, ats, images, card } => {
                     let mt: &'static str = if mtype == "group" { "group" } else { "private" };
                     self.last_target = Some((mt, id));
                     self.touch_session(mt, id);
@@ -822,7 +889,8 @@ impl OpenQq {
                             mine: is_self,
                             at_me,
                             ats,
-                            images,
+                            images: images.clone(),
+                            card: card.clone(),
                             msg_id,
                             is_admin,
                         },
@@ -831,7 +899,7 @@ impl OpenQq {
                     self.dispatch_outs(mt, id, outs, "插件");
                     // 别人说的话交给大模型，按人格提示词回一句；命令不接话
                     if !is_self && plugins::parse_command(&text).is_none() {
-                        self.maybe_llm_reply(mt, id, &text, at_me);
+                        self.maybe_llm_reply(mt, id, &text, at_me, &images);
                     }
                 }
                 UiEvent::Names { mtype, entries } => {
@@ -956,6 +1024,12 @@ impl OpenQq {
                 }
             }
         }
+        // 后台脉搏：不管有没有连上 QQ 都跳。输入源（RSS 之类）要一直抓，
+        // 抓到的东西先落库，等连上了再由 tick 推出去。
+        if self.last_beat.map(|t| t.elapsed().as_secs() >= 5).unwrap_or(true) {
+            self.last_beat = Some(std::time::Instant::now());
+            self.host.heartbeat();
+        }
         // 插件定时心跳：订阅推送之类（约 5 秒一次，具体间隔由插件自己控制）
         // 没挂接 QQ、也没有 OneBot 通道时先不跑：插件会把"今天已经自动签到"记下来，
         // 在没连上的空窗里跑一次，等于白白用掉当天的机会。
@@ -990,7 +1064,7 @@ impl OpenQq {
         wake_name && !persona_name.trim().is_empty() && text.contains(persona_name)
     }
 
-    pub(crate) fn maybe_llm_reply(&mut self, mtype: &'static str, id: i64, user_text: &str, at_me: bool) {
+    pub(crate) fn maybe_llm_reply(&mut self, mtype: &'static str, id: i64, user_text: &str, at_me: bool, images: &[String]) {
         if self.llm_key.trim().is_empty() || user_text.trim().is_empty() {
             return;
         }
@@ -1030,6 +1104,7 @@ impl OpenQq {
             user_text.to_string(),
             self.persona_name.clone(),
             history,
+            images.to_vec(),
         );
     }
 
@@ -1127,11 +1202,6 @@ impl OpenQq {
                         }
                     });
                 }
-                Out::To { mtype: mt2, id: id2, segs } => {
-                    // 转发到别的会话：登记会话后按普通消息再走一遍分发
-                    self.touch_session(mt2, id2);
-                    self.dispatch_outs(mt2, id2, vec![Out::Msg(segs)], from);
-                }
             }
         }
     }
@@ -1148,7 +1218,7 @@ impl OpenQq {
 
     /// 发一次大模型调用（人格接话 / 插件翻译等共用）。with_history 版才带上下文。
     pub(crate) fn llm_call(&mut self, mtype: &'static str, id: i64, system: String, user: String, label: String) {
-        self.llm_call_hist(mtype, id, system, user, label, Vec::new());
+        self.llm_call_hist(mtype, id, system, user, label, Vec::new(), Vec::new());
     }
 
     /// 带历史轮次的调用：只在人格接话路径用，插件（翻译等）走空历史。
@@ -1160,6 +1230,7 @@ impl OpenQq {
         user: String,
         label: String,
         history: Vec<(bool, String)>,
+        images: Vec<String>,
     ) {
         let Some(waker) = self.waker.clone() else {
             return;
@@ -1196,6 +1267,7 @@ impl OpenQq {
                 system,
                 history,
                 user,
+                images,
                 label,
                 mtype,
                 id,
@@ -1280,6 +1352,46 @@ impl OpenQq {
         false
     }
 
+    /// 段数组 → bridge 的 `send_msg` 请求。图片描述符生成失败会进事件流并降级成文本。
+    pub(crate) fn send_request(&mut self, mtype: &'static str, id: i64, segs: &OutMsg) -> serde_json::Value {
+        let mut errors: Vec<String> = Vec::new();
+        let mut arr = Vec::with_capacity(segs.len());
+        for s in segs {
+            match s {
+                Segment::Text(t) => {
+                    arr.push(serde_json::json!({"type": "text", "data": {"text": t}}));
+                }
+                Segment::At(q) => {
+                    let qq = if *q == -1 { "all".to_string() } else { q.to_string() };
+                    arr.push(serde_json::json!({"type": "at", "data": {"qq": qq}}));
+                }
+                Segment::Image(p) => match imgtool::media_desc(p) {
+                    Ok(desc) => {
+                        arr.push(serde_json::json!({"type": "image", "data": {"openqq_media": desc}}));
+                    }
+                    Err(e) => {
+                        errors.push(format!("图片发送失败: {e}"));
+                        arr.push(serde_json::json!({"type": "text", "data": {"text": "[图片发送失败]"}}));
+                    }
+                },
+            }
+        }
+        for e in errors {
+            self.push_event(Event {
+                time: "--:--:--".into(),
+                kind: "plugin.error".into(),
+                detail: e,
+                born: std::time::Instant::now(),
+            });
+        }
+        let params = if mtype == "group" {
+            serde_json::json!({"message_type": "group", "group_id": id, "message": arr})
+        } else {
+            serde_json::json!({"message_type": "private", "user_id": id, "message": arr})
+        };
+        serde_json::json!({"action": "send_msg", "params": params})
+    }
+
     /// 消息段发送：桥接走段数组（图片带 openqq_media 描述符），WS 走 CQ 码字符串。
     pub(crate) fn enqueue_segs(&mut self, mtype: &'static str, id: i64, segs: &OutMsg) -> bool {
         if segs.is_empty() {
@@ -1299,43 +1411,7 @@ impl OpenQq {
             return false;
         }
         if self.bridge_tx.is_some() {
-            // 先编段数组（图片描述符可能失败，错误攒着稍后进事件流）
-            let mut errors: Vec<String> = Vec::new();
-            let mut arr = Vec::with_capacity(segs.len());
-            for s in segs {
-                match s {
-                    Segment::Text(t) => {
-                        arr.push(serde_json::json!({"type": "text", "data": {"text": t}}));
-                    }
-                    Segment::At(q) => {
-                        let qq = if *q == -1 { "all".to_string() } else { q.to_string() };
-                        arr.push(serde_json::json!({"type": "at", "data": {"qq": qq}}));
-                    }
-                    Segment::Image(p) => match imgtool::media_desc(p) {
-                        Ok(desc) => {
-                            arr.push(serde_json::json!({"type": "image", "data": {"openqq_media": desc}}));
-                        }
-                        Err(e) => {
-                            errors.push(format!("图片发送失败: {e}"));
-                            arr.push(serde_json::json!({"type": "text", "data": {"text": "[图片发送失败]"}}));
-                        }
-                    },
-                }
-            }
-            for e in errors {
-                self.push_event(Event {
-                    time: "--:--:--".into(),
-                    kind: "plugin.error".into(),
-                    detail: e,
-                    born: std::time::Instant::now(),
-                });
-            }
-            let params = if mtype == "group" {
-                serde_json::json!({"message_type": "group", "group_id": id, "message": arr})
-            } else {
-                serde_json::json!({"message_type": "private", "user_id": id, "message": arr})
-            };
-            let request = serde_json::json!({"action": "send_msg", "params": params});
+            let request = self.send_request(mtype, id, segs);
             if let Some(tx) = &self.bridge_tx {
                 let _ = tx.send(BridgeCmd::Action { request, reply: None });
             }
@@ -1395,6 +1471,8 @@ impl App for OpenQq {
         // 帧计数：自绘动效（滑入 / 淡入 / 切页过渡）的时间轴
         self.frame = self.frame.wrapping_add(1);
         self.fps.tick();
+        // 外观（主题色 / 背景）先落地，本帧的控件就按新主题画
+        self.apply_look(ui);
         // 自测用：OPENQQ_DEMO_CYCLE=1 时每 700ms 自动翻一页，
         // 让过渡动画连续跑，方便不用鼠标也能量帧率（自动化测帧只认这个）。
         if std::env::var_os("OPENQQ_DEMO_CYCLE").is_some() {
@@ -1437,12 +1515,14 @@ impl App for OpenQq {
         self.drain();
         ui.row().fill().children(|ui| {
             // 侧边栏
-            ui.column().w(200).h_fill().p(8).gap(2).children(|ui| {
+            let side_bg = ui.theme().background.alpha(if self.look.has_wall() { 0.55 } else { 1.0 });
+            ui.column().w(200).h_fill().p(8).gap(2).bg(side_bg).children(|ui| {
                 ui.sidebar_label("OpenQQ-rs");
                 ui.sidebar_item(&mut self.page, Page::Messages, "消息").icon(IconName::MessageSquare);
                 ui.sidebar_item(&mut self.page, Page::Events, "事件流").icon(IconName::Zap);
                 ui.sidebar_item(&mut self.page, Page::Plugins, "插件").icon(IconName::Braces);
                 ui.sidebar_item(&mut self.page, Page::Persona, "人格").icon(IconName::User);
+                ui.sidebar_item(&mut self.page, Page::Look, "外观").icon(IconName::Palette);
                 ui.sidebar_item(&mut self.page, Page::Connections, "连接").icon(IconName::Link);
                 ui.sidebar_item(&mut self.page, Page::Settings, "设置").icon(IconName::Settings);
                 ui.spacer();
@@ -1456,6 +1536,7 @@ impl App for OpenQq {
                         Page::Events => "事件流",
                         Page::Plugins => "插件",
                         Page::Persona => "人格",
+                        Page::Look => "外观",
                         Page::Connections => "连接",
                         Page::Settings => "设置",
                     };
@@ -1474,11 +1555,12 @@ impl App for OpenQq {
                 }
                 let pt = self
                     .page_born
-                    .map_or(1.0, |t| appear_t(t, APPEAR_SEC * 1.3));
+                    .map_or(1.0, |t| appear_t(t, APPEAR_SEC));
                 if pt < 1.0 {
                     ui.request_repaint();
                 }
-                let pdy = (1.0 - ease_out(pt)) * 14.0;
+                // 轻微回弹的上浮：比纯 cubic 多一点"落定"的手感
+                let pdy = (1.0 - ease_back(pt)) * 18.0;
                 let page = self.page;
                 ui.column().fill().offset(0.0, pdy).children(|ui| {
                     match page {
@@ -1486,6 +1568,7 @@ impl App for OpenQq {
                         Page::Events => self.events_page(ui),
                         Page::Plugins => self.plugins_page(ui),
                         Page::Persona => self.persona_page(ui),
+                        Page::Look => self.look_page(ui),
                         Page::Connections => self.connections_page(ui),
                         Page::Settings => self.settings_page(ui),
                     }
@@ -1594,6 +1677,7 @@ impl App for OpenQq {
                                             at_me: false,
                                             ats: vec![],
                                             images: vec![],
+                                            card: String::new(),
                                             msg_id: String::new(),
                                             is_admin: true,
                                         },
@@ -1713,6 +1797,7 @@ fn main() -> Result<(), cpui::Error> {
         Ok("events") => app.page = Page::Events,
         Ok("plugins") => app.page = Page::Plugins,
         Ok("persona") => app.page = Page::Persona,
+        Ok("look") => app.page = Page::Look,
         Ok("connections") => app.page = Page::Connections,
         Ok("settings") => app.page = Page::Settings,
         _ => {}

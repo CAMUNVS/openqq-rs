@@ -53,7 +53,19 @@ impl OpenQq {
         let mut goto = None;
         let sel_now = self.plugin_sel;
 
-        ui.scroll().fill().p(16).gap(12).children(|ui| {
+        // 与人格 / 外观页同一套缓动滚动
+        let (_, page_info) = self.plugins_scroll.show_with(
+            ui,
+            ScrollOpts {
+                wheel: None,
+                keys: false,
+                auto: false,
+                gap: 12.0,
+                pad: 16.0,
+                align_end: false,
+                height: None,
+            },
+            |ui| {
             // 滑动舞台：只露一屏，两页并排一起平移，滑出部分裁掉。
             // 宽度必须按窗口算死：用 available_width 会读到上一帧（两页撑宽后越滑越多）。
             let stage_w = (ui.window_size().0 - 200.0 - 40.0).max(320.0);
@@ -223,7 +235,9 @@ impl OpenQq {
                 }
                 ui.spacer();
             });
-        });
+            },
+        );
+        self.scroll_thumb(ui, &page_info, 16.0, 5);
 
         // ---- 动作执行 ----
         if let Some(i) = toggle {

@@ -1,6 +1,104 @@
 //! 人格页：提示词编辑与预览。
 use crate::*;
 
+/// 大模型服务商预设：选中就填好接口地址和模型名，再一键跳去拿 Key。
+struct Provider {
+    name: &'static str,
+    base: &'static str,
+    model: &'static str,
+    key_url: &'static str,
+    note: &'static str,
+}
+
+const PROVIDERS: &[Provider] = &[
+    Provider {
+        name: "OpenAI",
+        base: "https://api.openai.com/v1",
+        model: "gpt-4o-mini",
+        key_url: "https://platform.openai.com/api-keys",
+        note: "官方，需要能访问外网",
+    },
+    Provider {
+        name: "DeepSeek",
+        base: "https://api.deepseek.com/v1",
+        model: "deepseek-chat",
+        key_url: "https://platform.deepseek.com/api_keys",
+        note: "国内直连，价格低，充值按量",
+    },
+    Provider {
+        name: "小米 MiMo",
+        base: "https://api.xiaomimimo.com/v1",
+        model: "mimo-v2.6-flash",
+        key_url: "https://mimo.mi.com/console/api-keys",
+        note: "按量付费或 Token 套餐，OpenAI 协议",
+    },
+    Provider {
+        name: "智谱 GLM",
+        base: "https://open.bigmodel.cn/api/paas/v4",
+        model: "glm-4.6",
+        key_url: "https://bigmodel.cn/usercenter/apikeys",
+        note: "glm-4-flash 有免费档，适合先试",
+    },
+    Provider {
+        name: "Gemini",
+        base: "https://generativelanguage.googleapis.com/v1beta/openai",
+        model: "gemini-2.5-flash",
+        key_url: "https://aistudio.google.com/app/apikey",
+        note: "有免费额度，需要能访问外网",
+    },
+    Provider {
+        name: "Agnes",
+        base: "https://apihub.agnes-ai.com/v1",
+        model: "agnes-2.5-flash",
+        key_url: "https://platform.agnes-ai.com",
+        note: "免费多模态，注册就给额度",
+    },
+    Provider {
+        name: "Kimi",
+        base: "https://api.moonshot.cn/v1",
+        model: "moonshot-v1-8k",
+        key_url: "https://platform.moonshot.cn/console/api-keys",
+        note: "长上下文，按量计费",
+    },
+    Provider {
+        name: "通义千问",
+        base: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        model: "qwen-plus",
+        key_url: "https://bailian.console.aliyun.com/?apiKey=1",
+        note: "阿里云百炼，OpenAI 兼容模式",
+    },
+    Provider {
+        name: "硅基流动",
+        base: "https://api.siliconflow.cn/v1",
+        model: "Qwen/Qwen3-8B",
+        key_url: "https://cloud.siliconflow.cn/account/ak",
+        note: "聚合多家开源模型，部分免费",
+    },
+    Provider {
+        name: "Groq",
+        base: "https://api.groq.com/openai/v1",
+        model: "llama-3.3-70b-versatile",
+        key_url: "https://console.groq.com/keys",
+        note: "免费额度，速度很快，需要外网",
+    },
+    Provider {
+        name: "OpenRouter",
+        base: "https://openrouter.ai/api/v1",
+        model: "deepseek/deepseek-chat",
+        key_url: "https://openrouter.ai/keys",
+        note: "一个 Key 走多家模型，有免费档",
+    },
+];
+
+/// 当前接口地址对应第几个预设；对不上就算「自定义」。
+fn provider_index(base: &str) -> usize {
+    let want = base.trim().trim_end_matches('/').to_ascii_lowercase();
+    PROVIDERS
+        .iter()
+        .position(|p| p.base.trim_end_matches('/').to_ascii_lowercase() == want)
+        .unwrap_or(PROVIDERS.len())
+}
+
 impl OpenQq {
     pub(crate) fn persona_page(&mut self, ui: &mut Ui<'_>) {
         // ---- 滚轮路由（按上一帧测量）：指针在提示词输入框上时先滚输入框，
@@ -24,6 +122,9 @@ impl OpenQq {
         let mut cancel_add = false;
         let mut save_config = false;
         let mut wake_changed = false;
+        // 服务商预设：选中后填地址与模型名；「去拿 Key」跳浏览器
+        let mut provider_pick: Option<usize> = None;
+        let mut open_key = false;
         let mut prompt_info_new: Option<ScrollInfo> = None;
         // 预设名列表（只克隆名字，避免每帧克隆整段提示词）
         let preset_names: Vec<String> = self.custom_presets.iter().map(|(n, _)| n.clone()).collect();
@@ -175,9 +276,53 @@ impl OpenQq {
                         ui.badge("接入入口");
                     });
                     ui.text("填入 API Key 即可接入大模型，AI 回复会使用上方的人格提示词。").text_sm().muted();
+                    // 服务商预设：点一下把接口地址和模型名都填好
+                    ui.column().w_fill().gap(8).children(|ui| {
+                        ui.text("服务商").text_sm().muted();
+                        // 按钮网格（一行四个）替掉下拉：选中态一眼可见，
+                        // 也不会像弹层那样滚页面时跟着抖
+                        let cur = provider_index(&self.llm_base);
+                        let mut chips: Vec<(&str, usize)> = PROVIDERS
+                            .iter()
+                            .enumerate()
+                            .map(|(i, p)| (p.name, i))
+                            .collect();
+                        chips.push(("自定义", PROVIDERS.len()));
+                        for row in chips.chunks(4) {
+                            ui.row().w_fill().gap(6).children(|ui| {
+                                for (name, i) in row {
+                                    let mut b = ui.button(*name).small().w_fill();
+                                    b = if *i == cur { b.primary() } else { b.ghost() };
+                                    if b.clicked() {
+                                        provider_pick = Some(*i);
+                                    }
+                                }
+                            });
+                        }
+                        match PROVIDERS.get(provider_index(&self.llm_base)) {
+                            Some(p) => {
+                                ui.row().w_fill().gap(8).children(|ui| {
+                                    ui.text(p.note).text_sm().muted();
+                                    ui.spacer();
+                                    if ui.button("去拿 Key").clicked() {
+                                        open_key = true;
+                                    }
+                                });
+                                ui.text(p.key_url).text_sm().muted();
+                            }
+                            None => {
+                                ui.text("自己填接口地址和模型名，地址填到 /v1 这一层就行。")
+                                    .text_sm()
+                                    .muted();
+                            }
+                        }
+                    });
                     ui.column().w_fill().gap(8).children(|ui| {
                         ui.text("接口地址").text_sm().muted();
                         ui.text_input(&mut self.llm_base).placeholder("https://api.openai.com/v1");
+                        ui.text("选好服务商会自动填；也可以手填，程序自己接 /chat/completions")
+                            .text_sm()
+                            .muted();
                     });
                     ui.column().w_fill().gap(8).children(|ui| {
                         ui.text("API Key").text_sm().muted();
@@ -256,6 +401,28 @@ impl OpenQq {
         }
         if cancel_add {
             self.show_add_preset = false;
+        }
+        // 选服务商：把接口地址和模型名一次填好
+        if let Some(i) = provider_pick {
+            match PROVIDERS.get(i) {
+                Some(p) => {
+                    self.llm_base = p.base.to_string();
+                    self.llm_model = p.model.to_string();
+                    self.llm_state = format!("已填好 {}，点「去拿 Key」登录后把 Key 粘回来", p.name);
+                }
+                None => {
+                    // 清空才能让「自定义」稳稳定住：否则下一帧又按旧地址匹配回上家
+                    self.llm_base.clear();
+                    self.llm_model.clear();
+                    self.llm_state = "自定义模式：下面的接口地址和模型名自己填".into();
+                }
+            }
+        }
+        if open_key {
+            if let Some(p) = PROVIDERS.get(provider_index(&self.llm_base)) {
+                util::open_url(p.key_url);
+                self.llm_state = format!("已打开 {} 的 Key 页面，登录后创建并复制", p.name);
+            }
         }
         if save_config {
             self.status = match save_settings(self) {

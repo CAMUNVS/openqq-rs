@@ -1,6 +1,6 @@
 [package]
 name = "openqq-rs"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2024"
 
 [dependencies]
@@ -16,6 +16,9 @@ ureq = { version = "2.12", features = ["tls"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 # 文字绘制（表情包图上加字、词云排版），系统字体兜底
 ab_glyph = "0.2"
+# 本地存储：记忆 / 事件进 SQLite 单文件，7x24 常驻也不怕写一半断电。
+# bundled 自带 SQLite 源码，不依赖系统库。
+rusqlite = { version = "0.32", features = ["bundled"] }
 
 # 界面是 CPU 光栅渲染：debug 默认不优化，每帧排版/绘制太慢会把动画帧率压到
 # 20~30fps，看起来就是"过渡掉帧"。给 debug 打开优化，滚动和动效才顺。

@@ -21,6 +21,21 @@ pub fn fmt_time(secs: i64) -> String {
     format!("{:02}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
 }
 
+/// 用系统默认浏览器打开网址（申请 API Key 之类的跳转）。
+pub fn open_url(url: &str) {
+    #[cfg(windows)]
+    {
+        // 第一个空参数是窗口标题占位，少了它 start 会把网址当标题
+        let _ = std::process::Command::new("cmd")
+            .args(["/c", "start", "", url])
+            .spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+}
+
 /// 程序所在目录：发布版取 exe 所在目录，可用 `OPENQQ_HOME` 覆盖。
 /// 不要退回 `env!("CARGO_MANIFEST_DIR")`：那是编译期源码路径，烧进 exe
 /// 换台机器就失效（还把开发者目录泄露出去）。
@@ -124,6 +139,99 @@ fn reg_query_value(key: &str, name: &str) -> Option<String> {
         .into_iter()
         .find(|(n, _)| n.eq_ignore_ascii_case(name))
         .map(|(_, v)| v)
+}
+
+/// WinINET 的「不走代理」规则是否命中这个主机。
+///
+/// 规则形如 `*.qq.com;localhost;127.*.*.*;*china*`，分号分隔：
+/// `*` 单独出现表示全绕过；`*.域名` 匹配子域和自身；`a*b` 按包含匹配；
+/// 四段带 `*` 的按 IPv4 网段逐段比。
+fn proxy_bypass(host: &str, rules: &str) -> bool {
+    let host = host.trim().to_ascii_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    let host_parts: Vec<&str> = host.split('.').collect();
+    for raw in rules.split(';') {
+        let pat = raw.trim().to_ascii_lowercase();
+        if pat.is_empty() {
+            continue;
+        }
+        if pat == "*" {
+            return true;
+        }
+        // IPv4 网段：127.*.*.* / 172.16.*.*
+        if pat.split('.').count() == 4 && host_parts.len() == 4 {
+            let pp: Vec<&str> = pat.split('.').collect();
+            if pp.iter().zip(host_parts.iter()).all(|(a, b)| *a == "*" || a == b) {
+                return true;
+            }
+            continue;
+        }
+        if let Some(suffix) = pat.strip_prefix("*.") {
+            if host == suffix || host.ends_with(&format!(".{suffix}")) {
+                return true;
+            }
+            continue;
+        }
+        if pat.len() > 2 && pat.starts_with('*') && pat.ends_with('*') {
+            if host.contains(&pat[1..pat.len() - 1]) {
+                return true;
+            }
+            continue;
+        }
+        if host == pat {
+            return true;
+        }
+    }
+    false
+}
+
+/// 从 `ProxyServer` 的几种写法里取出地址：
+/// `127.0.0.1:7890` / `http=…;https=…` / `http://127.0.0.1:7890`。
+fn pick_proxy_server(server: &str) -> Option<String> {
+    let mut plain = None;
+    let mut https = None;
+    for part in server.split(';') {
+        let part = part.trim();
+        if let Some(v) = part.strip_prefix("https=") {
+            https = Some(v.trim().to_string());
+        } else if let Some(v) = part.strip_prefix("http=") {
+            plain = Some(v.trim().to_string());
+        } else if !part.is_empty() && !part.contains('=') {
+            plain = Some(part.to_string());
+        }
+    }
+    https.or(plain).filter(|s| !s.is_empty())
+}
+
+/// 系统代理（WinINET 设置）。开了才返回 `(代理地址, 绕过规则)`。
+fn system_proxy() -> Option<(String, String)> {
+    let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+    let enable = reg_query_value(key, "ProxyEnable")?;
+    let on = enable.trim().trim_start_matches("0x").trim_start_matches("0X");
+    if u32::from_str_radix(on, 16).ok()? == 0 {
+        return None;
+    }
+    let server = pick_proxy_server(&reg_query_value(key, "ProxyServer")?)?;
+    let bypass = reg_query_value(key, "ProxyOverride").unwrap_or_default();
+    Some((server, bypass))
+}
+
+/// 给目标主机挑代理地址（`http://host:port`）；该直连时返回 `None`。
+///
+/// `ureq` 不读系统代理：国内直连 Google 系列会一直超时，必须显式把
+/// WinINET 里那份设置接过来。绕过列表（`*.cn` 等）照原样判断，免得
+/// 国内接口反而被绕进代理。
+pub fn proxy_for(host: &str) -> Option<String> {
+    let (server, bypass) = system_proxy()?;
+    if proxy_bypass(host, &bypass) {
+        return None;
+    }
+    if host.eq_ignore_ascii_case("localhost") || host.starts_with("127.") || host.starts_with("[::1]") {
+        return None;
+    }
+    Some(if server.contains("://") { server } else { format!("http://{server}") })
 }
 
 fn first_with_qq_exe(candidates: &[PathBuf]) -> Option<PathBuf> {
@@ -266,5 +374,34 @@ mod tests {
     fn fmt_time_北京时间() {
         assert_eq!(fmt_time(0), "08:00:00");
         assert_eq!(fmt_time(3661), "09:01:01");
+    }
+
+    #[test]
+    fn 绕过列表认域名与网段() {
+        let rules = "*.qq.com;*.cn;localhost;127.*.*.*;172.16.*.*;*.baidu.com";
+        assert!(proxy_bypass("api.qq.com", rules));
+        assert!(proxy_bypass("qq.com", rules));
+        assert!(proxy_bypass("www.bilibili.cn", rules));
+        assert!(proxy_bypass("localhost", rules));
+        assert!(proxy_bypass("127.0.0.1", rules));
+        assert!(proxy_bypass("172.16.3.9", rules));
+        assert!(!proxy_bypass("generativelanguage.googleapis.com", rules));
+        assert!(!proxy_bypass("api.openai.com", rules));
+        // *.cn 不误伤 .com
+        assert!(!proxy_bypass("api.agnes-ai.cn.com", rules));
+    }
+
+    #[test]
+    fn 代理地址几种写法都能解析() {
+        assert_eq!(pick_proxy_server("127.0.0.1:7890").as_deref(), Some("127.0.0.1:7890"));
+        assert_eq!(
+            pick_proxy_server("http=127.0.0.1:7890;https=127.0.0.1:7891").as_deref(),
+            Some("127.0.0.1:7891")
+        );
+        assert_eq!(
+            pick_proxy_server("http://127.0.0.1:65532").as_deref(),
+            Some("http://127.0.0.1:65532")
+        );
+        assert_eq!(pick_proxy_server(""), None);
     }
 }

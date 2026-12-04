@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use cpui_render::Wallpaper;
+
 use super::Context;
 use crate::action::Keymap;
 use crate::app::{Appearance, Waker};
@@ -54,6 +56,36 @@ impl Context {
     pub fn set_themes(&mut self, light: Theme, dark: Theme) {
         self.themes = [light, dark];
         self.resolve_theme();
+    }
+
+    /// Sets the window background image; `None` clears it. Takes effect on the next frame.
+    ///
+    /// The image shows through the window background, the panes and every surface, mixed with
+    /// their colors by the image's own opacity.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use cpui::{Context, Theme, Wallpaper, WallpaperFit};
+    ///
+    /// let mut ctx = Context::new(Theme::light());
+    /// let rgba = [255_u8; 4 * 4 * 4];
+    /// let image = Wallpaper::new(4, 4, &rgba, 0.3, WallpaperFit::Fill).map(Arc::new);
+    /// ctx.set_wallpaper(image.clone());
+    /// assert!(ctx.wallpaper().is_some());
+    /// ctx.set_wallpaper(None);
+    /// assert!(ctx.wallpaper().is_none());
+    /// ```
+    pub fn set_wallpaper(&mut self, wallpaper: Option<Arc<Wallpaper>>) {
+        self.wallpaper = wallpaper;
+        self.repaint = true;
+    }
+
+    /// Returns the window background image, if any.
+    pub fn wallpaper(&self) -> Option<&Arc<Wallpaper>> {
+        self.wallpaper.as_ref()
     }
 
     /// Sets the window of this interface and the application's open windows.

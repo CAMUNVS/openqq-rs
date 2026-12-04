@@ -273,7 +273,8 @@ function createActionHandler(session, self, current, options = {}) {
         const peer = { chatType: action.chatType, peerUid, guildId: tag };
         const acknowledged = new Promise(resolve => waiting.set(tag, { peer, resolve }));
         const elements = [];
-        const reply = action.parts.find(part => part.type === 'reply');
+        const parts = action.parts ?? [];
+        const reply = parts.find(part => part.type === 'reply');
         if (reply) {
           // Quoting across conversations is not possible in QQ; refuse before sending anything.
           if (reply.ref.chatType !== action.chatType || reply.ref.peerUid !== peerUid) throw fail('只能引用同一会话中的消息；未调用发送', 1400);
@@ -293,7 +294,7 @@ function createActionHandler(session, self, current, options = {}) {
         }
         const build = createElementBuilder({ session, ensure, groupCode: action.target, memberName,
           memberUid: (_group, uin) => needUid(uin, ['group', 'convert', 'profile'], '无法把 @ 的 QQ 号转换为 UID；未调用发送') });
-        for (const part of action.parts) {
+        for (const part of parts) {
           if (part.type === 'text' && part.text.length) elements.push({ elementType: 1, elementId: '',
             textElement: { content: part.text, atType: 0, atUid: '', atTinyId: '', atNtUid: '' } });
           else if (part.type === 'json') elements.push({ elementType: 10, elementId: '', arkElement: { bytesData: part.data, linkInfo: null, subElementType: null } });
@@ -302,7 +303,7 @@ function createActionHandler(session, self, current, options = {}) {
         ensure();
         const result = await service.sendMsg('0', peer, elements, new Map());
         ensure();
-        if (result?.result !== 0) throw fail('QQ 未接受发送: ' + (result?.errMsg ?? result?.result ?? '缺少结果'), 1500);
+        if (result?.result !== 0) throw fail('QQ 未接受发送: code=' + (result?.result ?? '?') + ' msg=' + (result?.errMsg ?? ''), 1500);
         const record = await acknowledged;
         ensure();
         if (record.sendStatus !== 2) throw fail('QQ 报告发送失败', 1500);

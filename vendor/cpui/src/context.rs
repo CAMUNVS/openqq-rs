@@ -10,7 +10,7 @@ pub(crate) mod touch;
 use crate::platform::Instant;
 use std::sync::Arc;
 
-use cpui_render::{Color, Rect, Renderer};
+use cpui_render::{Color, Rect, Renderer, Wallpaper};
 
 use crate::access::Access;
 use crate::action::{ActionKey, Keymap};
@@ -315,6 +315,8 @@ pub struct Context {
     /// The subtree may still add to `base`.
     chain: Vec<bool>,
     background: Option<Color>,
+    /// Window background image; surfaces show it through their colors.
+    wallpaper: Option<Arc<Wallpaper>>,
 
     /// Paint rect and content hash of each node, compared to find damage.
     paints: Vec<(Rect, u64)>,
@@ -375,6 +377,7 @@ impl Context {
             appearance: Appearance::System,
             system_dark: false,
             theme_fade: None,
+            wallpaper: None,
             input: Input::default(),
             tree: Tree::default(),
             elements: Vec::new(),
@@ -551,6 +554,16 @@ impl Context {
         if self.background != Some(self.theme.background) {
             renderer.set_background(self.theme.background);
             self.background = Some(self.theme.background);
+        }
+        // A new image (or a cleared one) needs the whole window redrawn; `set_wallpaper` marks it.
+        let same = match (&self.wallpaper, renderer.wallpaper()) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        if !same {
+            renderer.set_wallpaper(self.wallpaper.clone());
+            self.repaint = true;
         }
         self.declare_hints(renderer);
         let damaged = self.declare_damage(renderer);
