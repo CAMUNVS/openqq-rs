@@ -6,6 +6,7 @@
 // 窗口程序：双击运行不弹 cmd 黑框
 #![windows_subsystem = "windows"]
 
+pub(crate) mod audio;
 pub(crate) mod bridge;
 pub(crate) mod imgtool;
 pub(crate) mod launcher;
@@ -1844,7 +1845,9 @@ fn main() -> Result<(), cpui::Error> {
         }
     }
     if let Some(p) = std::env::var_os("OPENQQ_SUB_AUDIO") {
-        app.wb.sub_wave = subtitle::load_wave(&std::path::PathBuf::from(p)).unwrap_or_default();
+        let p = std::path::PathBuf::from(p);
+        app.wb.sub_wave = subtitle::load_wave(&p).unwrap_or_default();
+        app.wb.player = audio::Player::open(&p).ok();
     }
     // 测试入口：OPENQQ_DEMO_SETTINGS=1 启动即打开第一个插件的设置弹窗（截图/回归用）
     if std::env::var_os("OPENQQ_DEMO_SETTINGS").is_some() && !app.host.plugins.is_empty() {

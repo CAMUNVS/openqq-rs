@@ -20,7 +20,13 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
 
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".into());
+    // Cargo 的 package.version 只认三段 semver，测试版 0.2.4.1 进不去；
+    // 出包脚本用 OPENQQ_VERSION 单独注入四段版本，exe 属性页和安装器保持一致。
+    let version = std::env::var("OPENQQ_VERSION")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".into()));
+    println!("cargo:rerun-if-env-changed=OPENQQ_VERSION");
 
     let rc_exe = find_rc();
     if rc_exe.is_none() {

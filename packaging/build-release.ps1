@@ -105,17 +105,25 @@ Copy-Item "$pkg\*" $stage -Recurse
 Compress-Archive -Path $stage -DestinationPath (Join-Path $dist "OpenQQ-rs-$Version-win64-portable.zip") -CompressionLevel Optimal -Force
 Copy-Item "packaging\installer\target\release\openqq-rs-setup.exe" (Join-Path $dist "OpenQQ-rs-Setup-$Version.exe") -Force
 
-# 校验和：不依赖 Get-FileHash（VsDevCmd 会改 PSModulePath，模块可能加载不到）
+# 校验和：只算当前版本的两个资产，别把 dist 里旧版本一起写进发布文件。
+# 不依赖 Get-FileHash（VsDevCmd 会改 PSModulePath，模块可能加载不到）
 $sha = [System.Security.Cryptography.SHA256]::Create()
-Get-ChildItem $dist -File | Where-Object { $_.Extension -in ".zip", ".exe" } | ForEach-Object {
-    $fs = [IO.File]::OpenRead($_.FullName)
+$assets = @(
+    (Join-Path $dist "OpenQQ-rs-$Version-win64-portable.zip"),
+    (Join-Path $dist "OpenQQ-rs-Setup-$Version.exe")
+)
+$lines = foreach ($f in $assets) {
+    if (-not (Test-Path $f)) { throw "缺少产物：$f" }
+    $fs = [IO.File]::OpenRead($f)
     try {
         $h = ([BitConverter]::ToString($sha.ComputeHash($fs)) -replace '-', '').ToLower()
     } finally {
         $fs.Dispose()
     }
-    "$h  $($_.Name)"
-} | Set-Content (Join-Path $dist "SHA256SUMS.txt") -Encoding ascii
+    "$h  $(Split-Path -Leaf $f)"
+}
+$lines | Set-Content (Join-Path $dist "SHA256SUMS.txt") -Encoding ascii
+$lines | Set-Content (Join-Path $dist "SHA256SUMS-$Version.txt") -Encoding ascii
 
 Get-ChildItem $dist -File | Select-Object Name, @{ n = "MB"; e = { [math]::Round($_.Length / 1MB, 2) } }
 Write-Host "完成：$dist"
