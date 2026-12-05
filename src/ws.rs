@@ -62,6 +62,8 @@ pub enum UiEvent {
         user_id: i64,
         nickname: String,
     },
+    /// 已经是 OneBot 形状的上游事件（notice / request）：原样交给服务端转发。
+    Raw(Value),
     Event {
         time: String,
         kind: String,
@@ -432,12 +434,24 @@ fn forward(tx: &Notifier, raw: &str) {
                     .and_then(Value::as_i64)
                     .map(|u| ("private", u))
             });
+        // notice / request 上游已经是 OneBot 形状，原样转给服务端
+        if let Some(ev) = onebot_passthrough(post_type, &v) {
+            tx.send(ev);
+        }
         tx.send(UiEvent::Event {
             time,
             kind,
             detail,
             target,
         });
+    }
+}
+
+/// WS 通道本来就是 OneBot：notice / request 不需要再翻译，直接透传。
+fn onebot_passthrough(post_type: &str, v: &Value) -> Option<UiEvent> {
+    match post_type {
+        "notice" | "request" => Some(UiEvent::Raw(v.clone())),
+        _ => None,
     }
 }
 
@@ -563,5 +577,23 @@ mod tests {
         let mut pending = pending_with(None);
         let raw = r#"{"status":"ok","retcode":0,"echo":"openqq-1"}"#;
         assert!(take_reply(raw, &mut pending).is_none());
+    }
+
+    #[test]
+    fn notice_原样透传给服务端() {
+        let v = serde_json::json!({
+            "post_type": "notice", "notice_type": "group_increase",
+            "group_id": 1, "user_id": 2, "self_id": 999,
+        });
+        match onebot_passthrough("notice", &v) {
+            Some(UiEvent::Raw(x)) => {
+                assert_eq!(x["notice_type"], "group_increase");
+                assert_eq!(x["self_id"], 999);
+            }
+            other => panic!("notice 应当透传，得到 {other:?}"),
+        }
+        let req = serde_json::json!({"post_type": "request", "request_type": "friend"});
+        assert!(matches!(onebot_passthrough("request", &req), Some(UiEvent::Raw(_))));
+        assert!(onebot_passthrough("message", &v).is_none());
     }
 }

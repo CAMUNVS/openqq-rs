@@ -83,23 +83,23 @@ P0 = R2 必须过契约测试；P1 = R2 收尾；P2 = R3 之后。
 | `message.private` | ✅ | `onebot/event.rs` 生成；WS 通道保留原始段，桥接退化为单个 text 段 |
 | `message.group` | ✅ | 同上 |
 | `message_sent.private` / `.group` | ✅ | `self_id == user_id` 时发 `message_sent`，防外部 bot 自触发 |
-| `notice.group_upload` | ❌ | 桥接未转 notice |
-| `notice.group_admin` | ❌ | 同上 |
-| `notice.group_decrease`（退群 / 被踢） | ❌ | 同上 |
-| `notice.group_increase`（入群 / 邀请） | ❌ | 同上 |
-| `notice.group_ban` | ❌ | 同上 |
-| `notice.group_recall` | ❌ | 同上 |
-| `notice.friend_recall` | ❌ | 同上 |
-| `notice.friend_add` | ❌ | 同上 |
-| `notice.notify.poke` | ❌ | 上游有 poke 测试，待实测 |
-| `notice.notify.honor` | ❌ | 待实测 |
-| `notice.notify.lucky_king` | ❌ | 待实测 |
-| `request.friend` | ❌ | 桥接未转 request |
-| `request.group`（加群 / 邀请） | ❌ | 同上 |
-| `meta_event.lifecycle` | ✅ | WS 连上即发 `sub_type=connect` |
+| `notice.group_upload` | 🟡 | WS 透传；桥接未转 |
+| `notice.group_admin` | 🟡 | 同上 |
+| `notice.group_decrease`（退群 / 被踢） | 🟡 | 同上 |
+| `notice.group_increase`（入群 / 邀请） | 🟡 | 同上 |
+| `notice.group_ban` | 🟡 | 同上 |
+| `notice.group_recall` | 🟡 | 同上 |
+| `notice.friend_recall` | 🟡 | 同上 |
+| `notice.friend_add` | 🟡 | 同上 |
+| `notice.notify.poke` | 🟡 | WS 透传；桥接未转，待实测 |
+| `notice.notify.honor` | 🟡 | 同上 |
+| `notice.notify.lucky_king` | 🟡 | 同上 |
+| `request.friend` | 🟡 | WS 透传；桥接未转 |
+| `request.group`（加群 / 邀请） | 🟡 | 同上 |
+| `meta_event.lifecycle` | ✅ | WS 连上即发 `sub_type=connect`，带 `self_id` |
 | `meta_event.heartbeat` | ✅ | 30 秒一次，带 `status` |
 
-结论：消息与 meta 已通；入群、撤回、戳一戳这类通知与请求仍缺，外部 bot 还看不到群成员变动。
+结论：消息、meta 已通，登录账号能从 `session_ready` / lifecycle 接上；WS 通道的 notice / request 已原样透传。桥接通道还没转通知与请求，走注入时外部 bot 仍看不到群成员变动。
 
 ## 3. 页面
 

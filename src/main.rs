@@ -898,6 +898,21 @@ impl OpenQq {
                         born: std::time::Instant::now(),
                     });
                 }
+                UiEvent::Raw(mut v) => {
+                    // 上游 notice / request 原样进 OneBot 总线；缺 self_id / time 的补齐
+                    if let Some(ob) = onebot::state() {
+                        if v.get("self_id").and_then(serde_json::Value::as_i64).unwrap_or(0) == 0 {
+                            let known = ob.account_id();
+                            if known > 0 {
+                                v["self_id"] = serde_json::json!(known);
+                            }
+                        }
+                        if v.get("time").and_then(serde_json::Value::as_i64).unwrap_or(0) == 0 {
+                            v["time"] = serde_json::json!(onebot::unix_now());
+                        }
+                        ob.publish(v);
+                    }
+                }
                 UiEvent::Message { time, from, text, mtype, id, uid, self_id, msg_id, ats, images, card, raw } => {
                     let mt: &'static str = if mtype == "group" { "group" } else { "private" };
                     // 消息自带的 self_id 是兜底：桥接没发 session_ready 时也能认账号
