@@ -1,0 +1,517 @@
+//! OneBot action 层：参数校验 → 统一请求形状 → 交给宿主真发。
+//!
+//! 宿主（UI 线程）每帧从 outbox 取请求，走 transport 下发，回包从 oneshot
+//! 交回；`data.message_id` 会换成本进程的整数 id，和事件里的 id 对齐。
+//! 没挂 outbox（纯测试 / 未启动 UI）时退化为 dry-run，方便契约测试。
+
+use super::State;
+use crate::logs;
+use crate::message::{cq, segment::{self, Segment}};
+use serde_json::{json, Value};
+
+/// 业务错误：retcode + 人话。OneBot 里 1400 是参数错，1404 是能力不存在。
+#[derive(Debug)]
+pub struct ActionError {
+    pub code: i64,
+    pub message: String,
+}
+
+impl ActionError {
+    fn bad(message: impl Into<String>) -> Self {
+        Self { code: 1400, message: message.into() }
+    }
+}
+
+/// 一条待发送消息的规范化结果。
+#[derive(Debug)]
+pub struct SendPlan {
+    /// 透传给通道的 action 名（send_msg / send_private_msg / send_group_msg）
+    pub action: &'static str,
+    pub mtype: &'static str,
+    pub target: i64,
+    pub segments: Vec<Segment>,
+    /// 给通道的 params（message 用消息段数组，图片等描述符后面再加）
+    pub params: Value,
+}
+
+/// action 总入口：发送类要先校验消息段，其余是透传动作（查询 / 群管理）。
+pub async fn dispatch(st: &State, action: &str, params: &Value) -> Value {
+    match action {
+        "send_msg" | "send_private_msg" | "send_group_msg" => send(st, action, params).await,
+        "delete_msg" => delete_msg(st, params).await,
+        "get_group_list" => call(st, "get_group_list", json!({})).await,
+        "get_friend_list" => call(st, "get_friend_list", json!({})).await,
+        "get_group_member_list" => match want_id(params, "group_id") {
+            Ok(gid) => call(st, "get_group_member_list", json!({ "group_id": gid })).await,
+            Err(e) => fail(e.code, e.message),
+        },
+        "get_group_member_info" => {
+            match (want_id(params, "group_id"), want_id(params, "user_id")) {
+                (Ok(gid), Ok(uid)) => {
+                    call(
+                        st,
+                        "get_group_member_info",
+                        json!({
+                            "group_id": gid,
+                            "user_id": uid,
+                            "no_cache": params.get("no_cache").and_then(Value::as_bool).unwrap_or(false),
+                        }),
+                    )
+                    .await
+                }
+                (Err(e), _) | (_, Err(e)) => fail(e.code, e.message),
+            }
+        }
+        "set_group_ban" => match (want_id(params, "group_id"), want_id(params, "user_id")) {
+            (Ok(gid), Ok(uid)) => {
+                let duration = params.get("duration").and_then(loose_i64).unwrap_or(1800);
+                if duration < 0 {
+                    return fail(1400, "duration 不能是负数（0 = 解禁）");
+                }
+                call(
+                    st,
+                    "set_group_ban",
+                    json!({ "group_id": gid, "user_id": uid, "duration": duration }),
+                )
+                .await
+            }
+            (Err(e), _) | (_, Err(e)) => fail(e.code, e.message),
+        },
+        "set_group_whole_ban" => match want_id(params, "group_id") {
+            Ok(gid) => {
+                call(
+                    st,
+                    "set_group_whole_ban",
+                    json!({
+                        "group_id": gid,
+                        "enable": params.get("enable").map(truthy).unwrap_or(true),
+                    }),
+                )
+                .await
+            }
+            Err(e) => fail(e.code, e.message),
+        },
+        "set_group_kick" => match (want_id(params, "group_id"), want_id(params, "user_id")) {
+            (Ok(gid), Ok(uid)) => {
+                call(
+                    st,
+                    "set_group_kick",
+                    json!({
+                        "group_id": gid,
+                        "user_id": uid,
+                        "reject_add_request": params.get("reject_add_request").map(truthy).unwrap_or(false),
+                    }),
+                )
+                .await
+            }
+            (Err(e), _) | (_, Err(e)) => fail(e.code, e.message),
+        },
+        other => fail(1404, format!("不支持的 action：{other}")),
+    }
+}
+
+/// 发送类：校验 → 真发，成功时把 QQ 原始 id 映射成本进程整数 id，
+/// 并记住会话上下文（撤回时桥接要 chatType / peerUid）。
+async fn send(st: &State, action: &str, params: &Value) -> Value {
+    let plan = match plan_send(action, params) {
+        Ok(p) => p,
+        Err(e) => return fail(e.code, e.message),
+    };
+
+    let Some(outbox) = st.outbox() else {
+        return dry_run(st, &plan);
+    };
+
+    let out = normalize(st, roundtrip(outbox, plan.action, plan.params.clone(), 8).await);
+    if out.get("retcode").and_then(Value::as_i64) == Some(0) {
+        if let Some(id) = out.pointer("/data/message_id").and_then(Value::as_i64) {
+            st.remember_ref(id, plan.mtype, plan.target);
+        }
+    }
+    out
+}
+
+/// 只转发、不改造的动作（查询 / 群管理）：回包原样透传。
+async fn call(st: &State, action: &str, params: Value) -> Value {
+    let Some(outbox) = st.outbox() else {
+        return fail(100, "尚未连接 QQ（OneBot 没有发送通道）");
+    };
+    normalize(st, roundtrip(outbox, action, params, 10).await)
+}
+
+async fn roundtrip(
+    outbox: std::sync::mpsc::Sender<super::Outbound>,
+    action: &str,
+    params: Value,
+    secs: u64,
+) -> Value {
+    let (reply, rx) = tokio::sync::oneshot::channel();
+    let request = json!({ "action": action, "params": params });
+    if outbox.send(super::Outbound { request, reply }).is_err() {
+        return fail(100, "宿主发送通道已断开");
+    }
+    match tokio::time::timeout(std::time::Duration::from_secs(secs), rx).await {
+        Ok(Ok(resp)) => resp,
+        Ok(Err(_)) => fail(100, "发送通道断开，没有拿到回包"),
+        Err(_) => fail(100, format!("上游 {secs} 秒没有回包")),
+    }
+}
+
+/// 撤回：整数 id → QQ 原始 id；桥接通道还要会话上下文（openqq_ref）。
+async fn delete_msg(st: &State, params: &Value) -> Value {
+    let Some(id) = params.get("message_id").and_then(loose_i64) else {
+        return fail(1400, "delete_msg 缺 message_id");
+    };
+    let Some(raw) = st.resolve_msg_id(id) else {
+        return fail(1400, format!("未知 message_id：{id}"));
+    };
+    if raw.starts_with("dry:") {
+        return fail(1400, "这是 dry-run 的 message_id，不能撤回");
+    }
+    let mut p = serde_json::Map::new();
+    match raw.parse::<i64>() {
+        Ok(n) => p.insert("message_id".into(), json!(n)),
+        Err(_) => p.insert("message_id".into(), json!(raw)),
+    };
+    if let Some((mtype, peer)) = st.msg_ref(id) {
+        p.insert(
+            "openqq_ref".into(),
+            json!({
+                "chatType": if mtype == "group" { 2 } else { 1 },
+                "peerUid": peer.to_string(),
+                "msgId": raw,
+            }),
+        );
+    }
+    call(st, "delete_msg", Value::Object(p)).await
+}
+
+fn want_id(params: &Value, key: &str) -> Result<i64, ActionError> {
+    params
+        .get(key)
+        .and_then(loose_i64)
+        .filter(|v| *v > 0)
+        .ok_or_else(|| ActionError::bad(format!("缺 {key}（或不是正整数）")))
+}
+
+fn truthy(v: &Value) -> bool {
+    match v {
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_i64().unwrap_or(0) != 0,
+        Value::String(s) => matches!(s.as_str(), "1" | "true" | "yes" | "on"),
+        _ => false,
+    }
+}
+
+fn dry_run(st: &State, plan: &SendPlan) -> Value {
+    let id = st.dry_message_id();
+    logs::log(format!(
+        "onebot: dry-run {} {} {}（{} 段），message_id={id}",
+        plan.action,
+        plan.mtype,
+        plan.target,
+        plan.segments.len()
+    ));
+    json!({
+        "status": "ok",
+        "retcode": 0,
+        "data": { "message_id": id, "dry_run": true },
+    })
+}
+
+/// 把上游回包收拾成 OneBot 形状；成功的 `message_id` 进同一张映射表，
+/// 这样 action 回包和随后的 `message_sent` 事件里是同一个整数 id。
+fn normalize(st: &State, mut resp: Value) -> Value {
+    if !resp.is_object() {
+        return fail(100, "上游回包不是 JSON 对象");
+    }
+    let ok = resp.get("status").and_then(Value::as_str) == Some("ok")
+        || resp.get("retcode").and_then(Value::as_i64) == Some(0);
+    if resp.get("retcode").is_none() {
+        resp["retcode"] = json!(if ok { 0 } else { -1 });
+    }
+    if resp.get("status").is_none() {
+        resp["status"] = json!(if ok { "ok" } else { "failed" });
+    }
+    if ok {
+        if let Some(raw) = resp.pointer("/data/message_id").and_then(raw_id) {
+            let id = st.intern_msg_id(&raw);
+            resp["data"]["message_id"] = json!(id);
+        }
+    }
+    resp
+}
+
+/// message_id 在上游可能是数字或字符串，统一成字符串再进映射表。
+fn raw_id(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn fail(code: i64, message: impl Into<String>) -> Value {
+    json!({
+        "status": "failed",
+        "retcode": code,
+        "data": Value::Null,
+        "message": message.into(),
+    })
+}
+
+pub fn plan_send(action: &str, params: &Value) -> Result<SendPlan, ActionError> {
+    let (mtype, action_name) = match action {
+        "send_private_msg" => ("private", "send_private_msg"),
+        "send_group_msg" => ("group", "send_group_msg"),
+        "send_msg" => match params.get("message_type").and_then(Value::as_str) {
+            Some("group") => ("group", "send_msg"),
+            Some("private") => ("private", "send_msg"),
+            Some(other) => return Err(ActionError::bad(format!("message_type 不认识：{other}"))),
+            None => return Err(ActionError::bad("send_msg 缺 message_type")),
+        },
+        other => return Err(ActionError::bad(format!("不是发送类 action：{other}"))),
+    };
+
+    let id_key = if mtype == "group" { "group_id" } else { "user_id" };
+    let target = params
+        .get(id_key)
+        .and_then(loose_i64)
+        .filter(|v| *v > 0)
+        .ok_or_else(|| ActionError::bad(format!("{action} 缺 {id_key}（或不是正整数）")))?;
+
+    let raw = params.get("message").ok_or_else(|| ActionError::bad("缺 message"))?;
+    let auto_escape = params.get("auto_escape").and_then(Value::as_bool).unwrap_or(false);
+    let segments = if auto_escape && raw.is_string() {
+        vec![Segment::text(raw.as_str().unwrap_or(""))]
+    } else {
+        segment::from_array(raw).map_err(ActionError::bad)?
+    };
+    if segments.is_empty() {
+        return Err(ActionError::bad("message 是空的"));
+    }
+
+    let mut p = serde_json::Map::new();
+    p.insert("message_type".into(), json!(mtype));
+    p.insert(id_key.into(), json!(target));
+    p.insert("message".into(), segment::to_array(&segments));
+    // raw_message 一起给通道：WS 侧只需要 CQ 串，桥接侧要用段数组
+    p.insert("raw_message".into(), json!(cq::encode(&segments)));
+
+    Ok(SendPlan {
+        action: action_name,
+        mtype,
+        target,
+        segments,
+        params: Value::Object(p),
+    })
+}
+
+/// OneBot 客户端常把 id 写成字符串，别因为 "123" != 123 就拒掉。
+fn loose_i64(v: &Value) -> Option<i64> {
+    match v {
+        Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn group_send_plan() {
+        let params = json!({
+            "group_id": "20000002",
+            "message": [{"type": "text", "data": {"text": "hi"}}]
+        });
+        let p = plan_send("send_group_msg", &params).unwrap();
+        assert_eq!(p.mtype, "group");
+        assert_eq!(p.target, 20000002);
+        assert_eq!(p.params["raw_message"], "hi");
+        assert_eq!(p.segments.len(), 1);
+    }
+
+    #[test]
+    fn send_msg_requires_type() {
+        let params = json!({"user_id": 1, "message": "x"});
+        let e = plan_send("send_msg", &params).unwrap_err();
+        assert_eq!(e.code, 1400);
+        assert!(e.message.contains("message_type"));
+    }
+
+    #[test]
+    fn send_msg_private_ok() {
+        let params = json!({"message_type": "private", "user_id": 42, "message": "hi"});
+        let p = plan_send("send_msg", &params).unwrap();
+        assert_eq!(p.mtype, "private");
+        assert_eq!(p.target, 42);
+        assert_eq!(p.action, "send_msg");
+    }
+
+    #[test]
+    fn auto_escape_keeps_text() {
+        let params = json!({
+            "user_id": 1,
+            "message": "看 [CQ:face,id=1]",
+            "auto_escape": true
+        });
+        let p = plan_send("send_private_msg", &params).unwrap();
+        assert_eq!(p.segments.len(), 1);
+        assert_eq!(p.segments[0].get("text"), Some("看 [CQ:face,id=1]"));
+        assert_eq!(p.params["raw_message"], "看 &#91;CQ:face,id=1&#93;");
+    }
+
+    #[test]
+    fn missing_target_rejected() {
+        assert!(plan_send("send_group_msg", &json!({"message": "x"})).is_err());
+        assert!(plan_send("send_private_msg", &json!({"message": "x"})).is_err());
+        assert!(plan_send("send_group_msg", &json!({"group_id": 0, "message": "x"})).is_err());
+    }
+
+    #[test]
+    fn empty_message_rejected() {
+        assert!(plan_send("send_group_msg", &json!({"group_id": 1, "message": []})).is_err());
+        assert!(plan_send("send_group_msg", &json!({"group_id": 1, "message": ""})).is_err());
+    }
+
+    #[test]
+    fn bad_message_shape_rejected() {
+        assert!(plan_send("send_group_msg", &json!({"group_id": 1, "message": 42})).is_err());
+        assert!(
+            plan_send("send_group_msg", &json!({"group_id": 1, "message": [{"data": {}}]}))
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn real_send_returns_upstream_message_id() {
+        let st = State::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        st.attach_outbox(tx);
+        let worker = std::thread::spawn(move || {
+            let out = rx.recv().expect("宿主应收到发送请求");
+            assert_eq!(out.request["action"], "send_group_msg");
+            assert_eq!(out.request["params"]["group_id"], 1);
+            out.reply
+                .send(json!({"status":"ok","retcode":0,"data":{"message_id":"777"}}))
+                .unwrap();
+        });
+        let resp = dispatch(&st, "send_group_msg", &json!({"group_id": 1, "message": "hi"})).await;
+        worker.join().unwrap();
+        assert_eq!(resp["retcode"], 0);
+        assert!(resp["data"].get("dry_run").is_none());
+        let id = resp["data"]["message_id"].as_i64().unwrap();
+        assert_eq!(st.resolve_msg_id(id).as_deref(), Some("777"));
+    }
+
+    #[tokio::test]
+    async fn real_send_passes_upstream_failure() {
+        let st = State::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        st.attach_outbox(tx);
+        std::thread::spawn(move || {
+            let out = rx.recv().unwrap();
+            out.reply
+                .send(json!({"status":"failed","retcode":1200,"message":"风控"}))
+                .unwrap();
+        });
+        let resp = dispatch(&st, "send_private_msg", &json!({"user_id": 1, "message": "hi"})).await;
+        assert_eq!(resp["status"], "failed");
+        assert_eq!(resp["retcode"], 1200);
+        assert_eq!(resp["message"], "风控");
+    }
+
+    #[tokio::test]
+    async fn get_group_list_proxies_to_host() {
+        let st = State::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        st.attach_outbox(tx);
+        std::thread::spawn(move || {
+            let out = rx.recv().unwrap();
+            assert_eq!(out.request["action"], "get_group_list");
+            out.reply
+                .send(json!({"status":"ok","retcode":0,"data":[{"group_id":1,"group_name":"测试群"}]}))
+                .unwrap();
+        });
+        let resp = dispatch(&st, "get_group_list", &json!({})).await;
+        assert_eq!(resp["retcode"], 0);
+        assert_eq!(resp["data"][0]["group_name"], "测试群");
+    }
+
+    #[tokio::test]
+    async fn query_without_host_reports_100() {
+        let st = State::default();
+        let resp = dispatch(&st, "get_friend_list", &json!({})).await;
+        assert_eq!(resp["retcode"], 100);
+        assert!(resp["message"].as_str().unwrap().contains("尚未连接"));
+    }
+
+    #[tokio::test]
+    async fn delete_unknown_id_rejected() {
+        let st = State::default();
+        let resp = dispatch(&st, "delete_msg", &json!({"message_id": 42})).await;
+        assert_eq!(resp["retcode"], 1400);
+        assert!(resp["message"].as_str().unwrap().contains("未知"));
+    }
+
+    #[tokio::test]
+    async fn delete_dry_run_id_rejected() {
+        let st = State::default();
+        let id = st.dry_message_id();
+        let resp = dispatch(&st, "delete_msg", &json!({"message_id": id})).await;
+        assert_eq!(resp["retcode"], 1400);
+        assert!(resp["message"].as_str().unwrap().contains("dry-run"));
+    }
+
+    #[tokio::test]
+    async fn delete_real_id_builds_both_channels() {
+        let st = State::default();
+        let id = st.intern_msg_id("888");
+        st.remember_ref(id, "group", 20000002);
+        let (tx, rx) = std::sync::mpsc::channel();
+        st.attach_outbox(tx);
+        std::thread::spawn(move || {
+            let out = rx.recv().unwrap();
+            assert_eq!(out.request["action"], "delete_msg");
+            assert_eq!(out.request["params"]["message_id"], 888);
+            assert_eq!(out.request["params"]["openqq_ref"]["chatType"], 2);
+            assert_eq!(out.request["params"]["openqq_ref"]["peerUid"], "20000002");
+            assert_eq!(out.request["params"]["openqq_ref"]["msgId"], "888");
+            out.reply.send(json!({"status":"ok","retcode":0,"data":null})).unwrap();
+        });
+        let resp = dispatch(&st, "delete_msg", &json!({"message_id": id})).await;
+        assert_eq!(resp["retcode"], 0);
+    }
+
+    #[tokio::test]
+    async fn set_group_ban_forwards_duration() {
+        let st = State::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        st.attach_outbox(tx);
+        std::thread::spawn(move || {
+            let out = rx.recv().unwrap();
+            assert_eq!(out.request["action"], "set_group_ban");
+            assert_eq!(out.request["params"]["group_id"], 1);
+            assert_eq!(out.request["params"]["user_id"], 42);
+            assert_eq!(out.request["params"]["duration"], 600);
+            out.reply.send(json!({"status":"ok","retcode":0,"data":null})).unwrap();
+        });
+        let resp = dispatch(
+            &st,
+            "set_group_ban",
+            &json!({"group_id": 1, "user_id": 42, "duration": 600}),
+        )
+        .await;
+        assert_eq!(resp["retcode"], 0);
+    }
+
+    #[tokio::test]
+    async fn set_group_ban_requires_user() {
+        let st = State::default();
+        let resp = dispatch(&st, "set_group_ban", &json!({"group_id": 1})).await;
+        assert_eq!(resp["retcode"], 1400);
+        assert!(resp["message"].as_str().unwrap().contains("user_id"));
+    }
+}

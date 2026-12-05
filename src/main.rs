@@ -11,6 +11,8 @@ pub(crate) mod imgtool;
 pub(crate) mod launcher;
 pub(crate) mod llm;
 pub(crate) mod logs;
+pub(crate) mod message;
+pub(crate) mod onebot;
 pub(crate) mod look;
 pub(crate) mod plugins;
 pub(crate) mod scroll;
@@ -624,6 +626,8 @@ pub(crate) struct OpenQq {    page: Page,
     waker: Option<Waker>,
     /// 启动时带了 OPENQQ_WS_URL，则在第一帧拿到 waker 后自动连接
     pending_connect: bool,
+    /// OneBot 服务端的发送请求：每帧抽干，交给出站通道并把回包回去
+    ob_rx: Option<std::sync::mpsc::Receiver<onebot::Outbound>>,
     // 大模型（人格提示词 → system prompt）
     llm_tx: Option<Sender<llm::LlmEvent>>,
     llm_rx: Option<Receiver<llm::LlmEvent>>,
@@ -845,6 +849,13 @@ impl OpenQq {
         let chan = self.tx.chan().code();
         CHAN.store(chan, std::sync::atomic::Ordering::Relaxed);
         self.host.set_chan(chan_kind());
+        // OneBot 服务端的发送请求：交给当前传输通道，回包（message_id）从 oneshot 回去。
+        // 通道不通时 sender 被丢掉，服务端会得到明确的「没有回包」而不是假装成功。
+        if let Some(rx) = &self.ob_rx {
+            while let Ok(out) = rx.try_recv() {
+                let _ = self.tx.send_action_with_data(out.request, None, Some(out.reply));
+            }
+        }
         let mut batch: Vec<UiEvent> = Vec::new();
         for rx in [&self.rx, &self.bridge_rx].into_iter().flatten() {
             while let Ok(ev) = rx.try_recv() {
@@ -860,8 +871,28 @@ impl OpenQq {
                     }
                     self.status = s;
                 }
-                UiEvent::Message { time, from, text, mtype, id, uid, self_id, msg_id, ats, images, card } => {
+                UiEvent::Message { time, from, text, mtype, id, uid, self_id, msg_id, ats, images, card, raw } => {
                     let mt: &'static str = if mtype == "group" { "group" } else { "private" };
+                    // 转发给 OneBot 服务端；没起服务时 state() 是 None，开销就一次读
+                    if let Some(ob) = onebot::state() {
+                        let mid = ob.intern_msg_id(&msg_id);
+                        if !msg_id.is_empty() {
+                            ob.remember_ref(mid, mt, id);
+                        }
+                        ob.publish(onebot::event::message(&onebot::event::Message {
+                            time: onebot::unix_now(),
+                            self_id,
+                            message_type: mt,
+                            sub_type: if mt == "group" { "normal" } else { "friend" },
+                            target_id: id,
+                            user_id: uid,
+                            nickname: &from,
+                            message_id: mid,
+                            self_sent: self_id != 0 && uid == self_id,
+                            raw: &raw,
+                            fallback_text: &text,
+                        }));
+                    }
                     self.last_target = Some((mt, id));
                     self.touch_session(mt, id);
                     // 学习发送者昵称（用于会话与消息显示）。
@@ -1808,6 +1839,11 @@ fn main() -> Result<(), cpui::Error> {
         app.ws_url = url;
         app.ws_token = std::env::var("OPENQQ_WS_TOKEN").unwrap_or_default();
         app.pending_connect = true;
+    }
+    // 测试入口：设置 OPENQQ_ONEBOT_ADDR=127.0.0.1:6700 时起 OneBot v11 服务；
+    // 服务端把发送请求交给 UI 线程（drain 每帧抽干），回包再交回去
+    if let Some((_onebot_state, ob_rx)) = onebot::start_from_env() {
+        app.ob_rx = Some(ob_rx);
     }
     // 测试入口：OPENQQ_PAGE 指定启动页面（messages / events / plugins / …）
     match std::env::var("OPENQQ_PAGE").as_deref() {

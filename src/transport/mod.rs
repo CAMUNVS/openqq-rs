@@ -102,13 +102,24 @@ impl Transport {
     /// 下发一个动作。`request` 已经按 OneBot 形状构造好（两条通道同构），
     /// 返回是否排进了通道（不代表对端执行成功）。
     pub fn send_action(&self, request: Value, reply: Option<ReplyTarget>) -> bool {
+        self.send_action_with_data(request, reply, None)
+    }
+
+    /// 同上，但把上游回包的原始 `data` 也交回来（OneBot 服务端要 `message_id`）。
+    /// `data` 是 oneshot：通道断开 / 超时由接收端自己处理，不会阻塞发送方。
+    pub fn send_action_with_data(
+        &self,
+        request: Value,
+        reply: Option<ReplyTarget>,
+        data: Option<tokio::sync::oneshot::Sender<Value>>,
+    ) -> bool {
         if let Some(tx) = &self.bridge {
             return tx
-                .send(qqbridge::BridgeCmd::Action { request, reply })
+                .send(qqbridge::BridgeCmd::Action { request, reply, data })
                 .is_ok();
         }
         if let Some(tx) = &self.ws {
-            return tx.send(WsCmd::Action { request, reply }).is_ok();
+            return tx.send(WsCmd::Action { request, reply, data }).is_ok();
         }
         false
     }
@@ -129,6 +140,7 @@ impl Transport {
                 .send(qqbridge::BridgeCmd::Action {
                     request,
                     reply: None,
+                    data: None,
                 })
                 .is_ok();
         }
@@ -186,5 +198,25 @@ mod tests {
         tx.attach_bridge(unbounded_channel().0);
         tx.shutdown_bridge();
         assert_eq!(tx.chan(), Chan::OneBot);
+    }
+
+    #[test]
+    fn send_action_with_data_carries_reply_channel() {
+        let (br_tx, mut br_rx) = unbounded_channel();
+        let mut tx = Transport::default();
+        tx.attach_bridge(br_tx);
+        let (dtx, mut drx) = tokio::sync::oneshot::channel();
+        assert!(tx.send_action_with_data(
+            serde_json::json!({"action": "send_msg"}),
+            None,
+            Some(dtx),
+        ));
+        match br_rx.try_recv().unwrap() {
+            qqbridge::BridgeCmd::Action { data: Some(d), .. } => {
+                d.send(serde_json::json!({"ok": 1})).unwrap();
+            }
+            _ => panic!("应收到带数据回传的动作"),
+        }
+        assert_eq!(drx.try_recv().unwrap()["ok"], 1);
     }
 }

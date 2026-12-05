@@ -23,13 +23,18 @@ pub enum BridgeCmd {
     Action {
         request: Value,
         reply: Option<(&'static str, i64, String)>,
+        /// 把上游 `response` 原样交回 OneBot 服务端（要 message_id）
+        data: Option<tokio::sync::oneshot::Sender<Value>>,
     },
     Shutdown,
 }
 
-/// 动作回执去向：回某个会话（插件动作）。
+/// 动作回执去向：回某个会话（插件动作），可选把原始回包交回调用方。
 enum Pending {
-    Reply(&'static str, i64, String),
+    Reply {
+        reply: Option<(&'static str, i64, String)>,
+        data: Option<tokio::sync::oneshot::Sender<Value>>,
+    },
 }
 
 /// 查找 QQ 安装目录里的 QQ.exe 与 wrapper.node。
@@ -289,6 +294,8 @@ fn convert(frame: &Value) -> Option<UiEvent> {
                 ats,
                 images,
                 card,
+                // 桥接只有 QQ 元素，没有 OneBot message 段；服务端转事件时退化成 text
+                raw: Value::Null,
             })
         }
         "hello" => None,
@@ -468,8 +475,15 @@ async fn run(
                                     .to_string();
                                 let id = v.get("id").and_then(Value::as_str).unwrap_or("");
                                 match pending.remove(id) {
-                                    Some(Pending::Reply(mtype, sid, label)) => {
-                                        note.send(UiEvent::ActionReply { mtype, id: sid, label, ok, message: msg });
+                                    Some(Pending::Reply { reply, data }) => {
+                                        // 原始回包先交给 OneBot 服务端（要 data.message_id），
+                                        // UI 回执再照旧走事件流
+                                        if let Some(tx) = data {
+                                            let _ = tx.send(resp.cloned().unwrap_or(Value::Null));
+                                        }
+                                        if let Some((mtype, sid, label)) = reply {
+                                            note.send(UiEvent::ActionReply { mtype, id: sid, label, ok, message: msg });
+                                        }
                                     }
                                     None if !ok => {
                                         // 没有回执对象的动作（比如签到 / 撤回）失败时也要在事件流留全量原因，
@@ -517,14 +531,14 @@ async fn run(
                 }
                 cmd = cmd_rx.recv() => {
                     match cmd {
-                        Some(BridgeCmd::Action { request, reply }) => {
+                        Some(BridgeCmd::Action { request, reply, data }) => {
                             let id = random_hex(16);
                             // 只留最近一批，防止上游不回包时越攒越多
                             if pending.len() > 128 {
                                 pending.clear();
                             }
-                            if let Some(target) = reply {
-                                pending.insert(id.clone(), Pending::Reply(target.0, target.1, target.2));
+                            if reply.is_some() || data.is_some() {
+                                pending.insert(id.clone(), Pending::Reply { reply, data });
                             }
                             let frame = json!({ "type": "action", "id": id, "request": request }).to_string() + "\n";
                             if let Err(e) = lines.get_mut().write_all(frame.as_bytes()).await {

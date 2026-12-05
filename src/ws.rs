@@ -46,6 +46,9 @@ pub enum UiEvent {
         images: Vec<String>,
         /// 合并转发卡片的原始 ARK JSON（非卡片消息为空串）
         card: String,
+        /// 原始 `message` 字段（消息段数组或 CQ 串）。桥接通道拿不到，给 Null。
+        /// OneBot 服务端转事件时要靠它保住 @ 和图片的位置，别用渲染后的 text 还原。
+        raw: Value,
     },
     /// 会话名单（群列表 / 好友列表回包）：id → 名称
     Names {
@@ -81,9 +84,11 @@ pub enum WsCmd {
     },
     /// 直接下发 OneBot 动作（禁言 / 撤回 / 踢人…）。
     /// `reply` 是动作回执目标：成功 / 失败都往该会话回一条消息（None 只进事件流）。
+    /// `data` 把上游回包原样交回 OneBot 服务端（要 message_id），插件用不到。
     Action {
         request: Value,
         reply: Option<(&'static str, i64, String)>,
+        data: Option<tokio::sync::oneshot::Sender<Value>>,
     },
     Disconnect,
 }
@@ -149,8 +154,10 @@ async fn run(
                     continue;
                 }
                 // 带回执的动作：echo → 要回消息的会话。重连即失效，所以放在连接生命周期内
-                let mut pending: std::collections::HashMap<String, (&'static str, i64, String)> =
-                    std::collections::HashMap::new();
+                let mut pending: std::collections::HashMap<
+                    String,
+                    (Option<(&'static str, i64, String)>, Option<tokio::sync::oneshot::Sender<Value>>),
+                > = std::collections::HashMap::new();
                 let mut echo_seq: u64 = 0;
                 loop {
                     tokio::select! {
@@ -193,24 +200,23 @@ async fn run(
                                         break;
                                     }
                                 }
-                                Some(WsCmd::Action { request, reply }) => {
-                                    // 带回执的动作打上 echo，回包在收流分支里配回会话；
-                                    // 不带回执的（撤回等）照旧 fire-and-forget。
-                                    let payload = match reply {
-                                        Some(target) => {
-                                            echo_seq += 1;
-                                            let echo = format!("openqq-{echo_seq}");
-                                            if pending.len() > 128 {
-                                                pending.clear();
-                                            }
-                                            pending.insert(echo.clone(), target);
-                                            let mut req = request;
-                                            if let Some(map) = req.as_object_mut() {
-                                                map.insert("echo".into(), Value::String(echo));
-                                            }
-                                            req.to_string()
+                                Some(WsCmd::Action { request, reply, data }) => {
+                                    // 带回执或要数据回传的动作打上 echo，回包在收流分支里配回；
+                                    // 都不需要的（撤回等）照旧 fire-and-forget。
+                                    let payload = if reply.is_some() || data.is_some() {
+                                        echo_seq += 1;
+                                        let echo = format!("openqq-{echo_seq}");
+                                        if pending.len() > 128 {
+                                            pending.clear();
                                         }
-                                        None => request.to_string(),
+                                        pending.insert(echo.clone(), (reply, data));
+                                        let mut req = request;
+                                        if let Some(map) = req.as_object_mut() {
+                                            map.insert("echo".into(), Value::String(echo));
+                                        }
+                                        req.to_string()
+                                    } else {
+                                        request.to_string()
                                     };
                                     let _ = sink.send(Message::Text(payload.into())).await;
                                 }
@@ -254,14 +260,22 @@ async fn run(
 /// 从一个 OneBot 回包里摘出动作回执：echo 命中我们自己发出去的 id 才算。
 fn take_reply(
     raw: &str,
-    pending: &mut std::collections::HashMap<String, (&'static str, i64, String)>,
+    pending: &mut std::collections::HashMap<
+        String,
+        (Option<(&'static str, i64, String)>, Option<tokio::sync::oneshot::Sender<Value>>),
+    >,
 ) -> Option<UiEvent> {
     let v: Value = serde_json::from_str(raw).ok()?;
     let echo = v.get("echo")?.as_str()?;
     if !echo.starts_with("openqq-") {
         return None;
     }
-    let (mtype, id, label) = pending.remove(echo)?;
+    let (reply, data) = pending.remove(echo)?;
+    // 先把原始回包交给 OneBot 服务端（要 message_id 等 data），再走 UI 回执
+    if let Some(tx) = data {
+        let _ = tx.send(v.clone());
+    }
+    let (mtype, id, label) = reply?;
     let retcode = v.get("retcode").and_then(Value::as_i64).unwrap_or(-1);
     let ok = v
         .get("status")
@@ -338,6 +352,8 @@ fn forward(tx: &Notifier, raw: &str) {
             images,
             // WS 通道没有原始 ARK 数据，卡片只能靠 QQ 桥接拿到
             card: String::new(),
+            // 原始消息段留着给 OneBot 服务端转发，别丢 @ 和图片顺序
+            raw: v.get("message").cloned().unwrap_or(Value::Null),
         });
     } else if v.get("status").is_some() {
         // API 回包：群 / 好友名单转成 Names，其余记入事件流
@@ -502,4 +518,38 @@ fn frame_for(mtype: &str, id: i64, text: &str) -> String {
         json!({"message_type": "private", "user_id": id, "message": text})
     };
     json!({"action": "send_msg", "params": params}).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pending_with(
+        data: Option<tokio::sync::oneshot::Sender<Value>>,
+    ) -> std::collections::HashMap<
+        String,
+        (Option<(&'static str, i64, String)>, Option<tokio::sync::oneshot::Sender<Value>>),
+    > {
+        let mut m = std::collections::HashMap::new();
+        m.insert("openqq-1".to_string(), (None, data));
+        m
+    }
+
+    #[test]
+    fn take_reply_把原始回包交给数据通道() {
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        let mut pending = pending_with(Some(tx));
+        let raw = r#"{"status":"ok","retcode":0,"echo":"openqq-1","data":{"message_id":"7"}}"#;
+        assert!(take_reply(raw, &mut pending).is_none());
+        assert!(pending.is_empty());
+        let got = rx.try_recv().unwrap();
+        assert_eq!(got["data"]["message_id"], "7");
+    }
+
+    #[test]
+    fn take_reply_没有回执对象时不产出_ui_事件() {
+        let mut pending = pending_with(None);
+        let raw = r#"{"status":"ok","retcode":0,"echo":"openqq-1"}"#;
+        assert!(take_reply(raw, &mut pending).is_none());
+    }
 }
