@@ -15,7 +15,6 @@
 //!       "aliases": ["hi", "打招呼"],
 //!       "desc": "回一句问候",
 //!       "usage": "/问好",
-//!       "admin_only": false,
 //!       "cooldown": 3,
 //!       "reply": "你好，{name}！"
 //!     }
@@ -143,10 +142,6 @@ impl DeclPlugin {
                     aliases: Box::leak(aliases.into_boxed_slice()),
                     usage,
                     desc: leak(cdesc.trim()),
-                    admin_only: item
-                        .get("admin_only")
-                        .and_then(|x| x.as_bool())
-                        .unwrap_or(false),
                     cooldown: item.get("cooldown").and_then(|x| x.as_u64()).unwrap_or(0),
                 });
                 replies.push(reply);
@@ -263,7 +258,6 @@ mod tests {
             images: vec![],
             card: String::new(),
             msg_id: "1".into(),
-            is_admin: false,
         }
     }
 

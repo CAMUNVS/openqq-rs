@@ -52,7 +52,6 @@ static MEM_CMDS: &[Cmd] = &[
         aliases: &["remember"],
         usage: "/记住 <内容>",
         desc: "让机器人记住一件事",
-        admin_only: false,
         cooldown: 2,
     },
     Cmd {
@@ -60,7 +59,6 @@ static MEM_CMDS: &[Cmd] = &[
         aliases: &["mem"],
         usage: "/记忆 · /忘掉 <关键词>",
         desc: "看看记住了什么",
-        admin_only: false,
         cooldown: 2,
     },
     Cmd {
@@ -68,7 +66,6 @@ static MEM_CMDS: &[Cmd] = &[
         aliases: &["forget"],
         usage: "/忘掉 <关键词> · /忘掉 全部",
         desc: "删掉记忆",
-        admin_only: false,
         cooldown: 2,
     },
 ];
