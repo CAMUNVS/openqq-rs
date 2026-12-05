@@ -290,7 +290,6 @@ impl OpenQq {
                     name: c.name,
                     desc: c.desc,
                     aliases: c.aliases,
-                    admin_only: c.admin_only,
                     default_cd: c.cooldown,
                     on: ov.on,
                     cd: ov.cd.map(|v| v.to_string()).unwrap_or_default(),

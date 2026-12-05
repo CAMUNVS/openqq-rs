@@ -95,7 +95,6 @@ static SUB_CMDS: &[Cmd] = &[Cmd {
     aliases: &["sub"],
     usage: "/订阅 加 <mid> [群号] [备注] · /订阅 删 <mid> · /订阅 列表 · /订阅 查 <mid>",
     desc: "订阅 B 站 UP 主投稿，有新视频推到群",
-    admin_only: true,
     cooldown: 1,
 }];
 

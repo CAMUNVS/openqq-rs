@@ -1,4 +1,4 @@
-//! 设置页：OneBot 地址、桥接目录、插件权限、其他开关。
+//! 设置页：OneBot 地址、桥接目录、测试白名单、其他开关。
 use crate::*;
 
 impl OpenQq {
@@ -113,15 +113,6 @@ impl OpenQq {
                     self.status = "未连接".into();
                 }
             });
-            ui.separator();
-            ui.heading("插件权限");
-            ui.column().w_fill().gap(8).children(|ui| {
-                ui.text("管理员 QQ 号（逗号分隔；本机账号始终是管理员）").text_sm().muted();
-                ui.text_input(&mut self.admins_text).placeholder("例如 123456789");
-            });
-            ui.text("只有管理员能用群管等管理命令；每群开关在「插件」页的插件设置里。")
-                .text_sm()
-                .muted();
             ui.separator();
             ui.heading("测试发送白名单");
             ui.checkbox(&mut self.test_only, "只往白名单里的 QQ / 群发消息（测试模式）");
