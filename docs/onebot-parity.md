@@ -126,6 +126,8 @@ P0 = R2 必须过契约测试；P1 = R2 收尾；P2 = R3 之后。
 - 页面：按上表逐项打勾，不要求像素一致。
 - 未知项：标“待实测”，不进验收，等真机录帧后回填。
 
+已跑通一次 mock 端到端（2026-12-06）：app 连 `tools/mock-onebot.cjs`，外部客户端打 OneBot 端口（测试用 6701）——`get_login_info` 拿到 self_id、`get_group_list` 两项、`send_group_msg` 返回上游 `message_id`、`delete_msg` 带 `openqq_ref`、`set_group_ban` 透传、`notice.group_increase` 推到 WS 客户端。未覆盖的仍是注入通道。
+
 ## 5. 待实测清单
 
 以下只能靠真机或快照确认，先记着，不要当成已实现：

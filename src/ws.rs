@@ -279,9 +279,14 @@ fn take_reply(
         return None;
     }
     let (reply, data) = pending.remove(echo)?;
-    // 先把原始回包交给 OneBot 服务端（要 message_id 等 data），再走 UI 回执
+    // 先把原始回包交给 OneBot 服务端（要 message_id 等 data），再走 UI 回执。
+    // 内部 echo（openqq-N）不能漏给客户端：HTTP 的 echo 由协议层按请求回填。
     if let Some(tx) = data {
-        let _ = tx.send(v.clone());
+        let mut resp = v.clone();
+        if let Some(obj) = resp.as_object_mut() {
+            obj.remove("echo");
+        }
+        let _ = tx.send(resp);
     }
     let (mtype, id, label) = reply?;
     let retcode = v.get("retcode").and_then(Value::as_i64).unwrap_or(-1);
@@ -570,6 +575,8 @@ mod tests {
         assert!(pending.is_empty());
         let got = rx.try_recv().unwrap();
         assert_eq!(got["data"]["message_id"], "7");
+        // 内部 echo 不该漏给客户端
+        assert!(got.get("echo").is_none());
     }
 
     #[test]
