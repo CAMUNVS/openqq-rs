@@ -56,6 +56,12 @@ pub enum UiEvent {
         mtype: &'static str,
         entries: Vec<(i64, String)>,
     },
+    /// 登录账号就绪：桥接的 `session_ready` / WS 的 lifecycle。
+    /// OneBot 服务端的 `get_login_info`、事件 `self_id` 都靠它。
+    Account {
+        user_id: i64,
+        nickname: String,
+    },
     Event {
         time: String,
         kind: String,
@@ -395,6 +401,12 @@ fn forward(tx: &Notifier, raw: &str) {
             }
         }
     } else {
+        // lifecycle 一类的 meta 事件带 self_id：顺手把登录账号交给宿主
+        if post_type == "meta_event" {
+            if let Some(sid) = v.get("self_id").and_then(Value::as_i64).filter(|s| *s > 0) {
+                tx.send(UiEvent::Account { user_id: sid, nickname: String::new() });
+            }
+        }
         let kind = if post_type.is_empty() {
             "api.echo".to_string()
         } else {

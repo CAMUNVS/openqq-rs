@@ -136,17 +136,20 @@ impl Default for State {
 }
 
 impl State {
-    /// QQ 侧登录成功后调用；R2 从桥接的 `session_ready` 里接。
-    #[allow(dead_code)] // 等 R2 接登录态
+    /// QQ 侧登录成功后调用；来自桥接 `session_ready` / WS lifecycle。
     pub fn set_account(&self, user_id: i64, nickname: impl Into<String>) {
         if let Ok(mut a) = self.account.write() {
             *a = (user_id, nickname.into());
         }
     }
 
-    #[allow(dead_code)] // 等 R2 接登录态
     pub fn set_online(&self, online: bool) {
         self.online.store(online, Ordering::Relaxed);
+    }
+
+    /// 当前已知账号；0 表示还没拿到（登录前 / 桥接太旧）。
+    pub fn account_id(&self) -> i64 {
+        self.login().0
     }
 
     /// 往所有 WS 连接推一条 OneBot 事件；没有连接时静默丢弃。
@@ -768,6 +771,7 @@ mod tests {
     async fn login_info_reads_state() {
         let (addr, st) = boot("").await;
         st.set_account(10001, "测试号");
+        assert_eq!(st.account_id(), 10001);
         let (_, v) = call(addr, get("/get_login_info")).await;
         assert_eq!(v["data"]["user_id"], 10001);
         assert_eq!(v["data"]["nickname"], "测试号");

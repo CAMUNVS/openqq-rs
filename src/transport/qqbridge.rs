@@ -237,6 +237,15 @@ fn card_of(elements: &Value) -> String {
 fn convert(frame: &Value) -> Option<UiEvent> {
     let kind = frame.get("type").and_then(Value::as_str).unwrap_or("");
     match kind {
+        // 登录就绪：把 self_id 交给宿主，OneBot 服务端拿它当 self_id / 账号
+        "session_ready" => Some(UiEvent::Account {
+            user_id: loose_i64(frame.get("self_id")).unwrap_or(0),
+            nickname: frame
+                .get("nickname")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        }),
         "message" => {
             let msg = frame.get("message")?;
             let chat_type = loose_i64(msg.get("chatType")).unwrap_or(1);
@@ -638,6 +647,18 @@ mod tests {
                 assert_eq!(id, 10001);
             }
             other => panic!("应当解析成消息，得到 {other:?}"),
+        }
+    }
+
+    #[test]
+    fn convert_会话就绪带账号() {
+        let frame = json!({"type":"session_ready","self_id":"123456","services":["message","send_msg"]});
+        match convert(&frame) {
+            Some(UiEvent::Account { user_id, nickname }) => {
+                assert_eq!(user_id, 123456);
+                assert!(nickname.is_empty());
+            }
+            other => panic!("应当解析成账号事件，得到 {other:?}"),
         }
     }
 

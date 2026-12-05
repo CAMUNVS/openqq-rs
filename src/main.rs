@@ -868,11 +868,47 @@ impl OpenQq {
                     // 断开后别让插件心跳继续跑（签到这类动作会立刻失败）
                     if s.contains("断开") {
                         self.qq_ready = false;
+                        if let Some(ob) = onebot::state() {
+                            ob.set_online(false);
+                        }
                     }
                     self.status = s;
                 }
+                UiEvent::Account { user_id, nickname } => {
+                    // 登录就绪：OneBot 的 get_login_info / self_id 从这里来
+                    if user_id > 0 {
+                        if let Some(ob) = onebot::state() {
+                            ob.set_account(user_id, nickname.clone());
+                            ob.set_online(true);
+                        }
+                        if !nickname.is_empty() {
+                            self.names.entry(("private", user_id)).or_insert_with(|| nickname.clone());
+                        }
+                    }
+                    self.qq_ready = true;
+                    let detail = if user_id > 0 {
+                        format!("登录账号 {user_id} 已就绪")
+                    } else {
+                        "QQ 会话就绪（未拿到账号）".into()
+                    };
+                    self.push_event(Event {
+                        time: "--:--:--".into(),
+                        kind: "session_ready".into(),
+                        detail,
+                        born: std::time::Instant::now(),
+                    });
+                }
                 UiEvent::Message { time, from, text, mtype, id, uid, self_id, msg_id, ats, images, card, raw } => {
                     let mt: &'static str = if mtype == "group" { "group" } else { "private" };
+                    // 消息自带的 self_id 是兜底：桥接没发 session_ready 时也能认账号
+                    if self_id > 0 {
+                        if let Some(ob) = onebot::state() {
+                            if ob.account_id() == 0 {
+                                ob.set_account(self_id, "");
+                                ob.set_online(true);
+                            }
+                        }
+                    }
                     // 转发给 OneBot 服务端；没起服务时 state() 是 None，开销就一次读
                     if let Some(ob) = onebot::state() {
                         let mid = ob.intern_msg_id(&msg_id);
