@@ -12,6 +12,13 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// AstrBot 首次初始化 WebUI 时使用的固定密码。
+///
+/// 只在 AstrBot 还没有 `data/cmd_config.json` 里的可用密码时生效；
+/// 已经初始化过的实例不会被这个环境变量覆盖，用户改过的密码也不会丢。
+pub const ASTRBOT_INITIAL_PASSWORD: &str = "RustQQ-2026";
+const ASTRBOT_INITIAL_PASSWORD_ENV: &str = "ASTRBOT_DASHBOARD_INITIAL_PASSWORD";
+
 /// 三种运行模式。同一个 QQ 账号同一时间只应该跑一种，避免双回。
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -354,7 +361,10 @@ impl Manager {
             self.cfg.astrbot.exe = p.display().to_string();
             self.cfg.astrbot.args = args;
             self.cfg.astrbot.workdir = root.display().to_string();
-            out.push(format!("AstrBot：{}", p.display()));
+            out.push(format!(
+                "AstrBot：{}（首次 WebUI 账号 astrbot / 密码 {ASTRBOT_INITIAL_PASSWORD}）",
+                p.display()
+            ));
         }
 
         // 外置模式默认 NapCat；只检测到 SnowLuma 时自动换过去，少一个让用户选的地方。
@@ -471,6 +481,11 @@ impl Manager {
             .stderr(Stdio::piped());
         for (k, v) in &cfg.env {
             cmd.env(k, v);
+        }
+        // AstrBot 首次初始化会随机生成 WebUI 密码；从 RustQQ 启动时固定成可预期的值。
+        // 已有 data/cmd_config.json 的实例不会读取它，所以不会覆盖用户改过的密码。
+        if kind == Kind::AstrBot && !cfg.env.contains_key(ASTRBOT_INITIAL_PASSWORD_ENV) {
+            cmd.env(ASTRBOT_INITIAL_PASSWORD_ENV, ASTRBOT_INITIAL_PASSWORD);
         }
         #[cfg(windows)]
         {
@@ -880,5 +895,15 @@ mod tests {
         let back: Configs = serde_json::from_str(&text).unwrap();
         assert_eq!(back.mode, Mode::Direct);
         assert_eq!(back.napcat.exe, c.napcat.exe);
+    }
+
+    #[test]
+    fn astrbot_initial_password_meets_ui_policy() {
+        // AstrBot 4.x 要求至少 8 位，且同时含大写、小写和数字。
+        let p = ASTRBOT_INITIAL_PASSWORD;
+        assert!(p.chars().count() >= 8);
+        assert!(p.chars().any(|c| c.is_ascii_uppercase()));
+        assert!(p.chars().any(|c| c.is_ascii_lowercase()));
+        assert!(p.chars().any(|c| c.is_ascii_digit()));
     }
 }

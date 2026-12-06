@@ -27,7 +27,7 @@ RustQQ 是用 Rust 重写的 QQ 机器人桌面客户端，替代上游 [feijx3/
 
 最新版在 [Releases](https://github.com/CAMUNVS/rustqq/releases)：
 
-> RustQQ 0.2.7 已内置 NapCat / SnowLuma，并修复运行模式卡片与安装包图标；安装包见 Releases 最新版。
+> RustQQ 0.2.7 固定了 AstrBot 首次 WebUI 密码，并让启动器异步打开应用，避免点 AstrBot / SnowLuma 时窗口卡住；安装包见 Releases 最新版。
 
 | 文件 | 适合 | 说明 |
 |---|---|---|
@@ -95,6 +95,7 @@ cmd /c "`"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7
    - 卡片内可切 **NapCat** / **SnowLuma**；同一时间只跑一个。
    - NapCat WebUI：`http://127.0.0.1:6099/webui?token=rustqq-local`
    - SnowLuma WebUI：`http://127.0.0.1:5099`，初始账号 `admin`，初始密码 `rustqq-2026`（首次启动日志也会写，登录后请改）
+   - AstrBot WebUI：`http://127.0.0.1:6185`，从 RustQQ 首次启动时账号 `astrbot`，初始密码 `RustQQ-2026`；已有 `data/cmd_config.json` 的实例或改过密码的实例不会被覆盖。
    - AstrBot 默认接 `ws://127.0.0.1:6199/ws`；RustQQ 负责把协议端 OneBot 配置指过去。
 3. **直连**：RustQQ 直接把 QQ 桥接暴露给 AstrBot，不需要额外协议端。
 

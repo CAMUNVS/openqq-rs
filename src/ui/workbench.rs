@@ -333,6 +333,13 @@ impl OpenQq {
             ui.text("Ctrl+K 呼出 · Ctrl+Alt+Space 全局").text_sm().muted();
             ui.text(" ").text_size(1).w(16);
         });
+        ui.text(format!(
+            "面板首次登录：AstrBot astrbot / {}（从 RustQQ 首次启动）· SnowLuma admin / {}",
+            crate::services::ASTRBOT_INITIAL_PASSWORD,
+            crate::runtime::SNOWLUMA_PASSWORD
+        ))
+        .text_sm()
+        .muted();
         let mut submitted = false;
         ui.row().w_fill().children(|ui| {
             if ui

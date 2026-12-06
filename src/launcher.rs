@@ -75,18 +75,34 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<AppEntry>) {
 }
 
 /// 用系统默认方式打开（快捷方式 / exe / 文档都行）。
+///
+/// ShellExecute 可能被默认浏览器、杀软或目标程序的 DDE 握手拖住；放到后台线程，
+/// UI 帧不等待它返回，启动器就不会出现“点一下卡几秒”的假死。
 pub(crate) fn launch(path: &Path) {
+    let path = path.to_path_buf();
+    std::thread::Builder::new()
+        .name("shell-open".into())
+        .spawn(move || launch_blocking(&path))
+        .ok();
+}
+
+fn launch_blocking(path: &Path) {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::System::Com::{
+            CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+        };
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
         use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        // ShellExecute 可能走 Shell 扩展 / 快捷方式解析，后台线程也补一次 COM 初始化。
+        let hr = unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
         let wide = |s: &std::ffi::OsStr| -> Vec<u16> {
             s.encode_wide().chain(std::iter::once(0)).collect()
         };
         let op = wide(std::ffi::OsStr::new("open"));
         let file = wide(path.as_os_str());
-        unsafe {
+        let rc = unsafe {
             ShellExecuteW(
                 std::ptr::null_mut(),
                 op.as_ptr(),
@@ -94,7 +110,18 @@ pub(crate) fn launch(path: &Path) {
                 std::ptr::null(),
                 std::ptr::null(),
                 SW_SHOWNORMAL,
-            );
+            )
+        };
+        if hr >= 0 {
+            unsafe { CoUninitialize() };
+        }
+        // ShellExecute 返回值 <= 32 表示失败；移动端/无 shell 环境才会走到这里。
+        if rc as isize <= 32 {
+            crate::logs::log(format!(
+                "[启动器] 打开失败（ShellExecute {}）：{}",
+                rc as isize,
+                path.display()
+            ));
         }
     }
     #[cfg(not(windows))]

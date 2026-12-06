@@ -35,6 +35,15 @@ impl OpenQq {
             crate::services::Mode::Direct | crate::services::Mode::Native => String::new(),
         };
         let astrbot_panel = self.svc.cfg.astrbot.webui.clone();
+        let panel_hint = if panel_url.is_empty() && astrbot_panel.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "首次登录：AstrBot 账号 astrbot / 密码 {}（仅从 RustQQ 首次启动生效）；SnowLuma 账号 admin / 密码 {}。登录后请改密。",
+                crate::services::ASTRBOT_INITIAL_PASSWORD,
+                crate::runtime::SNOWLUMA_PASSWORD
+            )
+        };
         // 与人格 / 外观页同一套缓动滚动
         let (_, page_info) = self.settings_scroll.show_with(
             ui,
@@ -146,6 +155,9 @@ impl OpenQq {
                     redetect = true;
                 }
             });
+            if !panel_hint.is_empty() {
+                ui.text(panel_hint.as_str()).text_sm().muted();
+            }
             ui.separator();
             ui.heading("OneBot 连接");
             ui.column().w_fill().gap(8).children(|ui| {

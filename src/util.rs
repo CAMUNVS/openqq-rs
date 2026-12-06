@@ -37,7 +37,18 @@ pub fn fmt_time(secs: i64) -> String {
 }
 
 /// 用系统默认浏览器打开网址（申请 API Key 之类的跳转）。
+///
+/// 交给后台线程：默认浏览器冷启动、DDE 握手都可能拖住几百毫秒到几秒，
+/// 不能让它占住 UI 帧。
 pub fn open_url(url: &str) {
+    let url = url.to_owned();
+    std::thread::Builder::new()
+        .name("open-url".into())
+        .spawn(move || open_url_blocking(&url))
+        .ok();
+}
+
+fn open_url_blocking(url: &str) {
     #[cfg(windows)]
     {
         // 第一个空参数是窗口标题占位，少了它 start 会把网址当标题

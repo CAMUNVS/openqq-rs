@@ -18,7 +18,7 @@ const SNOWLUMA_ZIP: &str = "snowluma-v2.4.2.zip";
 const NAPCAT_WEBUI_PORT: u16 = 6099;
 const SNOWLUMA_WEBUI_PORT: u16 = 5099;
 const NAPCAT_WEBUI_TOKEN: &str = "rustqq-local";
-const SNOWLUMA_PASSWORD: &str = "rustqq-2026";
+pub const SNOWLUMA_PASSWORD: &str = "rustqq-2026";
 
 #[derive(Clone, Debug, Default)]
 pub struct Ready {
