@@ -30,7 +30,7 @@ P0 = R2 必须过契约测试；P1 = R2 收尾；P2 = R3 之后。
 | `delete_msg` | P0 | 🟢 | 整数 id → 原始 id + `openqq_ref`（桥接）/ `message_id`（WS）；待真 QQ 实测 |
 | `get_login_info` | P0 | ✅ | HTTP/WS 都有；账号等桥接登录态接进来（R2） |
 | `get_status` | P0 | ✅ | online / app_initialized / uptime_ms |
-| `get_version_info` | P0 | ✅ | app_name=openqq-rs / protocol_version=v11 |
+| `get_version_info` | P0 | ✅ | app_name=rustqq / protocol_version=v11 |
 | `get_group_list` | P0 | 🟢 | 透传上游；桥接是否支持待真机 |
 | `get_friend_list` | P0 | 🟢 | 同上 |
 | `get_group_member_info` | P1 | 🟢 | 透传；`no_cache` 一并带过去 |

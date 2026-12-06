@@ -164,7 +164,7 @@ Start-ScheduledTask -TaskName 'OpenQQRSParity'
 
 ```powershell
 Stop-ScheduledTask -TaskName 'OpenQQRSParity'
-Get-Process openqq-rs -ErrorAction SilentlyContinue | Stop-Process
+Get-Process rustqq -ErrorAction SilentlyContinue | Stop-Process
 ```
 
 `keep-alive.cmd` 只负责“拉起一次 + 挂住父进程”，**不会在 app 崩溃后自动重启**。如果任务还在 Running 但 6700 没了，说明 app 已退出，需要停任务、清进程、再启动任务。
@@ -183,7 +183,7 @@ UI 自动化可用 `omni_device_use`，但窗口句柄跨轮会失效；每次�
 ```powershell
 Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:6700/get_login_info' -ContentType 'application/json' -Body '{}'
 Get-NetTCPConnection -LocalPort 6700 -State Listen
-Get-Process openqq-rs | Select-Object Id, StartTime
+Get-Process rustqq | Select-Object Id, StartTime
 Get-ScheduledTask -TaskName 'OpenQQRSParity' | Select-Object State
 ```
 
