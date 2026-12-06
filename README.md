@@ -27,7 +27,7 @@ RustQQ 是用 Rust 重写的 QQ 机器人桌面客户端，替代上游 [feijx3/
 
 最新版在 [Releases](https://github.com/CAMUNVS/rustqq/releases)：
 
-> RustQQ 0.2.7 固定了 AstrBot 首次 WebUI 密码，并让启动器异步打开应用，避免点 AstrBot / SnowLuma 时窗口卡住；安装包见 Releases 最新版。
+> RustQQ 0.2.8 固定了 AstrBot 首次 WebUI 密码，并让启动器异步打开应用，避免点 AstrBot / SnowLuma 时窗口卡住；安装包见 Releases 最新版。
 
 | 文件 | 适合 | 说明 |
 |---|---|---|
@@ -43,7 +43,7 @@ RustQQ 是用 Rust 重写的 QQ 机器人桌面客户端，替代上游 [feijx3/
 自己出包：
 
 ```powershell
-powershell -File packaging\build-release.ps1 -Version 0.2.7
+powershell -File packaging\build-release.ps1 -Version 0.2.8
 ```
 
 ## 它是什么 / 不是什么
