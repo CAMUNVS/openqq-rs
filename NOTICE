@@ -5,9 +5,13 @@
 RustQQ（原名 OpenQQ-rs）是 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ) 的**非官方** Rust 重实现，
 由第三方开发者维护，与上游作者**没有隶属、合作或背书关系**。
 
-继承自上游的部分是 `third_party/openqq-native/`（QQ NT 注入层，14 个文件原样拷贝，
-未修改）。上游于 2026-11-30 清空了仓库源码，本项目保留了清空前的快照，
+继承自上游的部分是 `third_party/openqq-native/`（QQ NT 注入层，原样快照）。
+上游于 2026-11-30 清空了仓库源码，本项目保留了清空前的快照，
 来源与版本记在 `third_party/openqq-native/UPSTREAM.md`。
+
+0.2.4.3 起，为支持「热附着 / OpenQQ 重启自动重连 / 固定账号」，本项目修改了
+`third_party/openqq-native/session.cjs`：增加固定 socket 重连、`session_ready`
+重放、`target_uin` 会话过滤与 agent 状态文件。其余 C++ / 预编译二进制仍来自上游快照。
 
 因为包含 AGPL-3.0 代码，整仓（含本项目新写的 Rust 代码）**必须**按 AGPL-3.0-or-later 发布。
 这不是可选项：删除上游署名或改用其他许可证，会使本项目的授权对下游自动失效。
@@ -19,9 +23,9 @@ RustQQ（原名 OpenQQ-rs）是 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ
 - 来源：https://github.com/feijx3/OpenQQ （`native/` 目录，上游版本 0.4.0）
 - 许可证：AGPL-3.0-or-later
 - 版权：the OpenQQ contributors
-- 说明：QQ NT 注入层（launch.cpp / bootstrap.cpp / session.cjs / actions.cjs 等）原样引入，
-  与本项目的 Rust 宿主通过命名管道通信。**未做修改**，逐字节与上游快照一致；
-  改动登记表在 `third_party/openqq-native/UPSTREAM.md`。
+- 说明：QQ NT 注入层（launch.cpp / bootstrap.cpp / session.cjs / actions.cjs 等）来源快照，
+  与本项目的 Rust 宿主通过命名管道通信。0.2.4.3 对 session.cjs 的热附着修改见上；
+  其余文件保持上游快照，改动登记表在 `third_party/openqq-native/UPSTREAM.md`。
 
 ### vendor/cpui、vendor/cpui-render
 

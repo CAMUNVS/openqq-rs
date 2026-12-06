@@ -85,6 +85,10 @@ pub fn native_paths() -> Result<(String, String, String), String> {
         }
     }
     candidates.push(app_dir().join("native"));
+    // 工作副本兼容：0.4 自有 launcher 还没落地时，允许直接复用仓库里
+    // third_party/openqq-native 的上游注入链（仅本机调试，不进安装包）。
+    candidates.push(app_dir().join("third_party").join("openqq-native"));
+    candidates.push(app_dir().join("..").join("..").join("third_party").join("openqq-native"));
     let mut tried = Vec::new();
     for dir in &candidates {
         let launch = dir.join("bin").join("qqbridge-launch.exe");

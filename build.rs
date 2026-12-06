@@ -99,6 +99,21 @@ fn main() {
                  （0.4 M1 允许：程序照常起，挂接 QQ 时会提示缺 native）"
             );
         }
+
+        // 0.4 自有 launcher 尚未落地：把仓库里的上游注入链作为过渡 runtime 一起拷到
+        // 产物 native/ 下。native_paths 会优先找自有 qqbridge-launch.exe，找不到时
+        // 回退到这里的 openqq-launch.exe + openqq-bootstrap.dll + session.cjs。
+        // 这样开发机和安装包都不再依赖源码树里的 third_party 路径。
+        let upstream = Path::new("third_party").join("openqq-native");
+        if upstream.is_dir() {
+            let _ = std::fs::create_dir_all(dst.join("bin"));
+            let _ = std::fs::copy(upstream.join("bin").join("openqq-launch.exe"), dst.join("bin").join("openqq-launch.exe"));
+            let _ = std::fs::copy(upstream.join("bin").join("openqq-bootstrap.dll"), dst.join("bin").join("openqq-bootstrap.dll"));
+            for name in ["actions.cjs", "admin.cjs", "common.cjs", "cq.cjs", "elements.cjs", "events.cjs", "session.cjs", "system.cjs"] {
+                let _ = std::fs::copy(upstream.join(name), dst.join(name));
+            }
+            println!("cargo:rerun-if-changed={}", upstream.display());
+        }
     } else {
         println!("cargo:warning=找不到产物目录，native/ 未拷贝");
     }

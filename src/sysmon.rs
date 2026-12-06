@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use sysinfo::{Disks, Networks, ProcessesToUpdate, System};
+use sysinfo::{CpuRefreshKind, Disks, Networks, ProcessesToUpdate, System};
 
 /// 曲线保留的采样点数（1 秒一个，约 90 秒）
 pub(crate) const HIST: usize = 90;
@@ -24,8 +24,13 @@ pub(crate) struct DiskInfo {
 pub(crate) struct ProcInfo {
     pub pid: u32,
     pub name: String,
+    /// sysinfo 的 ProcessStatus Debug 名，界面负责翻成中文
+    pub status: String,
     pub cpu: f32,
     pub mem: u64,
+    /// 本次刷新间隔内的磁盘读写，单位字节/秒
+    pub disk_read: u64,
+    pub disk_write: u64,
     pub exe: String,
 }
 
@@ -36,6 +41,8 @@ pub(crate) struct Snapshot {
     /// 每个核心的占用，画小柱状用
     pub cores: Vec<f32>,
     pub cpu_brand: String,
+    /// 当前频率（MHz），取第一个逻辑核
+    pub cpu_freq: u64,
     pub mem_used: u64,
     pub mem_total: u64,
     pub swap_used: u64,
@@ -51,10 +58,18 @@ pub(crate) struct Snapshot {
     pub os: String,
     pub kernel: String,
     pub proc_count: usize,
-    /// 按 CPU 降序，最多 200 条
+    /// 按 CPU 降序，最多 400 条
     pub procs: Vec<ProcInfo>,
     /// (cpu, mem 百分比) 历史
     pub hist: VecDeque<(f32, f32)>,
+    /// 每个逻辑核的占用历史，CPU 详情页的「内核」网格用
+    pub core_hist: Vec<VecDeque<f32>>,
+    /// 主磁盘读写速率历史（字节/秒）
+    pub disk_hist: VecDeque<f32>,
+    /// 当前所有进程磁盘读写合计（字节/秒）
+    pub disk_rate: u64,
+    /// (接收, 发送) 字节/秒历史
+    pub net_hist: VecDeque<(f32, f32)>,
     pub at: Option<Instant>,
 }
 
@@ -88,18 +103,22 @@ fn sampler(snap: Arc<Mutex<Snapshot>>) {
     let mut last_rx: u64 = nets.list().values().map(|n| n.total_received()).sum();
     let mut last_tx: u64 = nets.list().values().map(|n| n.total_transmitted()).sum();
     let mut hist: VecDeque<(f32, f32)> = VecDeque::with_capacity(HIST);
+    let mut core_hist: Vec<VecDeque<f32>> = Vec::new();
+    let mut disk_hist: VecDeque<f32> = VecDeque::with_capacity(HIST);
+    let mut net_hist: VecDeque<(f32, f32)> = VecDeque::with_capacity(HIST);
     let mut slow = 0u32;
 
     loop {
         let t0 = Instant::now();
-        sys.refresh_cpu_usage();
+        sys.refresh_cpu_specifics(CpuRefreshKind::nothing().with_cpu_usage().with_frequency());
         sys.refresh_memory();
         sys.refresh_processes(ProcessesToUpdate::All, true);
 
+        nets.refresh(false);
         if slow % 5 == 0 {
-            nets.refresh(true);
             disks.refresh(true);
         }
+        let first_sample = slow == 0;
         slow = slow.wrapping_add(1);
 
         let now = Instant::now();
@@ -108,27 +127,63 @@ fn sampler(snap: Arc<Mutex<Snapshot>>) {
 
         let rx: u64 = nets.list().values().map(|n| n.total_received()).sum();
         let tx: u64 = nets.list().values().map(|n| n.total_transmitted()).sum();
-        let d_rx = rx.saturating_sub(last_rx);
-        let d_tx = tx.saturating_sub(last_tx);
+        let d_rx = if first_sample {
+            0
+        } else {
+            rx.saturating_sub(last_rx)
+        };
+        let d_tx = if first_sample {
+            0
+        } else {
+            tx.saturating_sub(last_tx)
+        };
         last_rx = rx;
         last_tx = tx;
+        let rx_rate = (d_rx as f32 / dt) as u64;
+        let tx_rate = (d_tx as f32 / dt) as u64;
 
         let mem_used = sys.used_memory();
         let mem_total = sys.total_memory().max(1);
         let cpu = sys.global_cpu_usage();
+        let cores: Vec<f32> = sys.cpus().iter().map(|c| c.cpu_usage()).collect();
+        if core_hist.len() != cores.len() {
+            core_hist = cores.iter().map(|_| VecDeque::with_capacity(HIST)).collect();
+        }
+        if !first_sample {
+            for (i, c) in cores.iter().enumerate() {
+                core_hist[i].push_back(*c);
+                while core_hist[i].len() > HIST {
+                    core_hist[i].pop_front();
+                }
+            }
+        }
 
         let mut procs: Vec<ProcInfo> = sys
             .processes()
             .iter()
-            .map(|(pid, p)| ProcInfo {
-                pid: pid.as_u32(),
-                name: p.name().to_string_lossy().into_owned(),
-                cpu: p.cpu_usage(),
-                mem: p.memory(),
-                exe: p
-                    .exe()
-                    .map(|e| e.display().to_string())
-                    .unwrap_or_default(),
+            .map(|(pid, p)| {
+                let (disk_read, disk_write) = if first_sample {
+                    (0, 0)
+                } else {
+                    let du = p.disk_usage();
+                    (
+                        (du.read_bytes as f32 / dt) as u64,
+                        (du.written_bytes as f32 / dt) as u64,
+                    )
+                };
+                ProcInfo {
+                    pid: pid.as_u32(),
+                    name: p.name().to_string_lossy().into_owned(),
+                    status: format!("{:?}", p.status()),
+                    cpu: p.cpu_usage() / cores.len().max(1) as f32,
+                    mem: p.memory(),
+                    disk_read,
+                    disk_write,
+                    exe: p
+                        .exe()
+                        .map(|e| e.display().to_string())
+                        .unwrap_or_default(),
+                }
             })
             .collect();
         procs.sort_by(|a, b| {
@@ -138,12 +193,18 @@ fn sampler(snap: Arc<Mutex<Snapshot>>) {
                 .then_with(|| b.mem.cmp(&a.mem))
         });
         let proc_count = procs.len();
-        procs.truncate(200);
+        let disk_rate = procs
+            .iter()
+            .map(|p| p.disk_read.saturating_add(p.disk_write))
+            .sum::<u64>();
+        procs.truncate(400);
 
         let pct = mem_used as f32 / mem_total as f32 * 100.0;
-        hist.push_back((cpu, pct));
-        while hist.len() > HIST {
-            hist.pop_front();
+        if !first_sample {
+            hist.push_back((cpu, pct));
+            while hist.len() > HIST {
+                hist.pop_front();
+            }
         }
 
         let dk: Vec<DiskInfo> = disks
@@ -157,21 +218,33 @@ fn sampler(snap: Arc<Mutex<Snapshot>>) {
             })
             .collect();
 
+        disk_hist.push_back(disk_rate as f32);
+        while disk_hist.len() > HIST {
+            disk_hist.pop_front();
+        }
+        if !first_sample {
+            net_hist.push_back((rx_rate as f32, tx_rate as f32));
+            while net_hist.len() > HIST {
+                net_hist.pop_front();
+            }
+        }
+
         let snap_new = Snapshot {
             cpu,
-            cores: sys.cpus().iter().map(|c| c.cpu_usage()).collect(),
+            cores: cores.clone(),
             cpu_brand: sys
                 .cpus()
                 .first()
                 .map(|c| c.brand().trim().to_string())
                 .unwrap_or_default(),
+            cpu_freq: sys.cpus().first().map(|c| c.frequency()).unwrap_or(0),
             mem_used,
             mem_total,
             swap_used: sys.used_swap(),
             swap_total: sys.total_swap(),
             disks: dk,
-            net_rx: (d_rx as f32 / dt) as u64,
-            net_tx: (d_tx as f32 / dt) as u64,
+            net_rx: rx_rate,
+            net_tx: tx_rate,
             net_rx_total: rx,
             net_tx_total: tx,
             uptime: System::uptime(),
@@ -187,6 +260,10 @@ fn sampler(snap: Arc<Mutex<Snapshot>>) {
             proc_count,
             procs,
             hist: hist.clone(),
+            core_hist: core_hist.clone(),
+            disk_hist: disk_hist.clone(),
+            disk_rate,
+            net_hist: net_hist.clone(),
             at: Some(now),
         };
         if let Ok(mut s) = snap.lock() {
@@ -220,17 +297,4 @@ pub(crate) fn human_bytes(v: u64) -> String {
 /// 速率：1.2 MB/s
 pub(crate) fn human_rate(v: u64) -> String {
     format!("{}/s", human_bytes(v))
-}
-
-/// 秒变 3 天 04:12:33
-pub(crate) fn human_uptime(secs: u64) -> String {
-    let d = secs / 86400;
-    let h = secs % 86400 / 3600;
-    let m = secs % 3600 / 60;
-    let s = secs % 60;
-    if d > 0 {
-        format!("{d} 天 {h:02}:{m:02}:{s:02}")
-    } else {
-        format!("{h:02}:{m:02}:{s:02}")
-    }
 }

@@ -6,14 +6,14 @@
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
-use cpui::{Color, Font, Key, Rect, Shortcut, Sizing, Style};
+use cpui::{Color, Font, IconName, Key, Painter, Rect, Shortcut, Sizing, Style, Theme};
 
 use crate::audio;
 use crate::launcher;
 use crate::logs;
 use crate::subtitle;
-use crate::sysmon::{self, human_bytes, human_rate, human_uptime, Snapshot};
-use crate::workbench::Tab;
+use crate::sysmon::{self, human_bytes, human_rate, Snapshot};
+use crate::workbench::{PerfPane, Tab};
 use crate::*;
 
 /// 一条启动器结果
@@ -73,253 +73,85 @@ impl OpenQq {
             ui.text("正在采样…").muted();
             return;
         }
-        let card = |ui: &mut Ui<'_>, title: &str| {
-            ui.card().w_fill().p(14).gap(6).children(|ui| {
-                ui.text(title).text_sm().muted();
+        let current = self.wb.info_pane;
+        let mut pick = None;
+        ui.scroll().w_fill().h_fill().children(|ui| {
+            ui.row().w_fill().gap(22).pr(14).children(|ui| {
+                info_sidebar(ui, &s, theme, current, &mut pick);
+                info_detail(ui, &s, theme, current);
             });
-        };
-        let _ = card;
-
-        let hover = move |st: Style| {
-            st.bg(theme.surface.mix(theme.accent, 0.09))
-                .border(1.5, theme.accent.alpha(0.9))
-                .shadow(28, 10, theme.shadow)
-                .offset(0.0, -2.0)
-        };
-
-        ui.row().w_fill().gap(20).pl(15).children(|ui| {
-            // CPU
-            ui.card()
-                .w_fill()
-                .h(150.0)
-                .p(14)
-                .gap(6)
-                .hover(hover)
-                .children(|ui| {
-                ui.text("CPU").text_sm().muted();
-                ui.row().w_fill().gap(6).children(|ui| {
-                    ui.text(format!("{:.0}%", s.cpu)).text_size(26);
-                    ui.spacer();
-                    ui.text(format!("{} 核", s.cores.len())).text_sm().muted();
-                });
-                bar(ui, s.cpu / 100.0, theme.accent, 8.0);
-                ui.text(if s.cpu_brand.is_empty() {
-                    "—".to_string()
-                } else {
-                    clip_mid(&s.cpu_brand, 46)
-                })
-                .text_sm()
-                .muted();
-            });
-            // 内存
-            let mp = s.mem_used as f32 / s.mem_total.max(1) as f32 * 100.0;
-            ui.card()
-                .w_fill()
-                .h(150.0)
-                .p(14)
-                .gap(6)
-                .hover(hover)
-                .children(|ui| {
-                ui.text("内存").text_sm().muted();
-                ui.row().w_fill().gap(6).children(|ui| {
-                    ui.text(format!("{mp:.0}%")).text_size(26);
-                    ui.spacer();
-                    ui.text(format!(
-                        "{} / {}",
-                        human_bytes(s.mem_used),
-                        human_bytes(s.mem_total)
-                    ))
-                    .text_sm()
-                    .muted();
-                });
-                bar(ui, mp / 100.0, theme.accent, 8.0);
-                let swap = if s.swap_total > 0 {
-                    format!(
-                        "交换 {} / {}",
-                        human_bytes(s.swap_used),
-                        human_bytes(s.swap_total)
-                    )
-                } else {
-                    "无交换分区".to_string()
-                };
-                ui.text(swap).text_sm().muted();
-            });
-            ui.text(" ").text_size(1).w(16);
         });
-        ui.text(" ").text_size(10);
-
-        ui.row().w_fill().gap(20).pl(15).children(|ui| {
-            // 磁盘
-            ui.card()
-                .w_fill()
-                .h(150.0)
-                .p(14)
-                .gap(8)
-                .hover(hover)
-                .children(|ui| {
-                ui.text("磁盘").text_sm().muted();
-                if s.disks.is_empty() {
-                    ui.text("没有可读的磁盘").text_sm().muted();
-                }
-                for d in &s.disks {
-                    let used = d.total.saturating_sub(d.free);
-                    let pct = used as f32 / d.total.max(1) as f32;
-                    ui.row().w_fill().gap(8).children(|ui| {
-                        ui.text(format!("{}  {}", d.mount, d.name)).text_sm();
-                        ui.spacer();
-                        ui.text(format!("{} 可用", human_bytes(d.free)))
-                            .text_sm()
-                            .muted();
-                    });
-                    bar(ui, pct, theme.accent, 6.0);
-                }
-            });
-            // 网络
-            ui.card()
-                .w_fill()
-                .h(150.0)
-                .p(14)
-                .gap(6)
-                .hover(hover)
-                .children(|ui| {
-                ui.text("网络").text_sm().muted();
-                ui.row().w_fill().gap(8).children(|ui| {
-                    ui.text(format!("↓ {}", human_rate(s.net_rx))).text_size(18);
-                    ui.spacer();
-                    ui.text(format!("↑ {}", human_rate(s.net_tx))).text_size(18);
-                });
-                ui.text(format!(
-                    "累计 ↓ {}   ↑ {}",
-                    human_bytes(s.net_rx_total),
-                    human_bytes(s.net_tx_total)
-                ))
-                .text_sm()
-                .muted();
-            });
-            ui.text(" ").text_size(1).w(16);
-        });
-        ui.text(" ").text_size(10);
-
-        ui.row().w_fill().gap(20).pl(15).children(|ui| {
-            // 本机
-            ui.card()
-                .w_fill()
-                .h(150.0)
-                .p(14)
-                .gap(4)
-                .hover(hover)
-                .children(|ui| {
-                ui.text("本机").text_sm().muted();
-                ui.text(&s.host);
-                ui.text(format!("{}  {}", s.os, s.kernel)).text_sm().muted();
-                ui.text(format!("已运行 {}", human_uptime(s.uptime)))
-                    .text_sm()
-                    .muted();
-                ui.text(format!("进程 {} 个", s.proc_count)).text_sm().muted();
-            });
-            // 曲线
-            ui.card()
-                .w_fill()
-                .h(150.0)
-                .p(14)
-                .gap(6)
-                .hover(hover)
-                .children(|ui| {
-                ui.row().w_fill().children(|ui| {
-                    ui.text("最近 90 秒").text_sm().muted();
-                    ui.spacer();
-                    ui.row().gap(8).children(|ui| {
-                        ui.text("CPU").text_sm().text_color(theme.accent);
-                        ui.text("内存").text_sm().text_color(theme.muted_foreground);
-                    });
-                });
-                spark(ui, &s.hist, theme.accent, theme.muted_foreground);
-            });
-            ui.text(" ").text_size(1).w(16);
-        });
-        ui.text(" ").text_size(14);
+        if let Some(p) = pick {
+            self.wb.info_pane = p;
+        }
     }
 
     // ---------------------------------------------------------------- 监控
     fn wb_monitor(&mut self, ui: &mut Ui<'_>) {
         let mon = self.monitor();
         let s = mon.snapshot();
-        ui.row().w_fill().gap(10).children(|ui| {
-            ui.text(format!("进程 {}", s.proc_count)).text_sm();
-            ui.text(format!("CPU {:.0}%", s.cpu)).text_sm().muted();
-            ui.text(format!(
-                "内存 {}",
-                human_bytes(s.mem_used)
-            ))
-            .text_sm()
-            .muted();
-            ui.spacer();
-            {
-                let on = self.wb.mon_tab == 0;
-                let mut b = ui.button("进程").small();
-                b = if on { b.primary() } else { b.ghost() };
-                if b.clicked() {
-                    self.wb.mon_tab = 0;
-                }
-            }
-            {
-                let on = self.wb.mon_tab == 1;
-                let mut b = ui.button("日志").small();
-                b = if on { b.primary() } else { b.ghost() };
-                if b.clicked() {
-                    self.wb.mon_tab = 1;
-                }
-            }
-            ui.text(" ").text_size(1).w(16);
-        });
-        if self.wb.mon_tab == 0 {
-            self.wb_procs(ui, &s);
-        } else {
-            ui.row().w_fill().children(|ui| {
-                ui.text("应用日志（最近 400 条，内存里）").text_sm().muted();
-                if ui.button("清空").small().ghost().clicked() {
-                    logs::clear();
-                }
-                ui.text_input(&mut self.wb.log_filter)
-                    .placeholder("搜索日志")
-                    .w(220);
-                ui.spacer();
-                ui.text(" ").text_size(1).w(16);
-            });
-            let lines = logs::tail(300);
-            let q = self.wb.log_filter.trim().to_lowercase();
-            let shown: Vec<&String> = lines
-                .iter()
-                .filter(|line| q.is_empty() || line.to_lowercase().contains(&q))
-                .collect();
-            if !lines.is_empty() {
-                ui.text(format!("{} / {} 条", shown.len(), lines.len()))
-                    .text_sm()
-                    .muted();
-            }
-            if shown.is_empty() {
-                ui.text(if lines.is_empty() {
-                    "暂无日志：连接、收发和事件变化会记录在这里。"
-                } else {
-                    "没有匹配的日志。"
-                })
-                .muted();
-            }
-            ui.scroll().h_fill().children(|ui| {
-                for line in shown.iter().rev() {
-                    ui.text(*line).text_sm().muted();
-                }
-            });
+        match self.wb.mon_tab {
+            0 => self.wb_process_page(ui, &s),
+            _ => self.wb_logs(ui),
         }
     }
 
-    fn wb_procs(&mut self, ui: &mut Ui<'_>, s: &Snapshot) {
-        ui.row().w_fill().gap(8).children(|ui| {
-            ui.text_input(&mut self.wb.proc_filter)
-                .placeholder("按名称 / PID / 路径过滤")
-                .w(280);
+    fn wb_logs(&mut self, ui: &mut Ui<'_>) {
+        ui.row().w_fill().gap(8).pb(8).children(|ui| {
+            ui.text("应用日志").text_size(18).font_medium();
             ui.spacer();
+            ui.text_input(&mut self.wb.log_filter)
+                .placeholder("搜索日志")
+                .w(220);
+            self.monitor_toggle(ui);
+            if ui.button("清空").small().ghost().clicked() {
+                logs::clear();
+            }
         });
+        ui.text("最近 400 条，保存在内存里").text_sm().muted();
+        let lines = logs::tail(300);
+        let q = self.wb.log_filter.trim().to_lowercase();
+        let shown: Vec<&String> = lines
+            .iter()
+            .filter(|line| q.is_empty() || line.to_lowercase().contains(&q))
+            .collect();
+        if !lines.is_empty() {
+            ui.text(format!("{} / {} 条", shown.len(), lines.len()))
+                .text_sm()
+                .muted();
+        }
+        if shown.is_empty() {
+            ui.text(if lines.is_empty() {
+                "暂无日志：连接、收发和事件变化会记录在这里。"
+            } else {
+                "没有匹配的日志。"
+            })
+            .muted();
+        }
+        ui.scroll().w_fill().h_fill().children(|ui| {
+            for line in shown.iter().rev() {
+                ui.text(*line).text_sm().muted();
+            }
+        });
+    }
+
+    fn monitor_toggle(&mut self, ui: &mut Ui<'_>) {
+        for (label, tab) in [("进程", 0u8), ("日志", 1u8)] {
+            let on = self.wb.mon_tab == tab;
+            let mut b = ui.button(label).small();
+            b = if on { b.primary() } else { b.ghost() };
+            if b.clicked() {
+                self.wb.mon_tab = tab;
+            }
+        }
+    }
+
+    fn wb_process_page(&mut self, ui: &mut Ui<'_>, s: &Snapshot) {
+        let theme = ui.theme();
+        if s.at.is_none() {
+            ui.text("正在采样…").muted();
+            return;
+        }
         let q = self.wb.proc_filter.trim().to_lowercase();
         let idx: Vec<usize> = s
             .procs
@@ -333,46 +165,140 @@ impl OpenQq {
             })
             .map(|(i, _)| i)
             .collect();
-        let mut sel = self
+        let groups = build_proc_groups(s, &idx);
+
+        let selected_path = self
             .wb
             .proc_sel
-            .filter(|i| *i < idx.len());
-        let cols = [
-            cpui::TableColumn::new("名称"),
-            cpui::TableColumn::new("PID").w(74),
-            cpui::TableColumn::new("CPU").w(70),
-            cpui::TableColumn::new("内存").w(92),
-        ];
-        let rows = idx.len();
-        if rows == 0 {
+            .and_then(|i| groups.get(i))
+            .map(|g| g.exe.clone())
+            .filter(|p| !p.is_empty());
+        let mut copy_path = false;
+        let mut refresh = false;
+
+        ui.row().w_fill().gap(8).pb(8).pr(14).children(|ui| {
+            ui.text_input(&mut self.wb.proc_filter)
+                .placeholder("键入要搜索的进程名称或 PID")
+                .icon(IconName::Search)
+                .w(460);
+            ui.spacer();
+            if ui
+                .button("刷新")
+                .small()
+                .ghost()
+                .icon(IconName::Refresh)
+                .icon_only()
+                .tooltip("刷新")
+                .clicked()
+            {
+                refresh = true;
+            }
+            if ui
+                .button("复制路径")
+                .small()
+                .outline()
+                .icon(IconName::Copy)
+                .disabled(selected_path.is_none())
+                .clicked()
+            {
+                copy_path = true;
+            }
+            self.monitor_toggle(ui);
+        });
+        if refresh {
+            ui.request_repaint();
+        }
+        if copy_path && let Some(path) = selected_path {
+            ui.copy_text(&path);
+        }
+
+        if groups.is_empty() {
             ui.text("没有匹配的进程").muted();
             self.wb.proc_sel = None;
             return;
         }
-        ui.table(&cols, rows)
-            .h_fill()
-            .selected(&mut sel)
-            .show(|row, i| {
-                let p = &s.procs[idx[i]];
-                let name = if p.name.is_empty() {
-                    "?".to_string()
-                } else {
-                    clip_mid(&p.name, 52)
-                };
-                row.text(name);
-                row.text(p.pid).muted();
-                row.text(format!("{:.1}", p.cpu)).mono();
-                row.text(human_bytes(p.mem)).mono();
-            });
-        self.wb.proc_sel = sel;
-        if let Some(i) = self.wb.proc_sel
-            && let Some(&pi) = idx.get(i)
-        {
-            let p = &s.procs[pi];
-            ui.text(format!("{}  {}", p.name, p.exe))
-                .text_sm()
-                .muted();
+
+        proc_header(ui, s, &groups, theme);
+
+        let mut app_groups: Vec<usize> = Vec::new();
+        let mut bg_groups: Vec<usize> = Vec::new();
+        for (gi, g) in groups.iter().enumerate() {
+            if g.app {
+                app_groups.push(gi);
+            } else {
+                bg_groups.push(gi);
+            }
         }
+
+        let mut sel = self.wb.proc_sel.filter(|i| *i < groups.len());
+        let mut app_open = !self.wb.proc_app_closed;
+        let mut bg_open = !self.wb.proc_bg_closed;
+
+        if let Some(gi) = sel {
+            let g = &groups[gi];
+            ui.container(
+                Style::column()
+                    .w_fill()
+                    .p(8)
+                    .gap(2)
+                    .bg(theme.muted)
+                    .border(1, theme.border)
+                    .rounded(theme.radius_sm),
+            )
+            .children(|ui| {
+                ui.row().w_fill().items_center().children(|ui| {
+                    ui.text(format!(
+                        "{}  ·  {} 个实例  ·  PID {}",
+                        g.name, g.count, g.pid
+                    ))
+                    .text_sm();
+                    ui.spacer();
+                    ui.text(format!("共 {} 个进程 / {} 组", idx.len(), groups.len()))
+                        .text_sm()
+                        .muted();
+                });
+                let path = if g.exe.is_empty() {
+                    "路径不可读".to_string()
+                } else {
+                    clip_mid(&g.exe, 96)
+                };
+                ui.text(format!("路径：{path}"))
+                    .text_size(11)
+                    .muted()
+                    .truncate();
+            });
+        }
+
+        ui.scroll().w_fill().h_fill().children(|ui| {
+            if !app_groups.is_empty() {
+                if proc_group_header(ui, theme, "应用", app_groups.len(), app_open) {
+                    app_open = !app_open;
+                }
+                if app_open {
+                    for &gi in &app_groups {
+                        if proc_row(ui, theme, &groups[gi], sel == Some(gi)) {
+                            sel = Some(gi);
+                        }
+                    }
+                }
+            }
+            if !bg_groups.is_empty() {
+                if proc_group_header(ui, theme, "后台进程", bg_groups.len(), bg_open) {
+                    bg_open = !bg_open;
+                }
+                if bg_open {
+                    for &gi in &bg_groups {
+                        if proc_row(ui, theme, &groups[gi], sel == Some(gi)) {
+                            sel = Some(gi);
+                        }
+                    }
+                }
+            }
+        });
+
+        self.wb.proc_app_closed = !app_open;
+        self.wb.proc_bg_closed = !bg_open;
+        self.wb.proc_sel = sel;
     }
 
     // ---------------------------------------------------------------- 启动器页
@@ -1098,6 +1024,967 @@ impl OpenQq {
     }
 }
 
+// ---------------------------------------------------------------- 任务管理器式信息台
+
+const PROC_STATUS_W: f32 = 100.0;
+const PROC_CPU_W: f32 = 78.0;
+const PROC_MEM_W: f32 = 104.0;
+const PROC_DISK_W: f32 = 100.0;
+
+#[derive(Clone)]
+struct ProcGroup {
+    name: String,
+    count: usize,
+    cpu: f32,
+    mem: u64,
+    disk: u64,
+    pid: u32,
+    exe: String,
+    status: String,
+    app: bool,
+}
+
+fn build_proc_groups(s: &Snapshot, idx: &[usize]) -> Vec<ProcGroup> {
+    let mut groups: Vec<ProcGroup> = Vec::new();
+    for &pi in idx {
+        let p = &s.procs[pi];
+        let name = if p.name.is_empty() {
+            "?".to_string()
+        } else {
+            p.name.clone()
+        };
+        if let Some(g) = groups
+            .iter_mut()
+            .find(|g| g.name.eq_ignore_ascii_case(&name))
+        {
+            g.count += 1;
+            g.cpu += p.cpu;
+            g.mem = g.mem.saturating_add(p.mem);
+            g.disk = g
+                .disk
+                .saturating_add(p.disk_read.saturating_add(p.disk_write));
+            if g.exe.is_empty() {
+                g.exe = p.exe.clone();
+            }
+        } else {
+            groups.push(ProcGroup {
+                name,
+                count: 1,
+                cpu: p.cpu,
+                mem: p.mem,
+                disk: p.disk_read.saturating_add(p.disk_write),
+                pid: p.pid,
+                exe: p.exe.clone(),
+                status: p.status.clone(),
+                app: !proc_is_background(p),
+            });
+        }
+    }
+    groups.sort_by(|a, b| {
+        b.cpu
+            .partial_cmp(&a.cpu)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| b.mem.cmp(&a.mem))
+    });
+    groups
+}
+
+fn info_sidebar(
+    ui: &mut Ui<'_>,
+    s: &Snapshot,
+    theme: Theme,
+    current: PerfPane,
+    pick: &mut Option<PerfPane>,
+) {
+    let mem_pct = s.mem_used as f32 / s.mem_total.max(1) as f32 * 100.0;
+    let cpu_hist: Vec<f32> = s.hist.iter().map(|(c, _)| *c).collect();
+    let mem_hist: Vec<f32> = s.hist.iter().map(|(_, m)| *m).collect();
+    let disk_hist: Vec<f32> = s.disk_hist.iter().copied().collect();
+    let rx_hist: Vec<f32> = s.net_hist.iter().map(|(r, _)| *r).collect();
+    let tx_hist: Vec<f32> = s.net_hist.iter().map(|(_, t)| *t).collect();
+    let disk = s.disks.first();
+    let disk_pct = disk
+        .map(|d| d.total.saturating_sub(d.free) as f32 / d.total.max(1) as f32 * 100.0)
+        .unwrap_or(0.0);
+
+    ui.column().w(232).gap(6).children(|ui| {
+        let cpu_value = if s.cpu_freq > 0 {
+            format!("{:.0}%  {:.2} GHz", s.cpu, s.cpu_freq as f32 / 1000.0)
+        } else {
+            format!("{:.0}%", s.cpu)
+        };
+        info_card(
+            ui,
+            theme,
+            PerfPane::Cpu,
+            current,
+            pick,
+            "CPU",
+            &cpu_value,
+            &short_cpu(&s.cpu_brand),
+            &[(&cpu_hist, theme.accent)],
+            IconName::Cpu,
+        );
+        info_card(
+            ui,
+            theme,
+            PerfPane::Memory,
+            current,
+            pick,
+            "内存",
+            &format!("{mem_pct:.0}%"),
+            &format!("{} / {}", human_bytes(s.mem_used), human_bytes(s.mem_total)),
+            &[(&mem_hist, theme.accent)],
+            IconName::Database,
+        );
+        let (disk_title, disk_sub) = match disk {
+            Some(d) => (format!("磁盘 {}", d.mount), d.name.clone()),
+            None => ("磁盘".to_string(), "没有可读磁盘".to_string()),
+        };
+        info_card(
+            ui,
+            theme,
+            PerfPane::Disk,
+            current,
+            pick,
+            &disk_title,
+            &format!("{disk_pct:.0}%"),
+            &clip_mid(&disk_sub, 28),
+            &[(&disk_hist, theme.accent)],
+            IconName::HardDrive,
+        );
+        info_card(
+            ui,
+            theme,
+            PerfPane::Network,
+            current,
+            pick,
+            "网络",
+            &format!("↓ {}", human_rate(s.net_rx)),
+            &format!("↑ {}", human_rate(s.net_tx)),
+            &[(&rx_hist, theme.accent), (&tx_hist, theme.success)],
+            IconName::Wifi,
+        );
+        info_card(
+            ui,
+            theme,
+            PerfPane::Host,
+            current,
+            pick,
+            "本机",
+            &clip_mid(&s.host, 26),
+            &format!("{} 个进程", s.proc_count),
+            &[],
+            IconName::Laptop,
+        );
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn info_card(
+    ui: &mut Ui<'_>,
+    theme: Theme,
+    pane: PerfPane,
+    current: PerfPane,
+    pick: &mut Option<PerfPane>,
+    title: &str,
+    value: &str,
+    sub: &str,
+    series: &[(&[f32], Color)],
+    icon: IconName,
+) {
+    let selected = pane == current;
+    let style = Style::row()
+        .w_fill()
+        .h(68)
+        .p(8)
+        .gap(9)
+        .items_center()
+        .bg(if selected {
+            theme.accent.alpha(0.06)
+        } else {
+            theme.surface
+        })
+        .border(
+            1,
+            if selected {
+                theme.accent.alpha(0.75)
+            } else {
+                theme.border
+            },
+        )
+        .rounded(theme.radius_sm);
+    let (_, resp) = ui
+        .container(style)
+        .hover(move |s| {
+            if selected {
+                s.bg(theme.accent.alpha(0.10))
+                    .border(1, theme.accent.alpha(0.9))
+            } else {
+                s.bg(theme.muted).border(1, theme.border_strong)
+            }
+        })
+        .children_with_response(|ui| {
+            if series.is_empty() {
+                ui.icon(icon)
+                    .size(28)
+                    .text_color(if selected {
+                        theme.accent
+                    } else {
+                        theme.muted_foreground
+                    });
+            } else {
+                mini_chart(ui, series, theme, 56.0, 46.0);
+            }
+            ui.column().w_fill().gap(1).children(|ui| {
+                ui.text(title).text_size(13).font_medium().truncate();
+                ui.text(value).text_size(14).font_medium().truncate();
+                if !sub.is_empty() {
+                    ui.text(sub).text_sm().muted().truncate();
+                }
+            });
+        });
+    if resp.clicked() {
+        *pick = Some(pane);
+    }
+}
+
+fn info_detail(ui: &mut Ui<'_>, s: &Snapshot, theme: Theme, pane: PerfPane) {
+    let mem_pct = s.mem_used as f32 / s.mem_total.max(1) as f32 * 100.0;
+    ui.column().w_fill().gap(12).children(|ui| match pane {
+        PerfPane::Cpu => {
+            detail_head(ui, theme, "CPU", &s.cpu_brand);
+            let hist: Vec<f32> = s.hist.iter().map(|(c, _)| *c).collect();
+            chart_caption(ui, "利用率", &format!("{:.0}%", s.cpu), theme);
+            perf_chart(
+                ui,
+                vec![(hist, theme.accent)],
+                210.0,
+                100.0,
+                theme,
+                "正在采样…",
+            );
+            let speed = if s.cpu_freq > 0 {
+                format!("{:.2} GHz", s.cpu_freq as f32 / 1000.0)
+            } else {
+                "—".to_string()
+            };
+            stat_grid(
+                ui,
+                theme,
+                &[
+                    ("利用率", format!("{:.0}%", s.cpu), "最近 90 秒"),
+                    ("速度", speed, "第一个逻辑核"),
+                    ("逻辑处理器", s.cores.len().to_string(), "线程"),
+                    ("进程", s.proc_count.to_string(), "系统总数"),
+                ],
+            );
+            core_grid(ui, s, theme);
+        }
+        PerfPane::Memory => {
+            detail_head(ui, theme, "内存", &format!("{} 物理内存", human_bytes(s.mem_total)));
+            let hist: Vec<f32> = s.hist.iter().map(|(_, m)| *m).collect();
+            chart_caption(
+                ui,
+                "使用中",
+                &format!(
+                    "{} / {}",
+                    human_bytes(s.mem_used),
+                    human_bytes(s.mem_total)
+                ),
+                theme,
+            );
+            perf_chart(
+                ui,
+                vec![(hist, theme.accent)],
+                236.0,
+                100.0,
+                theme,
+                "正在采样…",
+            );
+            let avail = s.mem_total.saturating_sub(s.mem_used);
+            let (swap_value, swap_sub) = if s.swap_total > 0 {
+                (
+                    human_bytes(s.swap_used),
+                    format!("共 {}", human_bytes(s.swap_total)),
+                )
+            } else {
+                ("—".to_string(), "无交换分区".to_string())
+            };
+            stat_grid(
+                ui,
+                theme,
+                &[
+                    ("使用中", human_bytes(s.mem_used), &format!("{mem_pct:.0}%")),
+                    ("可用", human_bytes(avail), "物理内存"),
+                    ("已提交", swap_value, &swap_sub),
+                    ("使用率", format!("{mem_pct:.0}%"), "当前"),
+                ],
+            );
+        }
+        PerfPane::Disk => {
+            let disk = s.disks.first();
+            let title = disk
+                .map(|d| format!("磁盘 {}", d.mount))
+                .unwrap_or_else(|| "磁盘".to_string());
+            let meta = disk.map(|d| d.name.as_str()).unwrap_or("");
+            detail_head(ui, theme, &title, meta);
+            let hist: Vec<f32> = s.disk_hist.iter().copied().collect();
+            let pct = disk
+                .map(|d| {
+                    d.total.saturating_sub(d.free) as f32 / d.total.max(1) as f32 * 100.0
+                })
+                .unwrap_or(0.0);
+            chart_caption(ui, "磁盘活动", &human_rate(s.disk_rate), theme);
+            let max = hist.iter().copied().fold(0.0, f32::max).max(1.0) * 1.15;
+            perf_chart(
+                ui,
+                vec![(hist, theme.accent)],
+                236.0,
+                max,
+                theme,
+                "暂无磁盘活动",
+            );
+            let (total, free) = disk
+                .map(|d| (human_bytes(d.total), human_bytes(d.free)))
+                .unwrap_or(("—".to_string(), "—".to_string()));
+            let used = disk
+                .map(|d| human_bytes(d.total.saturating_sub(d.free)))
+                .unwrap_or_else(|| "—".to_string());
+            stat_grid(
+                ui,
+                theme,
+                &[
+                    ("容量", total, "总空间"),
+                    ("可用", free, "剩余空间"),
+                    ("已使用", used, "当前"),
+                    ("使用率", format!("{pct:.0}%"), "容量占用"),
+                ],
+            );
+            if s.disks.len() > 1 {
+                disk_rows(ui, s, theme);
+            }
+        }
+        PerfPane::Network => {
+            detail_head(ui, theme, "网络", "接收 / 发送");
+            let rx: Vec<f32> = s.net_hist.iter().map(|(r, _)| *r).collect();
+            let tx: Vec<f32> = s.net_hist.iter().map(|(_, t)| *t).collect();
+            let max = rx
+                .iter()
+                .chain(tx.iter())
+                .copied()
+                .fold(0.0, f32::max)
+                .max(1.0);
+            ui.row().w_fill().gap(16).children(|ui| {
+                ui.text(format!("● 接收 {}", human_rate(s.net_rx)))
+                    .text_sm()
+                    .text_color(theme.accent);
+                ui.text(format!("● 发送 {}", human_rate(s.net_tx)))
+                    .text_sm()
+                    .text_color(theme.success);
+            });
+            perf_chart(
+                ui,
+                vec![(rx, theme.accent), (tx, theme.success)],
+                236.0,
+                max * 1.15,
+                theme,
+                "正在采样…",
+            );
+            stat_grid(
+                ui,
+                theme,
+                &[
+                    ("接收", human_rate(s.net_rx), "当前"),
+                    ("发送", human_rate(s.net_tx), "当前"),
+                    ("累计接收", human_bytes(s.net_rx_total), "本次开机"),
+                    ("累计发送", human_bytes(s.net_tx_total), "本次开机"),
+                ],
+            );
+        }
+        PerfPane::Host => {
+            detail_head(ui, theme, "本机", &s.host);
+            stat_grid(
+                ui,
+                theme,
+                &[
+                    ("操作系统", short_os(&s.os), "当前系统"),
+                    ("内核", s.kernel.clone(), "版本"),
+                    ("已运行", human_uptime_short(s.uptime), "本次开机"),
+                    ("进程", s.proc_count.to_string(), "系统总数"),
+                ],
+            );
+            ui.container(
+                Style::column()
+                    .w_fill()
+                    .p(14)
+                    .gap(8)
+                    .bg(theme.surface)
+                    .border(1, theme.border)
+                    .rounded(theme.radius_sm),
+            )
+            .children(|ui| {
+                ui.text("磁盘").text_sm().muted();
+                disk_rows(ui, s, theme);
+            });
+            ui.container(
+                Style::column()
+                    .w_fill()
+                    .p(14)
+                    .gap(6)
+                    .bg(theme.surface)
+                    .border(1, theme.border)
+                    .rounded(theme.radius_sm),
+            )
+            .children(|ui| {
+                ui.text("设备").text_sm().muted();
+                ui.text(format!("处理器：{}", clip_mid(&s.cpu_brand, 58))).text_sm();
+                ui.text(format!(
+                    "内存：{} / {} · 交换分区：{} / {}",
+                    human_bytes(s.mem_used),
+                    human_bytes(s.mem_total),
+                    human_bytes(s.swap_used),
+                    human_bytes(s.swap_total)
+                ))
+                .text_sm()
+                .muted();
+                ui.text(format!(
+                    "网络：累计接收 {} · 发送 {}",
+                    human_bytes(s.net_rx_total),
+                    human_bytes(s.net_tx_total)
+                ))
+                .text_sm()
+                .muted();
+            });
+        }
+    });
+}
+
+fn detail_head(ui: &mut Ui<'_>, _theme: Theme, title: &str, meta: &str) {
+    ui.row().w_fill().items_center().children(|ui| {
+        ui.text(title).text_size(30).font_bold();
+        ui.spacer();
+        if !meta.is_empty() {
+            ui.text(clip_mid(meta, 52)).text_size(14).muted().truncate();
+        }
+    });
+}
+
+fn chart_caption(ui: &mut Ui<'_>, label: &str, value: &str, theme: Theme) {
+    ui.row().w_fill().items_center().children(|ui| {
+        ui.text(label).text_sm().muted();
+        ui.spacer();
+        ui.text(value).text_size(22).text_color(theme.foreground);
+    });
+}
+
+fn short_cpu(name: &str) -> String {
+    name.replace("(R)", "")
+        .replace("(TM)", "")
+        .replace("(tm)", "")
+        .replace("CPU ", "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn short_os(os: &str) -> String {
+    let base = os.split('(').next().unwrap_or(os).trim();
+    if base.to_ascii_lowercase().starts_with("windows") {
+        let parts: Vec<&str> = base.split_whitespace().take(2).collect();
+        if parts.len() == 2 {
+            return parts.join(" ");
+        }
+    }
+    if base.is_empty() {
+        "—".to_string()
+    } else {
+        base.to_string()
+    }
+}
+
+fn human_uptime_short(secs: u64) -> String {
+    let d = secs / 86400;
+    let h = secs % 86400 / 3600;
+    let m = secs % 3600 / 60;
+    if d > 0 {
+        format!("{d} 天 {h} 小时")
+    } else if h > 0 {
+        format!("{h} 小时 {m} 分")
+    } else {
+        format!("{m} 分")
+    }
+}
+
+fn stat_grid(ui: &mut Ui<'_>, _theme: Theme, cells: &[(&str, String, &str)]) {    ui.row().w_fill().gap(20).children(|ui| {
+        for (label, value, sub) in cells {
+            ui.column().w_fill().gap(2).children(|ui| {
+                ui.text(*label).text_sm().muted();
+                let size = if *label == "操作系统" { 18.0 } else { 21.0 };
+                ui.text(value).text_size(size).truncate();
+                if !sub.is_empty() {
+                    ui.text(*sub).text_sm().muted().truncate();
+                }
+            });
+        }
+    });
+}
+
+/// 任务管理器 CPU 页底部的「内核」小图：每个逻辑核一条 90 秒曲线。
+fn core_grid(ui: &mut Ui<'_>, s: &Snapshot, theme: Theme) {
+    if s.core_hist.is_empty() {
+        return;
+    }
+    const COLS: usize = 8;
+    ui.text("内核").text_sm().muted();
+    ui.column().w_fill().gap(8).children(|ui| {
+        for (row, chunk) in s.core_hist.chunks(COLS).enumerate() {
+            ui.row().w_fill().gap(6).children(|ui| {
+                for col in 0..COLS {
+                    let Some(hist) = chunk.get(col) else {
+                        ui.spacer();
+                        continue;
+                    };
+                    let idx = row * COLS + col;
+                    let latest = hist.back().copied().unwrap_or(0.0);
+                    let data: Vec<f32> = hist.iter().copied().collect();
+                    ui.column().w_fill().gap(1).children(|ui| {
+                        ui.row().w_fill().items_center().children(|ui| {
+                            ui.text(format!("CPU{idx}")).text_size(9).muted();
+                            ui.spacer();
+                            ui.text(format!("{latest:.0}%")).text_size(9).muted();
+                        });
+                        ui.canvas(Sizing::FILL, 20.0).paint(move |p| {
+                            let (w, h) = p.size();
+                            p.line((0.0, h - 0.5), (w, h - 0.5), 1.0, theme.border.alpha(0.7));
+                            draw_series(p, &data, w, h, 100.0, theme.accent, 0.10);
+                        });
+                    });
+                }
+            });
+        }
+    });
+}
+
+fn disk_rows(ui: &mut Ui<'_>, s: &Snapshot, theme: Theme) {
+    for d in &s.disks {
+        let used = d.total.saturating_sub(d.free);
+        let pct = used as f32 / d.total.max(1) as f32;
+        ui.row().w_fill().gap(8).children(|ui| {
+            ui.text(format!("{}  {}", d.mount, d.name)).text_sm();
+            ui.spacer();
+            ui.text(format!("{} 可用 / {}", human_bytes(d.free), human_bytes(d.total)))
+                .text_sm()
+                .muted();
+        });
+        bar(ui, pct, theme.accent, 5.0);
+    }
+}
+
+fn perf_chart(
+    ui: &mut Ui<'_>,
+    series: Vec<(Vec<f32>, Color)>,
+    height: f32,
+    max: f32,
+    theme: Theme,
+    empty: &'static str,
+) {
+    ui.canvas(Sizing::FILL, height).paint(move |p| {
+        let (w, h) = p.size();
+        p.rect(Rect::new(0.0, 0.0, w, h), theme.surface);
+        let grid = theme.border.alpha(0.55);
+        for i in 0..=4 {
+            let y = h * i as f32 / 4.0;
+            p.line((0.0, y), (w, y), 1.0, grid);
+        }
+        for i in 0..=8 {
+            let x = w * i as f32 / 8.0;
+            p.line((x, 0.0), (x, h), 1.0, grid);
+        }
+        p.line((0.0, 0.0), (w, 0.0), 1.0, theme.border);
+        p.line((0.0, h - 0.5), (w, h - 0.5), 1.0, theme.border);
+        p.line((0.0, 0.0), (0.0, h), 1.0, theme.border);
+        p.line((w - 0.5, 0.0), (w - 0.5, h), 1.0, theme.border);
+
+        let has_data = series.iter().any(|(d, _)| d.len() >= 2);
+        if !has_data {
+            p.text(
+                Font::ui(11.0),
+                (12.0, h / 2.0 - 6.0),
+                empty,
+                theme.muted_foreground,
+            );
+            return;
+        }
+        for (data, color) in &series {
+            draw_series(p, data, w, h, max, *color, 0.10);
+        }
+    });
+}
+
+fn draw_series(
+    p: &mut Painter<'_>,
+    data: &[f32],
+    w: f32,
+    h: f32,
+    max: f32,
+    color: Color,
+    fill_alpha: f32,
+) {
+    let n = data.len();
+    if n < 2 {
+        return;
+    }
+    let max = max.max(1.0);
+    let step = w / (n - 1) as f32;
+    let pad = 3.0_f32.min(h * 0.08);
+    let inner = (h - pad * 2.0).max(1.0);
+    if fill_alpha > 0.0 {
+        for i in 0..n - 1 {
+            let x0 = i as f32 * step;
+            let x1 = (i + 1) as f32 * step;
+            let y0 = pad + (1.0 - (data[i] / max).clamp(0.0, 1.0)) * inner;
+            let y1 = pad + (1.0 - (data[i + 1] / max).clamp(0.0, 1.0)) * inner;
+            let y = (y0 + y1) * 0.5;
+            p.rect(
+                Rect::new(x0, y, (x1 - x0).max(1.0), (h - pad - y).max(0.0)),
+                color.alpha(fill_alpha),
+            );
+        }
+    }
+    let mut prev: Option<(f32, f32)> = None;
+    for (i, v) in data.iter().enumerate() {
+        let x = i as f32 * step;
+        let y = pad + (1.0 - (*v / max).clamp(0.0, 1.0)) * inner;
+        if let Some((px, py)) = prev {
+            p.line((px, py), (x, y), 1.5, color);
+        }
+        prev = Some((x, y));
+    }
+}
+
+fn mini_chart(
+    ui: &mut Ui<'_>,
+    series: &[(&[f32], Color)],
+    theme: Theme,
+    width: f32,
+    height: f32,
+) {
+    let data: Vec<(Vec<f32>, Color)> = series
+        .iter()
+        .map(|(d, c)| (d.to_vec(), *c))
+        .collect();
+    let max = data
+        .iter()
+        .flat_map(|(d, _)| d.iter())
+        .copied()
+        .fold(0.0, f32::max)
+        .max(1.0)
+        * 1.10;
+    ui.canvas(Sizing::Fixed(width), height).paint(move |p| {
+        let (w, h) = p.size();
+        p.line(
+            (0.0, h - 0.5),
+            (w, h - 0.5),
+            1.0,
+            theme.border.alpha(0.7),
+        );
+        for (d, color) in &data {
+            draw_series(p, d, w, h, max, *color, 0.10);
+        }
+    });
+}
+
+// ---------------------------------------------------------------- 任务管理器式进程表
+
+fn proc_header(ui: &mut Ui<'_>, s: &Snapshot, groups: &[ProcGroup], theme: Theme) {
+    let mem_pct = s.mem_used as f32 / s.mem_total.max(1) as f32 * 100.0;
+    let disk_rate: u64 = groups.iter().map(|g| g.disk).sum();
+    ui.container(
+        Style::row()
+            .w_fill()
+            .bg(theme.surface)
+            .border(1, theme.border.alpha(0.7)),
+    )
+    .children(|ui| {
+        ui.container(
+            Style::row()
+                .w_fill()
+                .h(62)
+                .pl(10)
+                .items_center()
+                .gap(5)
+                .border(1, theme.border.alpha(0.5)),
+        )
+        .children(|ui| {
+            ui.text("名称").text_sm().muted();
+            ui.icon(IconName::ChevronUp)
+                .size(11)
+                .text_color(theme.muted_foreground);
+        });
+        proc_header_cell(
+            ui,
+            theme,
+            Sizing::Fixed(PROC_STATUS_W),
+            "",
+            "状态",
+            theme.surface,
+        );
+        proc_header_cell(
+            ui,
+            theme,
+            Sizing::Fixed(PROC_CPU_W),
+            &format!("{:.0}%", s.cpu),
+            "CPU",
+            theme.accent.alpha(0.05),
+        );
+        proc_header_cell(
+            ui,
+            theme,
+            Sizing::Fixed(PROC_MEM_W),
+            &format!("{mem_pct:.0}%"),
+            "内存",
+            theme.accent.alpha(0.10),
+        );
+        proc_header_cell(
+            ui,
+            theme,
+            Sizing::Fixed(PROC_DISK_W),
+            &human_rate(disk_rate),
+            "磁盘",
+            theme.accent.alpha(0.05),
+        );
+    });
+}
+
+fn proc_header_cell(
+    ui: &mut Ui<'_>,
+    theme: Theme,
+    width: Sizing,
+    value: &str,
+    label: &str,
+    bg: Color,
+) {
+    ui.container(
+        Style::column()
+            .w(width)
+            .h(62)
+            .items_center()
+            .justify_center()
+            .gap(2)
+            .bg(bg)
+            .border(1, theme.border.alpha(0.5)),
+    )
+    .children(|ui| {
+        if value.is_empty() {
+            ui.text(" ").text_size(13);
+        } else {
+            ui.text(value).text_size(13).font_medium();
+        }
+        ui.text(label).text_sm().muted();
+    });
+}
+
+fn proc_group_header(
+    ui: &mut Ui<'_>,
+    theme: Theme,
+    title: &str,
+    count: usize,
+    open: bool,
+) -> bool {
+    let (_, resp) = ui
+        .container(
+            Style::row()
+                .w_fill()
+                .h(34)
+                .pl(8)
+                .gap(6)
+                .items_center()
+                .bg(theme.surface),
+        )
+        .hover(|st| st.bg(theme.muted))
+        .children_with_response(|ui| {
+            ui.icon(if open {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            })
+            .size(12)
+            .text_color(theme.muted_foreground);
+            ui.text(format!("{title} ({count})"))
+                .text_size(15)
+                .font_medium();
+        });
+    resp.clicked()
+}
+
+fn proc_row(ui: &mut Ui<'_>, theme: Theme, g: &ProcGroup, selected: bool) -> bool {
+    let row_bg = if selected {
+        theme.accent.alpha(0.09)
+    } else {
+        theme.surface
+    };
+    let num_bg = theme.accent.alpha(if selected { 0.16 } else { 0.10 });
+    let (_, resp) = ui
+        .container(
+            Style::row()
+                .w_fill()
+                .h(30)
+                .bg(row_bg),
+        )
+        .hover(|st| {
+            st.bg(if selected {
+                theme.accent.alpha(0.12)
+            } else {
+                theme.muted
+            })
+        })
+        .children_with_response(|ui| {
+            ui.container(
+                Style::row()
+                    .w_fill()
+                    .h(30)
+                    .pl(10)
+                    .pr(8)
+                    .gap(7)
+                    .items_center(),
+            )
+            .children(|ui| {
+                ui.icon(if g.app {
+                    IconName::Package
+                } else {
+                    IconName::Cpu
+                })
+                .size(14)
+                .text_color(if g.app {
+                    theme.accent
+                } else {
+                    theme.muted_foreground
+                });
+                let name = if g.count > 1 {
+                    format!("{} ({})", clip_mid(&g.name, 44), g.count)
+                } else {
+                    clip_mid(&g.name, 52)
+                };
+                ui.text(name).text_size(13).truncate();
+            });
+            ui.container(
+                Style::row()
+                    .w(Sizing::Fixed(PROC_STATUS_W))
+                    .h(30)
+                    .pl(10)
+                    .items_center(),
+            )
+            .children(|ui| {
+                if g.app && g.cpu < 0.5 {
+                    ui.icon(IconName::Leaf)
+                        .size(13)
+                        .text_color(theme.success);
+                } else {
+                    let status = proc_status_label(&g.status);
+                    if !status.is_empty() {
+                        ui.text(status).text_sm().muted();
+                    }
+                }
+            });
+            proc_num_cell(
+                ui,
+                theme,
+                PROC_CPU_W,
+                format!("{:.1}%", g.cpu),
+                num_bg,
+                true,
+            );
+            proc_num_cell(ui, theme, PROC_MEM_W, human_bytes(g.mem), num_bg, false);
+            proc_num_cell(
+                ui,
+                theme,
+                PROC_DISK_W,
+                human_rate(g.disk),
+                num_bg,
+                false,
+            );
+        });
+    resp.clicked()
+}
+
+fn proc_num_cell(
+    ui: &mut Ui<'_>,
+    theme: Theme,
+    width: f32,
+    text: String,
+    bg: Color,
+    mono: bool,
+) {
+    ui.container(
+        Style::row()
+            .w(Sizing::Fixed(width))
+            .h(30)
+            .px(8)
+            .justify_end()
+            .items_center()
+            .bg(bg),
+    )
+    .children(|ui| {
+        if mono {
+            ui.text(text)
+                .text_size(12.5)
+                .text_color(theme.foreground)
+                .mono();
+        } else {
+            ui.text(text).text_size(12.5).text_color(theme.foreground);
+        }
+    });
+}
+
+fn proc_status_label(raw: &str) -> &'static str {
+    match raw {
+        "Zombie" => "已挂起",
+        "Stop" => "已暂停",
+        "Dead" => "已结束",
+        "Tracing" => "跟踪中",
+        "Idle" => "空闲",
+        _ => "",
+    }
+}
+
+fn proc_is_background(p: &sysmon::ProcInfo) -> bool {
+    let exe = p.exe.to_ascii_lowercase();
+    if exe.is_empty() {
+        return true;
+    }
+    if (exe.contains("\\windows\\") && !exe.ends_with("\\explorer.exe"))
+        || exe.contains("\\windowsapps\\")
+    {
+        return true;
+    }
+    let name = p.name.to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "system"
+            | "registry"
+            | "memory compression"
+            | "secure system"
+            | "svchost.exe"
+            | "csrss.exe"
+            | "wininit.exe"
+            | "services.exe"
+            | "lsass.exe"
+            | "smss.exe"
+            | "dwm.exe"
+            | "fontdrvhost.exe"
+            | "sihost.exe"
+            | "taskhostw.exe"
+            | "ctfmon.exe"
+            | "dllhost.exe"
+            | "conhost.exe"
+            | "runtimebroker.exe"
+            | "searchindexer.exe"
+            | "securityhealthservice.exe"
+            | "msmpeng.exe"
+    )
+}
+
 fn bar(ui: &mut Ui<'_>, pct: f32, color: Color, h: f32) {
     let pct = pct.clamp(0.0, 1.0);
     let bg = ui.theme().muted;
@@ -1107,28 +1994,6 @@ fn bar(ui: &mut Ui<'_>, pct: f32, color: Color, h: f32) {
         let fw = (w * pct).max(if pct > 0.0 { h } else { 0.0 });
         if fw > 0.0 {
             p.rounded(Rect::new(0.0, 0.0, fw, h), h / 2.0, color);
-        }
-    });
-}
-
-fn spark(ui: &mut Ui<'_>, hist: &std::collections::VecDeque<(f32, f32)>, cpu: Color, mem: Color) {
-    let data: Vec<(f32, f32)> = hist.iter().copied().collect();
-    ui.canvas(Sizing::FILL, 84).paint(move |p| {
-        let (w, h) = p.size();
-        let n = data.len();
-        if n < 2 {
-            return;
-        }
-        let mut prev: Option<(f32, f32, f32)> = None;
-        for (i, (c, m)) in data.iter().enumerate() {
-            let x = i as f32 / (n - 1) as f32 * w;
-            let y = h - (c / 100.0).clamp(0.0, 1.0) * h;
-            let ym = h - (m / 100.0).clamp(0.0, 1.0) * h;
-            if let Some((px, py, pym)) = prev {
-                p.line((px, py), (x, y), 1.5, cpu);
-                p.line((px, pym), (x, ym), 1.0, mem);
-            }
-            prev = Some((x, y, ym));
         }
     });
 }

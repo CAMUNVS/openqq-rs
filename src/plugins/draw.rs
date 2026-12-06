@@ -74,7 +74,6 @@ static DRAW_CMDS: &[Cmd] = &[Cmd {
     aliases: &["draw", "生图"],
     usage: "/画 <提示词>",
     desc: "AI 生图（API 或本机 ComfyUI）",
-    admin_only: false,
     cooldown: 20,
 }];
 

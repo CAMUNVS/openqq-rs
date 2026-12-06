@@ -33,6 +33,7 @@
 | 2026-12-03 | `admin.cjs` | 曾有 `group_sign` 动作（按方法名候选 + 原型链反射找群签到、退化到网页签到）。因当前 QQ NT 版本 `GroupService` 243 个方法里无签到 API、`qun.qq.com` 签到 CGI 已下线（404），该动作已整体删除。 |
 | 2026-12-03 | `actions.cjs` | `admin.run()` 的上下文多传一个 `self`（发说说要取机器人自己的 uin）。 |
 | 2026-12-03 | `session.cjs` | 同一账号被多个 QQ 窗口进程各注入一次时，不再因「会话数不为 1」直接失败；按 uin 判重，同账号取先就绪的那个，多账号仍报错。 |
+| 2026-12-06 | `session.cjs` | 热附着：固定管道每秒重连、OpenQQ 重启后重放 `session_ready`、按 `config.target_uin` 只 attach 固定账号、写 `agent.json`（loaded/ready）供宿主判断驻留 hook；收到 `shutdown` 只断开 socket、不销毁 hook。 |
 
 ## 版权
 

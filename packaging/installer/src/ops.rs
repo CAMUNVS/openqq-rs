@@ -25,6 +25,9 @@ pub const BUNDLED: &[&str] = &[
     "settings.example.json",
     "快速开始.txt",
     "uninstall.exe",
+    "bridge-token.txt",
+    "bridge.json",
+    "agent.json",
 ];
 
 /// QQ 注入层目录

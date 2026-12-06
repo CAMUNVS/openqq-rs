@@ -103,7 +103,6 @@ static PL_CMDS: &[Cmd] = &[Cmd {
     aliases: &["点赞", "like"],
     usage: "/赞 [@某人 | QQ号 | 全部]",
     desc: "给 QQ 资料卡点赞（名片赞）",
-    admin_only: false,
     cooldown: 20,
 }];
 
@@ -152,9 +151,6 @@ impl Plugin for ProfileLike {
         }
         let arg = args.trim();
         if arg.eq_ignore_ascii_case("全部") || arg.eq_ignore_ascii_case("all") {
-            if !ctx.is_admin {
-                return vec![Out::text("批量点赞只有管理员能用")];
-            }
             let friends = self.friend_ids();
             if friends.is_empty() {
                 return vec![Out::text("还没配常赞好友。插件设置 → 名片点赞 → 常赞好友，一行填一个 QQ 号")];
@@ -240,7 +236,6 @@ static QP_CMDS: &[Cmd] = &[
         aliases: &["发说说", "说说", "qzone"],
         usage: "/发动态 <内容>",
         desc: "把内容发到 QQ 空间说说",
-        admin_only: true,
         cooldown: 60,
     },
     Cmd {
@@ -248,7 +243,6 @@ static QP_CMDS: &[Cmd] = &[
         aliases: &["删说说", "delqzone"],
         usage: "/删动态 [tid]（不带 tid 就删最新一条）",
         desc: "删掉空间里自己的一条说说",
-        admin_only: true,
         cooldown: 10,
     },
     Cmd {
@@ -256,7 +250,6 @@ static QP_CMDS: &[Cmd] = &[
         aliases: &["评论说说", "qzcomment"],
         usage: "/说说评论 [tid] <内容>",
         desc: "在自己的一条说说下面评论",
-        admin_only: true,
         cooldown: 10,
     },
     Cmd {
@@ -264,7 +257,6 @@ static QP_CMDS: &[Cmd] = &[
         aliases: &["转发说说", "qzforward"],
         usage: "/说说转发 [tid] [附言]",
         desc: "转发自己的一条说说",
-        admin_only: true,
         cooldown: 10,
     },
 ];
@@ -494,7 +486,6 @@ mod tests {
             images: vec![],
             card: String::new(),
             msg_id: "1".into(),
-            is_admin: true,
         }
     }
 

@@ -66,7 +66,6 @@ static RSS_CMDS: &[Cmd] = &[
         aliases: &["sub"],
         usage: "/订阅 <RSS 地址>",
         desc: "加一个订阅源",
-        admin_only: true,
         cooldown: 3,
     },
     Cmd {
@@ -74,7 +73,6 @@ static RSS_CMDS: &[Cmd] = &[
         aliases: &["subs"],
         usage: "/订阅列表 · /退订 <序号>",
         desc: "看看订了什么",
-        admin_only: false,
         cooldown: 3,
     },
     Cmd {
@@ -82,7 +80,6 @@ static RSS_CMDS: &[Cmd] = &[
         aliases: &["unsub"],
         usage: "/退订 <序号>",
         desc: "删掉一个订阅源",
-        admin_only: true,
         cooldown: 3,
     },
 ];
@@ -412,7 +409,7 @@ impl Plugin for Rss {
             "订阅列表" | "subs" => {
                 let feeds = feeds_of(&self.cfg.s("feeds"));
                 if feeds.is_empty() {
-                    return vec![Out::text("还没订东西。管理员发「/订阅 <RSS 地址>」")];
+                    return vec![Out::text("还没订东西。发「/订阅 <RSS 地址>」")];
                 }
                 let room = self.cfg.s("room");
                 let mut s = format!("订了 {} 个源，每 {} 分钟检查一次", feeds.len(), self.cfg.i("every").max(5));

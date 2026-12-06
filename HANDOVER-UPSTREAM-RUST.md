@@ -17,7 +17,7 @@
 
 1. **上游源码已经没了。** 上游在 2026-11-30 提交 `9b94a3a`（"chore: keep empty repository shell"）清空源码；GitHub 上还能看到目录和文件名，但抽查 `package.json`、`src/main.mjs`、`docs/bot.md` 都是 0 字节，只有 README 留了 74 字节公告。不要假装还能读到上游实现。
 2. **本地唯一的上游源码是 `third_party/openqq-native/`。** 这是清空前的 `native/` 快照，包含 C++、`.cjs` 和预编译 `bin/`；有本地改动，逐条登记在 `third_party/openqq-native/UPSTREAM.md`。它只覆盖注入层，不是完整上游。
-3. **当前 RustQQ 不是“上游完整重写”。** 已经完成的是 Rust 宿主、cpui 原生 UI、QQ 命名管道桥接、OneBot **客户端**、插件框架、LLM、打包；上游的 OneBot **服务端**、action catalog、bot block 引擎、MCP/quick/SDK 等还没有 parity。
+3. **当前 RustQQ 不是“上游完整重写”。** 已经完成的是 Rust 宿主、cpui 原生 UI、QQ 命名管道桥接、OneBot v11 **服务端 / 客户端**、30 个 action、插件框架、LLM、打包；上游的 bot block 引擎、MCP/quick/SDK、页面细节等还没有 parity。
 4. **最大的缺口不是 UI，是协议层和 bot 引擎。** `src/ws.rs` 现在是“连别人的 OneBot 实现”，上游 `src/onebot.mjs` 按仓库描述和命名是“自己提供 OneBot 服务”。两者方向相反，不能混为一谈。
 5. **0.4 native 独立是其中一条线，不是全部。** 0.4 解决“不再依赖上游 native”；上游完整重写还要解决 OneBot 服务端、动作层、bot 引擎、页面 parity。建议把完整重写单独叫 0.5 轨道，避免和 0.4 的发布节奏打架。
 6. **不要复制上游代码。** AGPL 允许参考，但本项目目标是独立实现；需要对照时只读旧 tag / 快照，新增代码放自有目录，改动按 AGPL 登记。

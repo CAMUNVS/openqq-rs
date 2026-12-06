@@ -1,8 +1,8 @@
 # 更新日志
 
-## 未发布 — RustQQ 改名迁移
+## 0.2.4.3 — 2026-12-06（RustQQ 测试版）
 
-产品名从 **OpenQQ-rs** 改为 **RustQQ**。这一版只动品牌、包名和默认路径，不改变桥接协议；旧配置和旧启动脚本继续可用。
+产品名从 **OpenQQ-rs** 改为 **RustQQ**，同时把 0.2.4.3 的 QQ 热附着与工作台收口合入同一条线。
 
 ### 品牌与包
 - Cargo 包 / 可执行文件：`openqq-rs` / `openqq-rs.exe` → `rustqq` / `rustqq.exe`
@@ -10,14 +10,26 @@
 - 默认安装目录、控制面板卸载项、快捷方式、窗口标题、托盘与安装器文案统一为 RustQQ
 - 版本注入改用 `RUSTQQ_VERSION`，仍兼容旧 `OPENQQ_VERSION`
 
+### QQ 热附着
+- 首次接管：检测到 QQ 已运行且没有驻留 hook 时，按设置自动重启 QQ 并安装常驻 hook；之后 QQ 登录完成会自动挂接
+- RustQQ 重启：固定命名管道 + hook 每秒重连，重连后重放 `session_ready`，不需要再碰 QQ 进程
+- 固定账号：新增「固定接管 QQ 号」和「首次接管时自动重启 QQ」设置；session 层按 `target_uin` 过滤，消息层再按 `self_id` 过滤
+- 常驻状态：`agent.json` 记录 hook pid / 账号 / 状态；QQ 停在登录窗口时会等待，不会反复杀进程
+- 「停止桥接」只断开 socket，hook 继续驻留，之后可直接重连
+
+### 工作台与 OneBot
+- 信息台改为任务管理器「性能」页式双栏，监控改为「进程」页式分组表；修复 CPU 总利用率恒 100%、进程 CPU 归一化和网络首帧尖峰
+- OneBot v11 服务端：HTTP / 正向 WebSocket 共用 `127.0.0.1:6700`，30 个 action，事件、图片、引用、@、群管、表情回应已接通
+
 ### 兼容
 - 环境变量优先读 `RUSTQQ_*`，回退旧 `OPENQQ_*`（`HOME` / `NATIVE_DIR` / `ONEBOT_ADDR` / `ONEBOT_TOKEN` / 页面与调试开关）
 - 旧 `settings.json`、`plugins.json`、`data/` 不需要迁移；把 exe 换名后仍按原目录读取
 - 桥接协议字段 `openqq_media` / `openqq_ref` 和旧注入器文件名保留，原因是它们跟 QQ 内 hook 的 v1 帧格式绑定，不能只改宿主侧
 
-### 边界
-- 这只完成品牌层改名；`third_party/openqq-native` 仍是上游注入层快照，AGPL 署名与来源说明继续保留
-- 真正去掉 OpenQQ 依赖仍要看 0.4 的自有 launcher / bootstrap，不在本次改名范围
+### 构建与许可
+- 0.2.4.3 仍随包附带上游预编译注入运行时（`native/` 下的 launcher / bootstrap / 已修改的 `session.cjs`）作为过渡；`third_party/` 源码目录不进安装包
+- `NOTICE` 与 `UPSTREAM.md` 登记 `session.cjs` 的热附着修改
+- 这只完成品牌层改名；真正去掉 OpenQQ 依赖仍要看 0.4 的自有 launcher / bootstrap，不在本次改名范围
 
 ## 0.4.0-alpha — 未发布（`native-clean` 分支）
 
@@ -37,6 +49,13 @@
 ### 文档
 - 新增 `docs/qqbridge-protocol.md`：v1 帧格式、握手、错误 `stage`、能力表与待定项
 - `HANDOVER-0.4.md` 增加 §5.1 M1 落地记录（含与原方案的四处偏差）
+
+### 插件权限
+- 移除应用层「管理员」机制：所有命令不再按发送者身份拦截，设置页删除管理员列表，声明式插件的 `admin_only` 字段不再生效
+- 群管动作仍受 QQ 自身权限约束；普通成员可以触发命令，但 QQ 会拒绝越权操作
+
+### 插件收敛
+- 内置插件只注册关键词回复、名片点赞、空间说说；其余内置插件代码保留但不再加载，等单独修稳后再放回
 
 ### native 靶场（M2 前半段）
 - 新增 `native/`：CMake + `bootstrap/bootstrap.cpp`（N-API env 捕获、拉起 hook.js）+ `hook/hook.js`（管道协议骨架）
