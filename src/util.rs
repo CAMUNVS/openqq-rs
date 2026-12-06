@@ -385,6 +385,16 @@ pub fn write_file_async(path: PathBuf, content: String) {
     let _ = tx.send((path, content));
 }
 
+/// 同步原子写盘。只在退出这种“写完马上要走”的场景用，别在 UI 帧里调。
+pub fn write_file_sync(path: PathBuf, content: String) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, &content)?;
+    std::fs::rename(&tmp, &path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

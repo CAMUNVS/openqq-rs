@@ -22,6 +22,7 @@ pub(crate) mod subtitle;
 pub(crate) mod sysmon;
 pub(crate) mod transport;
 pub(crate) mod util;
+pub(crate) mod window_state;
 pub(crate) mod workbench;
 pub(crate) mod ws;
 pub(crate) mod ui;
@@ -225,10 +226,18 @@ pub(crate) fn load_settings(app: &mut OpenQq) -> Result<(), String> {
             Err(e) => app.status = format!("外观配置有误（已用默认）：{e}"),
         }
     }
+    // 窗口位置：上一次关闭时保存的逻辑像素；没有就由启动逻辑居中
+    if let (Some(x), Some(y)) = (
+        v.get("window_x").and_then(serde_json::Value::as_f64),
+        v.get("window_y").and_then(serde_json::Value::as_f64),
+    ) {
+        let (x, y) = (x as f32, y as f32);
+        if x.is_finite() && y.is_finite() {
+            app.window_pos = Some((x, y));
+        }
+    }
     Ok(())
 }
-
-/// settings.json 里的数字数组 → 逗号分隔的输入框文本。
 fn id_list_text(v: Option<&serde_json::Value>) -> String {
     v.and_then(serde_json::Value::as_array)
         .map(|a| {
@@ -262,11 +271,34 @@ pub(crate) fn save_settings(app: &OpenQq) -> Result<(), String> {
         "test_uids": parse_id_list(&app.test_uids_text),
         "test_groups": parse_id_list(&app.test_groups_text),
         "look": app.look,
+        "window_x": app.window_pos.map(|(x, _)| x),
+        "window_y": app.window_pos.map(|(_, y)| y),
     });
     let text = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?;
     // 后台原子写盘：写 tmp 再 rename，快速连存不撕裂、中途崩溃不丢旧配置
     util::write_file_async(settings_path(), text);
     Ok(())
+}
+
+/// 关闭窗口时同步落盘窗口位置。只补 `window_x/y`，不改其它设置，
+/// 避免和外观那边的后台写盘互相覆盖。
+pub(crate) fn save_window_pos(app: &OpenQq) {
+    let Some((x, y)) = app.window_pos else {
+        return;
+    };
+    let path = settings_path();
+    let mut v = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    if !v.is_object() {
+        v = serde_json::json!({});
+    }
+    v["window_x"] = serde_json::json!(x);
+    v["window_y"] = serde_json::json!(y);
+    if let Ok(text) = serde_json::to_string_pretty(&v) {
+        let _ = util::write_file_sync(path, text);
+    }
 }
 
 // ---------------- 动效 ----------------
@@ -756,6 +788,8 @@ pub(crate) struct OpenQq {    page: Page,
     look_dirty_at: Option<std::time::Instant>,
     /// 背景图加载失败的原因（显示在外观页）
     look_error: String,
+    /// 上次窗口左上角（逻辑像素）；None = 首次启动，主屏居中
+    window_pos: Option<(f32, f32)>,
     // 工作台
     /// 本机采样器（首次进工作台时启动）
     mon: Option<sysmon::Monitor>,
@@ -1572,6 +1606,15 @@ impl OpenQq {
 }
 
 impl App for OpenQq {
+    fn close_requested(&mut self, _window: cpui::Window) -> bool {
+        // 关窗是最后一个能查到 HWND 的时机：记下位置，下次从原地打开。
+        if let Some(pos) = window_state::current_position() {
+            self.window_pos = Some(pos);
+        }
+        save_window_pos(self);
+        true
+    }
+
     fn ui(&mut self, ui: &mut Ui<'_>) {
         // 帧计数：自绘动效（滑入 / 淡入 / 切页过渡）的时间轴
         self.frame = self.frame.wrapping_add(1);
@@ -2017,7 +2060,17 @@ fn main() -> Result<(), cpui::Error> {
         include_bytes!("../assets/icon-256.rgba").as_slice(),
     )
     .expect("icon rgba");
-    let options = Options::new("RustQQ").size(960, 640).icon(icon);
+    // 窗口位置：优先用上次关闭时的位置；首次启动居中，避免每次由系统随手摆放。
+    let start_pos = app
+        .window_pos
+        .or_else(|| window_state::default_position(960.0, 640.0));
+    if let Some(pos) = start_pos {
+        app.window_pos = Some(pos);
+    }
+    let mut options = Options::new("RustQQ").size(960, 640).icon(icon);
+    if let Some((x, y)) = start_pos {
+        options = options.position(x, y);
+    }
     cpui::run(options, app)
 }
 
