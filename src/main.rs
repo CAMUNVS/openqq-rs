@@ -82,6 +82,20 @@ pub(crate) enum Page {
 }
 
 impl Page {
+    /// 侧栏顺序（设置在工作台后面），用于决定切页时从左边还是右边滑入。
+    pub(crate) fn nav_index(self) -> u8 {
+        match self {
+            Page::Messages => 0,
+            Page::Events => 1,
+            Page::Plugins => 2,
+            Page::Persona => 3,
+            Page::Look => 4,
+            Page::Connections => 5,
+            Page::Workbench => 6,
+            Page::Settings => 7,
+        }
+    }
+
     /// 演示 / 自测用的下一页（RUSTQQ_DEMO_CYCLE=1 时自动轮播）。
     pub(crate) fn next(self) -> Page {
         match self {
@@ -343,6 +357,19 @@ pub(crate) const APPEAR_SEC: f32 = 0.26;
 /// 出现动效进度（0→1）。
 pub(crate) fn appear_t(since: std::time::Instant, dur: f32) -> f32 {
     (since.elapsed().as_secs_f32() / dur).clamp(0.0, 1.0)
+}
+
+/// 全局内容卡片样式：和 `ui.card()` 同一套面色 / 边框 / 圆角 / 阴影。
+/// 插件卡片、消息卡片等自绘容器统一走这里，别再用不透明的 `background`。
+pub(crate) fn card_style(theme: cpui::Theme) -> Style {
+    Style::column()
+        .w_fill()
+        .p(theme.spacing * 2.0)
+        .gap(theme.spacing * 1.5)
+        .bg(theme.surface)
+        .border(1, theme.border)
+        .rounded(theme.radius_lg)
+        .shadow(12, 2, theme.shadow)
 }
 
 /// 截断到 n 个字（用于事件流里的长文本）。
@@ -642,6 +669,8 @@ pub(crate) struct OpenQq {    page: Page,
     last_page: Option<Page>,
     /// 切页发生的帧号
     page_born: Option<std::time::Instant>,
+    /// 切页横向方向：按侧栏顺序，+1 从右侧进，-1 从左侧进
+    page_dir: f32,
     /// 自测轮播的上次切页时刻（RUSTQQ_DEMO_CYCLE）
     demo_at: Option<std::time::Instant>,
     /// 自测轮播的唤醒线程是否已起（只起一次）
@@ -874,8 +903,10 @@ impl OpenQq {
             ws_url: "ws://127.0.0.1:8080".into(),
             qq_root: r"C:\Program Files\Tencent\QQNT".into(),
             qq_account: "10000001".into(),
-            qq_auto_attach: true,
-            pending_attach: true,
+            // 首次安装默认不自动接管 / 不拉起 QQ：用户没在设置里明确勾选前，
+            // 启动只做界面和协议端准备，避免一开程序就弹 QQ 登录。
+            qq_auto_attach: false,
+            pending_attach: false,
             qq_detect: None,
             status: "未连接".into(),
             auto_scroll: true,
@@ -2044,8 +2075,15 @@ impl App for OpenQq {
                     }
                 });
                 ui.separator();
-                // 页面切换过渡：新页面从下方 14px 上浮到位（首帧不算）
+                // 页面切换过渡：按侧栏顺序决定横向方向，新页面横向滑入 + 轻微上浮 + 淡入。
                 if self.last_page != Some(self.page) {
+                    self.page_dir = self.last_page.map_or(0.0, |old| {
+                        if self.page.nav_index() > old.nav_index() {
+                            1.0
+                        } else {
+                            -1.0
+                        }
+                    });
                     self.last_page = Some(self.page);
                     self.page_born = Some(std::time::Instant::now());
                 }
@@ -2055,10 +2093,17 @@ impl App for OpenQq {
                 if pt < 1.0 {
                     ui.request_repaint();
                 }
+                let pe = ease_out(pt);
                 // 轻微回弹的上浮：比纯 cubic 多一点"落定"的手感
                 let pdy = (1.0 - ease_back(pt)) * 18.0;
+                let pdx = (1.0 - pe) * 12.0 * self.page_dir;
+                let popacity = 0.55 + 0.45 * pe;
                 let page = self.page;
-                ui.column().fill().offset(0.0, pdy).children(|ui| {
+                ui.column()
+                    .fill()
+                    .offset(pdx, pdy)
+                    .opacity(popacity)
+                    .children(|ui| {
                     match page {
                         Page::Messages => self.messages_page(ui),
                         Page::Events => self.events_page(ui),
@@ -2413,6 +2458,13 @@ fn main() -> Result<(), cpui::Error> {
 #[cfg(test)]
 mod wake_tests {
     use super::*;
+
+    #[test]
+    fn 首次启动默认不拉起qq() {
+        let app = OpenQq::mock();
+        assert!(!app.qq_auto_attach);
+        assert!(!app.pending_attach);
+    }
 
     #[test]
     fn 群聊只认真正的at() {

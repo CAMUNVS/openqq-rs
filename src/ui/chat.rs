@@ -67,7 +67,8 @@ impl OpenQq {
 
     pub(crate) fn messages_page(&mut self, ui: &mut Ui<'_>) {
         let theme = ui.theme();
-        let mine_bg = theme.background.mix(theme.accent, 0.15);
+        // 和设置 / 插件卡片用同一套半透明面色；自己的消息只叠一点主题色，不再用不透明底色。
+        let mine_bg = theme.surface.mix(theme.accent, 0.12);
         let auto = self.auto_scroll;
         // 拖文件进窗口 = 直接发图（只认图片，发到当前会话）
         let dropped: Vec<std::path::PathBuf> = ui.dropped_files().to_vec();
@@ -119,16 +120,22 @@ impl OpenQq {
                     animating = true;
                 }
                 let dy = (1.0 - ease_out(t)) * 14.0;
-                let bg = if m.mine { mine_bg } else { theme.background };
+                let bg = if m.mine { mine_bg } else { theme.surface };
+                let border = if m.mine {
+                    theme.border.mix(theme.accent, 0.35)
+                } else {
+                    theme.border
+                };
                 let mut card = ui
-                    .column()
-                    .w_fill()
-                    .p(10)
-                    .gap(4)
-                    .bg(bg)
-                    .rounded_md()
-                    .bordered()
-                    .offset(0.0, dy);
+                    .container(
+                        card_style(theme)
+                            .p(10)
+                            .gap(4)
+                            .bg(bg)
+                            .border(1, border)
+                            .offset(0.0, dy)
+                            .opacity(0.55 + 0.45 * ease_out(t)),
+                    );
                 if m.mine {
                     card = card.w(420);
                 }

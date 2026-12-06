@@ -43,6 +43,16 @@ impl OpenQq {
             (Tab::Sub, Tab::Sub.name()),
         ];
         ui.tabs(&mut self.wb.tab, &tabs).line();
+        // 工作台标签切换：内容轻轻上浮 + 淡入，标签条本身保持不动。
+        if self.wb.tab_last != Some(self.wb.tab) {
+            self.wb.tab_last = Some(self.wb.tab);
+            self.wb.tab_anim.replay();
+        }
+        self.wb.tab_anim.to(1.0);
+        let (tab_e, tab_more) = self.wb.tab_anim.step();
+        if tab_more {
+            ui.request_repaint();
+        }
         // 1 秒一帧就够看监控了；别用 request_repaint 每帧空转把 CPU 拉满
         if !self.wb.waker_started {
             self.wb.waker_started = true;
@@ -53,12 +63,17 @@ impl OpenQq {
             });
         }
         ui.text(" ").text_size(14);
-        match self.wb.tab {
-            Tab::Info => self.wb_info(ui),
-            Tab::Monitor => self.wb_monitor(ui),
-            Tab::Launcher => self.wb_launcher(ui),
-            Tab::Sub => self.wb_subtitle(ui),
-        }
+        let tab_off = (1.0 - ease_out(tab_e)) * 10.0;
+        ui.column()
+            .fill()
+            .offset(0.0, tab_off)
+            .opacity(0.65 + 0.35 * ease_out(tab_e))
+            .children(|ui| match self.wb.tab {
+                Tab::Info => self.wb_info(ui),
+                Tab::Monitor => self.wb_monitor(ui),
+                Tab::Launcher => self.wb_launcher(ui),
+                Tab::Sub => self.wb_subtitle(ui),
+            });
     }
 
     fn monitor(&mut self) -> sysmon::Monitor {
@@ -79,15 +94,33 @@ impl OpenQq {
         }
         let current = self.wb.info_pane;
         let mut pick = None;
+        // 右侧详情切换：和左侧组件卡片的选中状态一起做淡入 / 上浮。
+        if self.wb.info_last != Some(current) {
+            self.wb.info_last = Some(current);
+            self.wb.info_anim.replay();
+        }
+        self.wb.info_anim.to(1.0);
+        let (info_e, info_more) = self.wb.info_anim.step();
+        if info_more {
+            ui.request_repaint();
+        }
         // 每个性能页用独立滚动区：CPU 页比内存页多「内核」小图，如果共用滚动
         // 偏移，切页时会把标题/卡片/图表一起带偏。也顺便让每页记住自己的位置。
         ui.key(current as u8, |ui| {
             ui.scroll().w_fill().h_fill().children(|ui| {
                 // 左栏必须顶对齐：右栏 CPU 页多出「内核」小图，整列更高；
                 // 默认的垂直居中会把左侧卡片压到 CPU 页中部，切到内存页又弹回顶部。
-                ui.row().w_fill().gap(22).pr(14).items_start().children(|ui| {
+                // 左右都留 14px：左侧卡片不再贴主内容区的边。
+                ui.row().w_fill().gap(22).px(14).items_start().children(|ui| {
                     info_sidebar(ui, &s, theme, current, &mut pick);
-                    info_detail(ui, &s, theme, current);
+                    let detail_off = (1.0 - ease_out(info_e)) * 8.0;
+                    ui.column()
+                        .w_fill()
+                        .offset(0.0, detail_off)
+                        .opacity(0.65 + 0.35 * ease_out(info_e))
+                        .children(|ui| {
+                            info_detail(ui, &s, theme, current);
+                        });
                 });
             });
         });
@@ -1232,26 +1265,18 @@ fn info_card(
     icon: IconName,
 ) {
     let selected = pane == current;
+    // 选中态用 animate 过渡，点左侧卡片时边框和底色是慢慢亮起来的，不是硬切。
+    let sel_t = ui.animate(("perf_card", pane as u8), if selected { 1.0 } else { 0.0 });
     let style = Style::row()
         .w_fill()
         .h(68)
         .p(8)
         .gap(9)
         .items_center()
-        .bg(if selected {
-            theme.accent.alpha(0.06)
-        } else {
-            theme.surface
-        })
-        .border(
-            1,
-            if selected {
-                theme.accent.alpha(0.75)
-            } else {
-                theme.border
-            },
-        )
-        .rounded(theme.radius_sm);
+        .bg(theme.surface.mix(theme.accent, 0.06 * sel_t))
+        .border(1, theme.border.mix(theme.accent.alpha(0.75), sel_t))
+        .rounded(theme.radius_lg)
+        .shadow(10, 1, theme.shadow);
     let (_, resp) = ui
         .container(style)
         .hover(move |s| {
@@ -1262,6 +1287,7 @@ fn info_card(
                 s.bg(theme.muted).border(1, theme.border_strong)
             }
         })
+        .active(move |s| s.bg(theme.accent.alpha(0.12)))
         .children_with_response(|ui| {
             if series.is_empty() {
                 ui.icon(icon)
@@ -1282,6 +1308,9 @@ fn info_card(
                 }
             });
         });
+    if resp.hovered() {
+        ui.set_cursor(cpui::CursorIcon::Pointer);
+    }
     if resp.clicked() {
         *pick = Some(pane);
     }

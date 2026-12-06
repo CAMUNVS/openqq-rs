@@ -62,12 +62,24 @@ impl OpenQq {
                     crate::services::Mode::Direct,
                 ] {
                     let selected = current == m;
-                    let mut card = ui.card().w_fill().p(10).gap(4);
+                    // 选中边框 / 底色的过渡，点卡片时不会硬切。
+                    let sel_t = ui.animate(("mode_card", m.name()), if selected { 1.0 } else { 0.0 });
+                    let mut card = ui
+                        .card()
+                        .w_fill()
+                        .p(10)
+                        .gap(4)
+                        .bg(theme.surface.mix(theme.accent, 0.05 * sel_t))
+                        .border(1, theme.border.mix(theme.accent.alpha(0.85), sel_t));
                     if selected {
-                        card = card.border(1, theme.accent.alpha(0.85));
+                        card = card.hover(move |s| s.border(1, theme.accent.alpha(0.95)));
                     } else {
-                        card = card.hover(|s| s.border(1, theme.border_strong));
+                        card = card.hover(move |s| {
+                            s.border(1, theme.border_strong)
+                                .bg(theme.surface.mix(theme.foreground, 0.04))
+                        });
                     }
+                    card = card.active(move |s| s.bg(theme.accent.alpha(0.10)));
                     let (_, resp) = card.children_with_response(|ui| {
                         ui.row().w_fill().children(|ui| {
                             ui.text(m.name()).font_bold();
@@ -198,8 +210,8 @@ impl OpenQq {
                     }
                 });
             });
-            ui.text("QQ 已在运行时也能接管：首次会自动重启 QQ 安装常驻 hook，之后 RustQQ 重启会自动重连。").text_sm().muted();
-            ui.checkbox(&mut self.qq_auto_attach, "首次接管时自动重启 QQ（安装驻留 hook）");
+            ui.text("QQ 已在运行时也能接管：首次会自动重启 QQ 安装常驻 hook，之后 RustQQ 重启会自动重连。默认不自动拉起 QQ，需要时点「挂接 QQ」或勾选下面的选项。").text_sm().muted();
+            ui.checkbox(&mut self.qq_auto_attach, "启动时自动接管 QQ（可能拉起 / 重启 QQ）");
             ui.column().w_fill().gap(8).children(|ui| {
                 ui.text("固定接管 QQ 号（留空 = 不限制；多账号时只处理这个号）").text_sm().muted();
                 ui.text_input(&mut self.qq_account)

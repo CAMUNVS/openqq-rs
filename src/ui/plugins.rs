@@ -116,15 +116,13 @@ impl OpenQq {
                                                 if i >= real {
                                                     // 「添加插件」入口：选文件导入声明式插件
                                                     let card = ui
-                                                        .column()
-                                                        .fill()
-                                                        .h(170)
-                                                        .p(12)
-                                                        .gap(6)
-                                                        .rounded_md()
-                                                        .bordered()
-                                                        .bg(theme.background);
-                                                    card.children(|ui| {
+                                                        .container(card_style(theme).h(170).p(12).gap(6))
+                                                        .hover(move |s| {
+                                                            s.border(1, theme.border_strong)
+                                                                .bg(theme.surface.mix(theme.foreground, 0.04))
+                                                        })
+                                                        .active(move |s| s.bg(theme.accent.alpha(0.10)))
+                                                        .children(|ui| {
                                                         ui.text("＋ 添加插件").font_bold();
                                                         ui.text("选一个插件文件导入（.json）")
                                                             .text_sm()
@@ -151,19 +149,32 @@ impl OpenQq {
                                                 // 只有弹窗真的开着才显示「设置中…」和高亮，关掉就回到普通状态
                                                 let selected =
                                                     sel_now == Some(i) && self.pwin_open;
-                                                let mut card = ui
-                                                    .column()
-                                                    .fill()
+                                                // 卡片选中态和别的卡片同一套过渡：底色 / 边框慢慢亮起。
+                                                let sel_t = ui.animate(
+                                                    ("plugin_card", i),
+                                                    if selected { 1.0 } else { 0.0 },
+                                                );
+                                                let style = card_style(theme)
                                                     .h(170)
                                                     .p(12)
                                                     .gap(6)
-                                                    .rounded_md()
-                                                    .bordered()
-                                                    .bg(theme.background);
-                                                if selected {
-                                                    card = card
-                                                        .bg(theme.background.mix(theme.accent, 0.12));
-                                                }
+                                                    .bg(theme.surface.mix(theme.accent, 0.10 * sel_t))
+                                                    .border(
+                                                        1,
+                                                        theme.border.mix(theme.accent.alpha(0.75), sel_t),
+                                                    );
+                                                let card = ui
+                                                    .container(style)
+                                                    .hover(move |s| {
+                                                        if selected {
+                                                            s.bg(theme.accent.alpha(0.10))
+                                                                .border(1, theme.accent.alpha(0.9))
+                                                        } else {
+                                                            s.border(1, theme.border_strong)
+                                                                .bg(theme.surface.mix(theme.foreground, 0.04))
+                                                        }
+                                                    })
+                                                    .active(move |s| s.bg(theme.accent.alpha(0.12)));
                                                 card.children(|ui| {
                                                     ui.row().w_fill().gap(8).children(|ui| {
                                                         ui.badge(p.mark());

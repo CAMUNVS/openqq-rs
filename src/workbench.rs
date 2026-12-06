@@ -9,6 +9,7 @@ use std::sync::Arc;
 use crate::audio;
 use crate::launcher::AppEntry;
 use crate::subtitle::{Doc, Wave};
+use crate::Anim;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Tab {
@@ -44,6 +45,13 @@ impl Tab {
 #[derive(Default)]
 pub(crate) struct Workbench {
     pub tab: Tab,
+    /// 上一次渲染的工作台标签，用于触发切换过渡
+    pub tab_last: Option<Tab>,
+    /// 工作台标签切换时的淡入 / 上浮过渡
+    pub tab_anim: Anim,
+    /// 信息台左侧组件切换时的右侧详情过渡
+    pub info_anim: Anim,
+    pub info_last: Option<PerfPane>,
     /// 1 秒唤醒线程是否已起（监控页刷新用，不靠 60fps 空转）
     pub waker_started: bool,
     /// 监控子页：0 进程 / 1 日志
