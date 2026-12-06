@@ -11,6 +11,7 @@ pub mod qqbridge;
 
 use crate::ws::WsCmd;
 use serde_json::Value;
+use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc::UnboundedSender;
 
 /// 动作回执去向：成功 / 失败都往该会话回一条消息（`None` 只进事件流）。
@@ -42,61 +43,91 @@ impl Chan {
 ///
 /// 槽位保留「同时存在」的形态而不是三态枚举：先连 WS 再挂接 QQ 时，WS 那头的
 /// 事件流还得继续收（只是发送优先给桥接），枚举会把这个能力丢掉。
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Transport {
+    inner: Arc<Mutex<Inner>>,
+}
+
+impl std::fmt::Debug for Transport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Transport").field("chan", &self.chan()).finish()
+    }
+}
+
+#[derive(Default)]
+struct Inner {
     bridge: Option<UnboundedSender<qqbridge::BridgeCmd>>,
     ws: Option<UnboundedSender<WsCmd>>,
 }
 
 impl Transport {
+    fn with<R>(&self, f: impl FnOnce(&mut Inner) -> R) -> R {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        f(&mut g)
+    }
+
     /// 当前有效通道，桥接优先。
     pub fn chan(&self) -> Chan {
-        if self.bridge.is_some() {
-            Chan::QqBridge
-        } else if self.ws.is_some() {
-            Chan::OneBot
-        } else {
-            Chan::None
-        }
+        self.with(|i| {
+            if i.bridge.is_some() {
+                Chan::QqBridge
+            } else if i.ws.is_some() {
+                Chan::OneBot
+            } else {
+                Chan::None
+            }
+        })
     }
 
     pub fn bridge_up(&self) -> bool {
-        self.bridge.is_some()
+        self.with(|i| i.bridge.is_some())
     }
 
     pub fn ws_up(&self) -> bool {
-        self.ws.is_some()
+        self.with(|i| i.ws.is_some())
     }
 
     /// 任一通道在跑（状态栏的「已连接」只看这个）。
     pub fn is_up(&self) -> bool {
-        self.bridge.is_some() || self.ws.is_some()
+        self.with(|i| i.bridge.is_some() || i.ws.is_some())
     }
 
     /// 接管 QQ 桥接发送端；已有旧槽位先停掉，免得反复挂接攒下一堆注入器子进程。
     pub fn attach_bridge(&mut self, tx: UnboundedSender<qqbridge::BridgeCmd>) {
-        self.shutdown_bridge();
-        self.bridge = Some(tx);
+        self.with(|i| {
+            if let Some(old) = i.bridge.take() {
+                let _ = old.send(qqbridge::BridgeCmd::Shutdown);
+            }
+            i.bridge = Some(tx);
+        });
     }
 
     /// 接管 OneBot WS 发送端。
     pub fn attach_ws(&mut self, tx: UnboundedSender<WsCmd>) {
-        self.shutdown_ws();
-        self.ws = Some(tx);
+        self.with(|i| {
+            if let Some(old) = i.ws.take() {
+                let _ = old.send(WsCmd::Disconnect);
+            }
+            i.ws = Some(tx);
+        });
     }
 
     /// 停桥接：给注入器发 `Shutdown`，管道和子进程跟着收尸。
     pub fn shutdown_bridge(&mut self) {
-        if let Some(tx) = self.bridge.take() {
-            let _ = tx.send(qqbridge::BridgeCmd::Shutdown);
-        }
+        self.with(|i| {
+            if let Some(tx) = i.bridge.take() {
+                let _ = tx.send(qqbridge::BridgeCmd::Shutdown);
+            }
+        });
     }
 
     /// 断 OneBot：让后台线程自己关连接。
     pub fn shutdown_ws(&mut self) {
-        if let Some(tx) = self.ws.take() {
-            let _ = tx.send(WsCmd::Disconnect);
-        }
+        self.with(|i| {
+            if let Some(tx) = i.ws.take() {
+                let _ = tx.send(WsCmd::Disconnect);
+            }
+        });
     }
 
     /// 下发一个动作。`request` 已经按 OneBot 形状构造好（两条通道同构），
@@ -113,15 +144,17 @@ impl Transport {
         reply: Option<ReplyTarget>,
         data: Option<tokio::sync::oneshot::Sender<Value>>,
     ) -> bool {
-        if let Some(tx) = &self.bridge {
-            return tx
-                .send(qqbridge::BridgeCmd::Action { request, reply, data })
-                .is_ok();
-        }
-        if let Some(tx) = &self.ws {
-            return tx.send(WsCmd::Action { request, reply, data }).is_ok();
-        }
-        false
+        self.with(|i| {
+            if let Some(tx) = &i.bridge {
+                return tx
+                    .send(qqbridge::BridgeCmd::Action { request, reply, data })
+                    .is_ok();
+            }
+            if let Some(tx) = &i.ws {
+                return tx.send(WsCmd::Action { request, reply, data }).is_ok();
+            }
+            false
+        })
     }
 
     /// 发一条消息。两条通道的载荷形状不一样：桥接要消息段数组（图片带
@@ -134,21 +167,23 @@ impl Transport {
         bridge_request: impl FnOnce() -> Value,
         ws_text: impl FnOnce() -> String,
     ) -> bool {
-        if let Some(tx) = &self.bridge {
-            let request = bridge_request();
-            return tx
-                .send(qqbridge::BridgeCmd::Action {
-                    request,
-                    reply: None,
-                    data: None,
-                })
-                .is_ok();
-        }
-        if let Some(tx) = &self.ws {
-            let text = ws_text();
-            return tx.send(WsCmd::Send { mtype, id, text }).is_ok();
-        }
-        false
+        self.with(|i| {
+            if let Some(tx) = &i.bridge {
+                let request = bridge_request();
+                return tx
+                    .send(qqbridge::BridgeCmd::Action {
+                        request,
+                        reply: None,
+                        data: None,
+                    })
+                    .is_ok();
+            }
+            if let Some(tx) = &i.ws {
+                let text = ws_text();
+                return tx.send(WsCmd::Send { mtype, id, text }).is_ok();
+            }
+            false
+        })
     }
 }
 

@@ -145,6 +145,9 @@ pub struct State {
     refs: Mutex<std::collections::HashMap<i64, (&'static str, i64)>>,
     /// 宿主接上后的发送通道；None 时发送类动作保持 dry-run（纯测试模式）
     outbox: std::sync::Mutex<Option<std::sync::mpsc::Sender<Outbound>>>,
+    /// 独立发送泵用的出站通道视图：与宿主的 `Transport` 共享槽位，
+    /// 不经过 UI 帧，窗口最小化也能把 action 发出去。
+    transport: Mutex<Option<crate::transport::Transport>>,
     /// 事件幂等窗口：桥接线程与 UI 线程可能各推一遍同一条事件
     seen: Mutex<SeenKeys>,
 }
@@ -160,6 +163,7 @@ impl Default for State {
             dry_seq: AtomicU64::new(0),
             refs: Mutex::new(std::collections::HashMap::new()),
             outbox: std::sync::Mutex::new(None),
+            transport: Mutex::new(None),
             seen: Mutex::new(SeenKeys::default()),
         }
     }
@@ -251,6 +255,18 @@ impl State {
         self.outbox.lock().ok().and_then(|s| s.clone())
     }
 
+    /// 宿主把共享的出站通道交给服务端；槽位是共享的，宿主后续 attach /
+    /// shutdown 会自动反映过来，不需要逐个动作重挂。
+    pub fn attach_transport(&self, tx: crate::transport::Transport) {
+        if let Ok(mut slot) = self.transport.lock() {
+            *slot = Some(tx);
+        }
+    }
+
+    fn transport(&self) -> Option<crate::transport::Transport> {
+        self.transport.lock().ok().and_then(|s| s.clone())
+    }
+
     fn self_id(&self) -> i64 {
         self.login().0
     }
@@ -300,7 +316,7 @@ pub fn state() -> Option<Arc<State>> {
 /// 启动 OneBot v11 服务：默认监听 `127.0.0.1:6700`，外部 bot 可直接连。
 /// `OPENQQ_ONEBOT_ADDR` 可改地址 / 端口，设为 `off` / `none` / `0` 关闭。
 /// token 走 `OPENQQ_ONEBOT_TOKEN`；没配就只监听回环、不校验。
-pub fn start_from_env() -> Option<(Arc<State>, std::sync::mpsc::Receiver<Outbound>)> {
+pub fn start_from_env() -> Option<Arc<State>> {
     let raw = std::env::var("OPENQQ_ONEBOT_ADDR").unwrap_or_else(|_| "127.0.0.1:6700".to_string());
     let raw = raw.trim().to_string();
     if raw.is_empty() || matches!(raw.to_ascii_lowercase().as_str(), "off" | "none" | "0") {
@@ -319,10 +335,15 @@ pub fn start_from_env() -> Option<(Arc<State>, std::sync::mpsc::Receiver<Outboun
         return None;
     }
     let st = Arc::new(State::default());
-    // 宿主每帧从这个接收端取发送请求；接收端没人收时，动作会明确报「通道断开」
+    // 独立发送泵：出站 action 不再等 UI 的 `drain()`。泵只负责把请求交给
+    // 共享的 `Transport`，窗口最小化 / 无重绘时也照常收发。
     let (ob_tx, ob_rx) = std::sync::mpsc::channel();
     st.attach_outbox(ob_tx);
     let _ = STATE.set(st.clone());
+    let pump_state = st.clone();
+    let _ = std::thread::Builder::new()
+        .name("onebot-outbox".into())
+        .spawn(move || pump_outbox(pump_state, ob_rx));
     let ret = st.clone();
     let desc = format!("{}:{}", cfg.host, cfg.port);
     let token_on = !cfg.token.is_empty();
@@ -362,7 +383,24 @@ pub fn start_from_env() -> Option<(Arc<State>, std::sync::mpsc::Receiver<Outboun
             }
         });
     });
-    Some((ret, ob_rx))
+    Some(ret)
+}
+
+/// 出站泵：阻塞读宿主发来的请求，交给共享 `Transport`。它跑在自己的线程上，
+/// 与 UI 重绘、窗口最小化完全无关；通道没接上时立刻回明确的失败。
+fn pump_outbox(state: Arc<State>, rx: std::sync::mpsc::Receiver<Outbound>) {
+    while let Ok(out) = rx.recv() {
+        let Some(tx) = state.transport() else {
+            let _ = out.reply.send(json!({
+                "status": "failed",
+                "retcode": 100,
+                "message": "尚未连接 QQ（OneBot 没有发送通道）",
+            }));
+            continue;
+        };
+        // 通道存在但发送失败时，oneshot 会被丢掉，动作层会得到「没有回包」。
+        let _ = tx.send_action_with_data(out.request, None, Some(out.reply));
+    }
 }
 
 fn parse_addr(raw: &str) -> Option<Config> {
@@ -1075,5 +1113,37 @@ mod tests {
         assert!(s.mark("a"));
         assert!(!s.mark("a"));
         assert!(s.mark("b"));
+    }
+
+    #[test]
+    fn 出站泵不依赖_ui_也能把动作送到桥接() {
+        let st = Arc::new(State::default());
+        let (otx, orx) = std::sync::mpsc::channel();
+        st.attach_outbox(otx);
+        let (br_tx, mut br_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut tx = crate::transport::Transport::default();
+        tx.attach_bridge(br_tx);
+        st.attach_transport(tx);
+
+        let pump_state = st.clone();
+        std::thread::spawn(move || pump_outbox(pump_state, orx));
+
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        st.outbox()
+            .unwrap()
+            .send(Outbound {
+                request: json!({"action": "get_group_list", "params": {}}),
+                reply,
+            })
+            .unwrap();
+
+        match br_rx.blocking_recv().expect("桥接应收到动作") {
+            crate::transport::qqbridge::BridgeCmd::Action { request, data: Some(d), .. } => {
+                assert_eq!(request["action"], "get_group_list");
+                d.send(json!({"status": "ok", "retcode": 0})).unwrap();
+            }
+            _ => panic!("应收到带回传通道的动作"),
+        }
+        assert_eq!(rx.blocking_recv().unwrap()["retcode"], 0);
     }
 }
