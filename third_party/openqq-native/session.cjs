@@ -4,7 +4,13 @@ const { createEventReceiver } = require('./events.cjs');
 const { createActionHandler } = require('./actions.cjs');
 
 // Only the client-created session is observed; login tickets never leave QQ.
-function createSessionHook(report) {
+function createSessionHook(report, config = {}) {
+  const targetUin = config.target_uin ? String(config.target_uin) : '';
+  const trace = line => {
+    if (!config.trace_file) return;
+    try { require('node:fs').appendFileSync(config.trace_file, `${new Date().toISOString()} ${line}\n`); } catch {}
+  };
+  trace(`createSessionHook target=${targetUin || '(any)'}`);
   const restorers = [];
   const observed = new WeakSet();
   const generations = new WeakMap();
@@ -33,8 +39,11 @@ function createSessionHook(report) {
 
   function attach(session, self) {
     if (!active || attached.has(session)) return;
+    trace(`attach candidate uin=${self.uin}`);
     try {
       if (!/^[1-9]\d*$/.test(self.uin) || !Number.isSafeInteger(Number(self.uin))) throw new Error('会话尚未提供有效 QQ 号');
+      if (targetUin && String(self.uin) !== targetUin) { trace(`attach skip uin=${self.uin} target=${targetUin}`); return; }
+      trace(`attach accepted uin=${self.uin}`);
       const registrations = [];
       const attachment = { registrations, ready: false, uin: String(self.uin) };
       attached.set(session, attachment);
@@ -75,8 +84,18 @@ function createSessionHook(report) {
         }
       }
       attachment.ready = true;
-      emit({ type: 'session_ready', self_id: self.uin, services: registrations.map(value => value.source) });
+      attachment.services = registrations.map(value => value.source);
+      if (config.agent_file) {
+        try {
+          require('node:fs').writeFileSync(config.agent_file, JSON.stringify({
+            pid: process.pid, uin: String(self.uin), state: 'ready', updated: Date.now(),
+          }));
+        } catch { /* agent 文件只用于 OpenQQ 重启后快速判断，写失败不影响挂接 */ }
+      }
+      emit({ type: 'session_ready', self_id: self.uin, services: attachment.services });
+      trace(`attach ready uin=${self.uin} services=${attachment.services.join(',')}`);
     } catch (error) {
+      trace(`attach error uin=${self.uin}: ${error.message}`);
       emit({ type: 'hook_error', stage: 'message_listener', error: error.message });
     }
   }
@@ -120,7 +139,9 @@ function createSessionHook(report) {
       });
       if (!hooked) throw new Error('会话没有可挂接的 init 方法');
       emit({ type: 'session_captured' });
+      trace('session captured');
     } catch (error) {
+      trace(`session init hook error: ${error.message}`);
       emit({ type: 'hook_error', stage: 'session_init', error: error.message });
     }
     return session;
@@ -175,20 +196,38 @@ function createSessionHook(report) {
     restorers.length = 0;
   }
   async function execute(request) {
-    const sessions = [...attached.values()].filter(value => value.ready);
+    const sessions = [...attached.values()].filter(value => value.ready && (!targetUin || value.uin === targetUin));
     if (!active || sessions.length === 0) throw Object.assign(new Error('需要唯一的已初始化 QQ 会话'), { retcode: 1502 });
     // QQ 可能给多个窗口进程各注入一次，同一账号会挂出多个会话；同账号时取先就绪的那个即可。
     if (new Set(sessions.map(value => value.uin)).size > 1) throw Object.assign(new Error('同时存在多个已登录的 QQ 账号，请只保留一个'), { retcode: 1502 });
     return sessions[0].actions.execute(request);
   }
-  return { hookWrapper, dispose, execute };
+  function replay() {
+    for (const attachment of attached.values()) {
+      if (attachment.ready) {
+        emit({ type: 'session_ready', self_id: attachment.uin, services: attachment.services || [] });
+      }
+    }
+  }
+  return { hookWrapper, dispose, execute, replay };
 }
 
 function startNative(config, wrapper) {
-  if (globalThis.__openqq_hook) throw new Error('OpenQQ 已挂接');
-  const socket = require('node:net').createConnection(config.pipe);
+  if (globalThis.__openqq_hook) return wrapper;
+  const trace = line => {
+    if (!config.trace_file) return;
+    try { require('node:fs').appendFileSync(config.trace_file, `${new Date().toISOString()} ${line}\n`); } catch {}
+  };
+  trace(`startNative pid=${process.pid} pipe=${config.pipe}`);
+  let socket = null;
+  let disposed = false;
+  let reconnectTimer = null;
+  let buffer = '';
+  let busy = 0;
+
   function write(event) {
-    if (socket.writableLength > 1024 * 1024) { connection.dispose(); return; }
+    if (!socket || socket.destroyed) return;
+    if (socket.writableLength > 1024 * 1024) { socket.destroy(); return; }
     let frame;
     try {
       frame = JSON.stringify(event, (_key, value) => value instanceof Map ? Object.fromEntries(value)
@@ -199,45 +238,82 @@ function startNative(config, wrapper) {
     }
     socket.write(frame);
   }
-  const hook = createSessionHook(write);
-  let disposed = false;
+
+  const hook = createSessionHook(write, config);
   const connection = {
     dispose() {
       if (disposed) return;
       disposed = true;
+      if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
       hook.dispose();
       delete globalThis.__openqq_hook;
-      socket.destroy();
+      if (socket) { try { socket.destroy(); } catch {} socket = null; }
     },
   };
-  socket.on('close', () => connection.dispose());
-  socket.on('error', () => connection.dispose());
-  socket.setEncoding('utf8');
-  let buffer = '';
-  let busy = 0;
-  socket.on('data', chunk => {
-    buffer += chunk;
-    if (Buffer.byteLength(buffer) > 1024 * 1024) { connection.dispose(); return; }
-    for (let end; (end = buffer.indexOf('\n')) !== -1;) {
-      const line = buffer.slice(0, end);
-      buffer = buffer.slice(end + 1);
-      let frame;
-      try {
-        frame = JSON.parse(line);
-        if (frame?.type !== 'action' || !/^[a-f0-9]{32}$/.test(frame.id) || busy >= 32) throw new Error('无效动作帧');
-      } catch { connection.dispose(); return; }
-      busy++;
-      hook.execute(frame.request).then(data => {
-        if (!disposed) write({ type: 'action_result', id: frame.id, response: { status: 'ok', retcode: 0, data } });
-      }, error => {
-        if (!disposed) write({ type: 'action_result', id: frame.id, response: { status: 'failed', retcode: error.retcode ?? 1500, data: null, message: error.message } });
-      }).finally(() => { busy--; });
-    }
-  });
-  socket.write(JSON.stringify({ type: 'hello', token: config.token, pid: process.pid }) + '\n');
+
+  function schedule() {
+    if (disposed || reconnectTimer) return;
+    // OpenQQ 重启后仍在同一个固定管道上监听；hook 每秒重试一次，直到新进程接手。
+    reconnectTimer = setTimeout(() => { reconnectTimer = null; connect(); }, 1000);
+  }
+
+  function connect() {
+    if (disposed) return;
+    buffer = '';
+    const s = require('node:net').createConnection(config.pipe);
+    socket = s;
+    s.setEncoding('utf8');
+    s.on('connect', () => {
+      trace('socket connected');
+      s.write(JSON.stringify({ type: 'hello', token: config.token, pid: process.pid }) + '\n');
+      // OpenQQ 重启后是新 socket：把已经挂好的会话重新宣告一次，主程序才会恢复 qq_ready。
+      try { hook.replay(); } catch { /* 会话还没就绪时 replay 为空 */ }
+    });
+    s.on('data', chunk => {
+      buffer += chunk;
+      if (Buffer.byteLength(buffer) > 1024 * 1024) { s.destroy(); return; }
+      for (let end; (end = buffer.indexOf('\n')) !== -1;) {
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + 1);
+        let frame;
+        try {
+          frame = JSON.parse(line);
+          if (frame?.type === 'shutdown') { s.end(); return; }
+          if (frame?.type !== 'action' || !/^[a-f0-9]{32}$/.test(frame.id) || busy >= 32) throw new Error('无效动作帧');
+        } catch { s.destroy(); return; }
+        busy++;
+        hook.execute(frame.request).then(data => {
+          if (!disposed) write({ type: 'action_result', id: frame.id, response: { status: 'ok', retcode: 0, data } });
+        }, error => {
+          if (!disposed) write({ type: 'action_result', id: frame.id, response: { status: 'failed', retcode: error.retcode ?? 1500, data: null, message: error.message } });
+        }).finally(() => { busy--; });
+      }
+    });
+    s.on('error', e => { trace(`socket error: ${e.message}`); try { s.destroy(); } catch {} });
+    s.on('close', () => {
+      if (socket === s) socket = null;
+      schedule();
+    });
+  }
+
   globalThis.__openqq_hook = connection;
-  try { return hook.hookWrapper(wrapper); }
-  catch (error) { connection.dispose(); throw error; }
+  connect();
+  try {
+    const wrapped = hook.hookWrapper(wrapper);
+    // hook 真正挂上会话工厂后才算“已加载”：之后 OpenQQ 重启会据此跳过注入，
+    // 即使 QQ 还停在登录窗口，也不会被反复 taskkill。
+    if (config.agent_file) {
+      try {
+        require('node:fs').writeFileSync(config.agent_file, JSON.stringify({
+          pid: process.pid, uin: '', state: 'loaded', updated: Date.now(),
+        }));
+      } catch {}
+    }
+    return wrapped;
+  } catch (error) {
+    connection.dispose();
+    throw error;
+  }
 }
 
 module.exports = { createSessionHook, startNative };

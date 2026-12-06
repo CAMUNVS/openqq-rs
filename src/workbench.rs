@@ -19,6 +19,17 @@ pub(crate) enum Tab {
     Sub,
 }
 
+/// 信息台左侧的组件列表，对应任务管理器「性能」页的 CPU / 内存 / 磁盘 / 网络。
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum PerfPane {
+    #[default]
+    Cpu,
+    Memory,
+    Disk,
+    Network,
+    Host,
+}
+
 impl Tab {
     pub(crate) fn name(self) -> &'static str {
         match self {
@@ -39,6 +50,11 @@ pub(crate) struct Workbench {
     pub mon_tab: u8,
     pub proc_filter: String,
     pub proc_sel: Option<usize>,
+    /// 信息台当前选中的组件（任务管理器「性能」页的左侧列表）
+    pub info_pane: PerfPane,
+    /// 监控页分组折叠状态
+    pub proc_app_closed: bool,
+    pub proc_bg_closed: bool,
 
     // ---- 启动器 ----
     /// 开始菜单应用（后台扫描一次）

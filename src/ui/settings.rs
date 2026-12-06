@@ -1,4 +1,4 @@
-//! 设置页：OneBot 地址、桥接目录、插件权限、其他开关。
+//! 设置页：OneBot 地址、桥接目录、测试白名单、其他开关。
 use crate::*;
 
 impl OpenQq {
@@ -80,7 +80,14 @@ impl OpenQq {
                     }
                 });
             });
-            ui.text("启动前请先完全退出 QQ，由本程序拉起并挂接。").text_sm().muted();
+            ui.text("QQ 已在运行时也能接管：首次会自动重启 QQ 安装常驻 hook，之后 OpenQQ 重启会自动重连。").text_sm().muted();
+            ui.checkbox(&mut self.qq_auto_attach, "首次接管时自动重启 QQ（安装驻留 hook）");
+            ui.column().w_fill().gap(8).children(|ui| {
+                ui.text("固定接管 QQ 号（留空 = 不限制；多账号时只处理这个号）").text_sm().muted();
+                ui.text_input(&mut self.qq_account)
+                    .w_fill()
+                    .placeholder("例如 10000001");
+            });
             ui.row().gap(8).children(|ui| {
                 if ui.button("挂接 QQ").primary().clicked() {
                     // 旧桥接先停掉：否则反复点会不断起注入器子进程
@@ -88,11 +95,14 @@ impl OpenQq {
                     // 注入器资源按运行期路径找（exe 旁 native/ 等），不烧编译期源码路径
                     match util::native_paths() {
                         Ok((launch, bootstrap, payload)) => {
+                            let account = self.qq_account.trim().parse::<i64>().ok();
                             let (rx, tx) = transport::qqbridge::start(
                                 self.qq_root.clone(),
                                 launch,
                                 bootstrap,
                                 payload,
+                                account,
+                                self.qq_auto_attach,
                                 ui.waker(),
                             );
                             self.bridge_rx = Some(rx);
@@ -107,15 +117,6 @@ impl OpenQq {
                     self.status = "未连接".into();
                 }
             });
-            ui.separator();
-            ui.heading("插件权限");
-            ui.column().w_fill().gap(8).children(|ui| {
-                ui.text("管理员 QQ 号（逗号分隔；本机账号始终是管理员）").text_sm().muted();
-                ui.text_input(&mut self.admins_text).placeholder("例如 123456789");
-            });
-            ui.text("只有管理员能用群管等管理命令；每群开关在「插件」页的插件设置里。")
-                .text_sm()
-                .muted();
             ui.separator();
             ui.heading("测试发送白名单");
             ui.checkbox(&mut self.test_only, "只往白名单里的 QQ / 群发消息（测试模式）");

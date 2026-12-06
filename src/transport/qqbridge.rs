@@ -59,6 +59,8 @@ pub fn start(
     launch_exe: String,
     bootstrap_dll: String,
     payload: String,
+    target_account: Option<i64>,
+    auto_restart: bool,
     waker: Waker,
 ) -> (Receiver<UiEvent>, UnboundedSender<BridgeCmd>) {
     let (tx, rx) = channel();
@@ -68,7 +70,17 @@ pub fn start(
             .enable_all()
             .build()
             .expect("tokio runtime");
-        rt.block_on(run(qq_root, launch_exe, bootstrap_dll, payload, tx, waker, cmd_rx));
+        rt.block_on(run_hot(
+            qq_root,
+            launch_exe,
+            bootstrap_dll,
+            payload,
+            target_account,
+            auto_restart,
+            tx,
+            waker,
+            cmd_rx,
+        ));
     });
     (rx, cmd_tx)
 }
@@ -311,6 +323,7 @@ fn convert(frame: &Value) -> Option<UiEvent> {
     }
 }
 
+#[allow(dead_code)] // 保留旧的一次性注入路径，便于对照回退
 async fn run(
     qq_root: String,
     launch_exe: String,
@@ -550,6 +563,359 @@ async fn run(
     }
 }
 
+/// 读取 agent.json 并确认里面的 QQ 进程还活着。
+/// 只看文件存在会把“QQ 已关、文件残留”误判成常驻 hook，于是一直等而不注入。
+#[cfg(windows)]
+fn live_agent_pid(path: &std::path::Path) -> Option<u32> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let v: Value = serde_json::from_str(&text).ok()?;
+    let pid = v.get("pid")?.as_u64()? as u32;
+    use std::os::windows::process::CommandExt;
+    let out = std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+        .creation_flags(0x0800_0000)
+        .output()
+        .ok()?;
+    let s = String::from_utf8_lossy(&out.stdout);
+    s.contains(&pid.to_string()).then_some(pid)
+}
+
+/// 热附着主循环：固定管道 + 常驻 hook。
+///
+/// 首次没有 agent.json 时走一次上游 launcher（可选先重启 QQ）；
+/// 之后 OpenQQ 重启只重建同一个命名管道，hook 自己每秒重连，不再碰 QQ 进程。
+#[cfg(windows)]
+async fn run_hot(
+    qq_root: String,
+    launch_exe: String,
+    bootstrap_dll: String,
+    payload: String,
+    target_account: Option<i64>,
+    auto_restart: bool,
+    tx: Sender<UiEvent>,
+    waker: Waker,
+    mut cmd_rx: UnboundedReceiver<BridgeCmd>,
+) {
+    use tokio::net::windows::named_pipe::ServerOptions;
+    let note = Notifier { tx, waker };
+
+    let (exe, wrapper, version) = match inspect_qq(&qq_root) {
+        Ok(v) => v,
+        Err(e) => {
+            note.send(UiEvent::Status(format!("QQ 环境检查失败: {e}")));
+            return;
+        }
+    };
+
+    // 固定管道 / token / agent 文件都放程序目录；同一台机器同一账号始终用同一组。
+    let key = format!("{}|{:?}", crate::util::app_dir().display(), target_account);
+    let mut hash = 0xcbf29ce484222325u64;
+    for b in key.as_bytes() {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    let pipe = format!(r"\\.\pipe\openqq-rs-{hash:016x}");
+    let token_path = crate::util::app_dir().join("bridge-token.txt");
+    let token = std::fs::read_to_string(&token_path)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.len() >= 16)
+        .unwrap_or_else(|| {
+            let t = random_hex(32);
+            let _ = std::fs::write(&token_path, &t);
+            t
+        });
+    let agent_file = crate::util::app_dir().join("agent.json");
+    let config = json!({
+        "pipe": pipe,
+        "token": token,
+        "target_uin": target_account,
+        "agent_file": agent_file.display().to_string(),
+        "trace_file": if std::env::var_os("OPENQQ_DEBUG_HOOK").is_some() {
+            crate::util::app_dir().join("hook-trace.log").display().to_string()
+        } else {
+            String::new()
+        },
+    });
+    let source = format!(
+        "(() => {{ const load = typeof require === 'function' ? require : process.getBuiltinModule?.('module')?.createRequire(process.execPath) ?? process.mainModule?.require.bind(process.mainModule); if (!load) throw new Error('QQ 没有可用 CommonJS 入口'); try {{ return load({}).startNative({}, globalThis.__openqq_exports); }} finally {{ delete globalThis.__openqq_exports; }} }})()",
+        serde_json::to_string(&payload).unwrap(),
+        serde_json::to_string(&config).unwrap(),
+    );
+    let _ = std::fs::write(
+        crate::util::app_dir().join("bridge.json"),
+        serde_json::to_string_pretty(&config).unwrap_or_default(),
+    );
+
+    let mut child: Option<std::process::Child> = None;
+    let mut stdin: Option<std::process::ChildStdin> = None;
+    let mut log_rx: Option<UnboundedReceiver<String>> = None;
+
+    let spawn_launcher = |note: &Notifier,
+                          child: &mut Option<std::process::Child>,
+                          stdin: &mut Option<std::process::ChildStdin>,
+                          log_rx: &mut Option<UnboundedReceiver<String>>|
+     -> bool {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        match std::process::Command::new(&launch_exe)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+        {
+            Ok(mut c) => {
+                let mut si = c.stdin.take().expect("stdin");
+                let input = format!("{exe}\n{wrapper}\n{bootstrap_dll}\n{source}\n");
+                if std::io::Write::write_all(&mut si, input.as_bytes()).is_err() {
+                    note.send(UiEvent::Status("写入注入器配置失败".into()));
+                    reap(c);
+                    return false;
+                }
+                let stderr = c.stderr.take().expect("stderr");
+                let (log_tx, lrx) = tokio::sync::mpsc::unbounded_channel::<String>();
+                std::thread::spawn(move || {
+                    use std::io::BufRead;
+                    for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
+                        if log_tx.send(line).is_err() { break; }
+                    }
+                });
+                *child = Some(c);
+                *stdin = Some(si);
+                *log_rx = Some(lrx);
+                true
+            }
+            Err(e) => {
+                note.send(UiEvent::Status(format!("启动注入器失败: {e}")));
+                false
+            }
+        }
+    };
+
+    let agent_pid = live_agent_pid(&agent_file);
+    let mut launched = false;
+    let mut first_pipe = true;
+
+    if agent_pid.is_none() {
+        let _ = std::fs::remove_file(&agent_file);
+        if auto_restart {
+            note.send(UiEvent::Status("热附着首次安装：正在重启 QQ 以注入常驻 hook…".into()));
+            let _ = std::process::Command::new("taskkill")
+                .args(["/F", "/IM", "QQ.exe"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+        }
+        note.send(UiEvent::Status(format!("QQ {version} 检查通过，正在注入常驻 hook…")));
+        if !spawn_launcher(&note, &mut child, &mut stdin, &mut log_rx) { return; }
+        launched = true;
+    } else {
+        note.send(UiEvent::Status(format!(
+            "检测到常驻 hook（pid {}），等待 OpenQQ 重连…",
+            agent_pid.unwrap_or(0)
+        )));
+    }
+
+    'conn: loop {
+        // 新连接用同一个管道名。旧 server 已随上一轮 lines 释放；
+        // 若内核还占着名字，短暂重试，不能把整个桥接判死。
+        let mut server = None;
+        for _ in 0..20 {
+            match ServerOptions::new().first_pipe_instance(first_pipe).create(&pipe) {
+                Ok(s) => { server = Some(s); break; }
+                Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+            }
+        }
+        let server = match server {
+            Some(s) => s,
+            None => {
+                note.send(UiEvent::Status("创建命名管道失败（可能另一个 OpenQQ 实例在运行）".into()));
+                break;
+            }
+        };
+        first_pipe = false;
+
+        let wait = if launched { 45 } else { 600 };
+        let client = match tokio::time::timeout(Duration::from_secs(wait), server.connect()).await {
+            Ok(Ok(())) => server,
+            Ok(Err(e)) => {
+                note.send(UiEvent::Status(format!("管道等待失败: {e}")));
+                break;
+            }
+            Err(_) if launched => {
+                // 注入器只起一次。QQ 可能停在登录窗口，不能反复 taskkill；
+                // 保持管道监听，用户登录后 session hook 会自己连上来。
+                note.send(UiEvent::Status(
+                    "QQ 已启动，等待登录固定账号（登录后自动接管）…".into(),
+                ));
+                launched = false;
+                continue;
+            }
+            Err(_) => {
+                note.send(UiEvent::Status("等待 QQ 登录 / 常驻 hook 重连…".into()));
+                continue;
+            }
+        };
+
+        let mut lines = BufReader::new(client).lines();
+        let mut authed = false;
+        for _ in 0..3 {
+            match tokio::time::timeout(Duration::from_secs(10), lines.next_line()).await {
+                Ok(Ok(Some(line))) => {
+                    let Ok(v) = serde_json::from_str::<Value>(&line) else { continue; };
+                    if v.get("type").and_then(Value::as_str) == Some("hello")
+                        && v.get("token").and_then(Value::as_str) == Some(token.as_str())
+                    {
+                        note.send(UiEvent::Status(format!(
+                            "已连接 QQ hook（pid {}），等待会话就绪…",
+                            v.get("pid").and_then(Value::as_i64).unwrap_or(0)
+                        )));
+                        authed = true;
+                        break;
+                    }
+                }
+                _ => break,
+            }
+        }
+        if !authed {
+            note.send(UiEvent::Status("握手失败：token 不匹配".into()));
+            break;
+        }
+
+        let mut pending: HashMap<String, Pending> = HashMap::new();
+        let mut stop = false;
+        loop {
+            let log_next = async {
+                match log_rx.as_mut() {
+                    Some(rx) => rx.recv().await,
+                    None => None,
+                }
+            };
+            tokio::select! {
+                line = lines.next_line() => {
+                    match line {
+                        Ok(Some(line)) => {
+                            let Ok(v) = serde_json::from_str::<Value>(&line) else { continue; };
+                            let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
+                            if kind == "session_ready" {
+                                let sid = loose_i64(v.get("self_id")).unwrap_or(0);
+                                match target_account {
+                                    Some(t) if sid != 0 && sid != t => {
+                                        note.send(UiEvent::Status(format!(
+                                            "已连接账号 {sid}，不是固定账号 {t}，已忽略"
+                                        )));
+                                    }
+                                    _ => {
+                                        note.send(UiEvent::Event {
+                                            time: "--:--:--".into(),
+                                            kind: "session_ready".into(),
+                                            detail: format!("账号 {sid}"),
+                                            target: None,
+                                        });
+                                        note.send(UiEvent::Status(format!("QQ 会话就绪（账号 {sid}）")));
+                                    }
+                                }
+                                continue;
+                            }
+                            if kind == "action_result" {
+                                let resp = v.get("response");
+                                let ok = resp.and_then(|r| r.get("status")).and_then(Value::as_str) == Some("ok");
+                                let msg = resp
+                                    .and_then(|r| r.get("message"))
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("未知原因")
+                                    .to_string();
+                                let id = v.get("id").and_then(Value::as_str).unwrap_or("");
+                                match pending.remove(id) {
+                                    Some(Pending::Reply(mtype, sid, label)) => {
+                                        note.send(UiEvent::ActionReply { mtype, id: sid, label, ok, message: msg });
+                                    }
+                                    None if !ok => {
+                                        note.send(UiEvent::Event {
+                                            time: "--:--:--".into(),
+                                            kind: "send.error".into(),
+                                            detail: msg.clone(),
+                                            target: None,
+                                        });
+                                        note.send(UiEvent::Status(format!("QQ 发送失败: {msg}")));
+                                    }
+                                    None => {}
+                                }
+                            } else if let Some(ev) = convert(&v) {
+                                note.send(ev);
+                            }
+                        }
+                        Ok(None) => {
+                            note.send(UiEvent::Status("QQ 连接已断开，等待常驻 hook 重连…".into()));
+                            break;
+                        }
+                        Err(e) => {
+                            note.send(UiEvent::Status(format!("管道读取失败: {e}，等待重连…")));
+                            break;
+                        }
+                    }
+                }
+                log = log_next => {
+                    if let Some(line) = log {
+                        let is_qq_log = line.contains("[INFO]")
+                            || line.contains("[WARN]")
+                            || line.contains("[ERROR]")
+                            || line.contains("[DEBUG]");
+                        if !is_qq_log {
+                            note.send(UiEvent::Event {
+                                time: "--:--:--".into(),
+                                kind: "native".into(),
+                                detail: line,
+                                target: None,
+                            });
+                        }
+                    }
+                }
+                cmd = cmd_rx.recv() => {
+                    match cmd {
+                        Some(BridgeCmd::Action { request, reply }) => {
+                            let id = random_hex(16);
+                            if pending.len() > 128 { pending.clear(); }
+                            if let Some(target) = reply {
+                                pending.insert(id.clone(), Pending::Reply(target.0, target.1, target.2));
+                            }
+                            let frame = json!({ "type": "action", "id": id, "request": request }).to_string() + "\n";
+                            if let Err(e) = lines.get_mut().write_all(frame.as_bytes()).await {
+                                pending.remove(&id);
+                                note.send(UiEvent::Status(format!("动作发送失败: {e}")));
+                                break;
+                            }
+                        }
+                        Some(BridgeCmd::Shutdown) | None => {
+                            note.send(UiEvent::Status("桥接已停止".into()));
+                            stop = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if stop {
+            if let Some(mut si) = stdin.take() {
+                let _ = std::io::Write::write_all(&mut si, b"shutdown\n");
+                let _ = std::io::Write::write_all(&mut si, b"x");
+            }
+            break 'conn;
+        }
+        // 连接断了：不杀 QQ，也不重新注入；hook 会自己重连同一个固定管道。
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+
+    if let Some(mut si) = stdin.take() {
+        let _ = std::io::Write::write_all(&mut si, b"x");
+    }
+    if let Some(c) = child.take() {
+        reap(c);
+    }
+}
+
 /// 收尸注入器子进程：宽限 3 秒等它自己退出，没退就强杀回收。
 /// 不收尸的话反复点「挂接 QQ」会不断起子进程且从不 wait。
 fn reap(mut child: std::process::Child) {
@@ -559,6 +925,7 @@ fn reap(mut child: std::process::Child) {
         let _ = child.wait();
     });
 }
+
 
 #[cfg(test)]
 mod tests {

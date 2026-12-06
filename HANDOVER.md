@@ -3,7 +3,11 @@
 > 一个用 Rust 重写的 QQ 机器人桌面客户端。替代上游 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ) 的 WebUI：
 > 上游是 Node + 浏览器页面，这一版是**纯原生单进程**——C++ 注入 QQ NT → 命名管道 → Rust 宿主 → CPU 光栅界面直接画在窗口里。
 >
-> 最后更新：2026-12-02（开源审计修复完成后）。审计清单见 `OPEN-SOURCE-CHECKLIST.md`（不入库）。
+> 最后更新：2026-12-05（补充上游重写入口；正文仍以 2026-12-02 审计版为主）。审计清单见 `OPEN-SOURCE-CHECKLIST.md`（不入库）。
+>
+> **0.4 native 独立计划见 [HANDOVER-0.4.md](HANDOVER-0.4.md)**（2026-12-04）。
+>
+> **上游 OpenQQ 原项目 Rust 重写交接见 [HANDOVER-UPSTREAM-RUST.md](HANDOVER-UPSTREAM-RUST.md)**（2026-12-05）。
 
 ---
 

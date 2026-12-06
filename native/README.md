@@ -1,7 +1,11 @@
 # native/ —— 自有注入层
 
-0.4 起 QQ 注入层是自有实现，不再随包携带上游 OpenQQ 的源码和二进制。
-布局（见 `HANDOVER-0.4.md` §3）：
+0.4 的长期目标是自有实现；当前 `launcher/` 还没落地，运行期会回退到
+`third_party/openqq-native` 的上游注入链（`openqq-launch.exe` +
+`openqq-bootstrap.dll` + `session.cjs`），由 `build.rs` 一起拷进产物的
+`native/`，所以安装包不依赖源码树。自有部分完成后再切回下面的布局。
+
+目标布局（见 `HANDOVER-0.4.md` §3）：
 
 ```
 native/

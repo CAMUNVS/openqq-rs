@@ -1,4 +1,8 @@
-# OpenQQ-rs
+<p align="center">
+  <img src="assets/icon.svg" width="96" height="96" alt="OpenQQ-rs" />
+</p>
+
+<h1 align="center">OpenQQ-rs</h1>
 
 > **非官方重写（unofficial rewrite）**
 >
@@ -51,7 +55,7 @@ powershell -File packaging\build-release.ps1 -Version 0.2.3
 - 外观（0.2.4，不是插件）：背景图（缩放 / 模糊 / 强度，带毛玻璃透出）、主题色 10 预设 + 自定义 hex、明暗与五种底色系、圆角 / 字号，改完即时生效，一键恢复默认
 - 60Hz 帧节奏锁定：动效按真实时间推进，帧步距稳定 17~18ms（`sw-after.txt`）
 - 人格 + 大模型：人格提示词直接作 system prompt，OpenAI 兼容接口（DeepSeek 等）
-- 插件流水线：18 个内置插件，关键词回复 / 入群欢迎 / 消息统计 / 表情包 / 词云 / 随机图 / 翻译天气 / 群管 / 点歌，以及 0.2.2 起的 **B 站订阅推送**（UP 主更新推群）、**AI 生图**（OpenAI 兼容 API 或本机 ComfyUI）、**长期记忆**（按会话记，聊天时按相关度注入）；0.2.3 新增 **名片点赞**、**空间说说**（可定时，走扫码登录拿到的空间登录态）；0.2.4 新增 **RSS 订阅**（RSS / Atom 都认，新条目先落库再推，可让大模型合并摘要）
+- 插件流水线：内置插件只保留 **关键词回复**、**名片点赞**、**空间说说**（可定时，走扫码登录拿到的空间登录态）；其余插件代码保留但暂不注册，等单独修稳后再放回
 - 本地 Agent 底座（0.2.4）：记忆、待推事件、抓取去重都存在 `data/agent.db`（SQLite / WAL）；`on_heartbeat` 让输入源在没连 QQ 时也能照常抓，连上后再推
 - 空间说说要登录态：设置页「QQ 空间登录态 → 扫码登录空间」会拉起独立小窗口，用手机 QQ 扫码后自动保存 cookie（含 HttpOnly 的 `p_skey`）到 `data/qzone_cookie.json`
 - 空间操作：`/发动态` 之外还有 `/删动态`、`/说说评论`、`/说说转发`，不带 tid 就作用于最新一条

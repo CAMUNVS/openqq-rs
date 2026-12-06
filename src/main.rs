@@ -189,6 +189,12 @@ pub(crate) fn load_settings(app: &mut OpenQq) -> Result<(), String> {
     if let Some(s) = get("llm_base") { app.llm_base = s; }
     if let Some(s) = get("llm_key") { app.llm_key = s; }
     if let Some(s) = get("llm_model") { app.llm_model = s; }
+    if let Some(s) = get("qq_root") { app.qq_root = s; }
+    if let Some(s) = get("qq_account") { app.qq_account = s; }
+    if let Some(b) = v.get("qq_auto_attach").and_then(serde_json::Value::as_bool) {
+        app.qq_auto_attach = b;
+    }
+    app.pending_attach = app.qq_auto_attach && !app.qq_root.trim().is_empty();
     if let Some(b) = v.get("llm_wake_name").and_then(serde_json::Value::as_bool) {
         app.llm_wake_name = b;
     }
@@ -203,16 +209,6 @@ pub(crate) fn load_settings(app: &mut OpenQq) -> Result<(), String> {
             })
             .collect();
     }
-    // 管理员 QQ 列表（插件的管理命令放行名单）
-    if let Some(arr) = v.get("admins").and_then(serde_json::Value::as_array) {
-        app.admins = arr.iter().filter_map(serde_json::Value::as_i64).collect();
-    }
-    app.admins_text = app
-        .admins
-        .iter()
-        .map(|a| a.to_string())
-        .collect::<Vec<_>>()
-        .join(",");
     // 测试发送白名单（调试期只往指定 QQ / 群发消息）
     if let Some(b) = v.get("test_only").and_then(serde_json::Value::as_bool) {
         app.test_only = b;
@@ -253,13 +249,15 @@ pub(crate) fn save_settings(app: &OpenQq) -> Result<(), String> {
         "llm_key": app.llm_key,
         "llm_model": app.llm_model,
         "llm_wake_name": app.llm_wake_name,
+        "qq_root": app.qq_root,
+        "qq_account": app.qq_account,
+        "qq_auto_attach": app.qq_auto_attach,
         "custom_presets": app.custom_presets.iter().map(|(n, p)| {
             serde_json::json!({"name": n, "prompt": p})
         }).collect::<Vec<_>>(),
-        "admins": parse_admins(&app.admins_text),
         "test_only": app.test_only,
-        "test_uids": parse_admins(&app.test_uids_text),
-        "test_groups": parse_admins(&app.test_groups_text),
+        "test_uids": parse_id_list(&app.test_uids_text),
+        "test_groups": parse_id_list(&app.test_groups_text),
         "look": app.look,
     });
     let text = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?;
@@ -313,8 +311,8 @@ pub(crate) fn clip(s: &str, n: usize) -> String {
     out
 }
 
-/// 管理员列表文本（逗号 / 空格分隔）→ QQ 号数组。
-pub(crate) fn parse_admins(s: &str) -> Vec<i64> {
+/// 逗号 / 空格分隔的 QQ 号或群号文本 → 数字数组。
+pub(crate) fn parse_id_list(s: &str) -> Vec<i64> {
     s.split(|c: char| c == ',' || c == '，' || c.is_whitespace())
         .filter_map(|t| t.trim().parse().ok())
         .collect()
@@ -584,7 +582,6 @@ pub(crate) struct CmdEdit {
     name: &'static str,
     desc: &'static str,
     aliases: &'static [&'static str],
-    admin_only: bool,
     default_cd: u64,
     on: bool,
     /// 空串表示用默认冷却
@@ -624,6 +621,8 @@ pub(crate) struct OpenQq {    page: Page,
     waker: Option<Waker>,
     /// 启动时带了 OPENQQ_WS_URL，则在第一帧拿到 waker 后自动连接
     pending_connect: bool,
+    /// 启动时自动尝试热附着（设置里开了 qq_auto_attach 且填了 QQ 目录）
+    pending_attach: bool,
     // 大模型（人格提示词 → system prompt）
     llm_tx: Option<Sender<llm::LlmEvent>>,
     llm_rx: Option<Receiver<llm::LlmEvent>>,
@@ -652,9 +651,6 @@ pub(crate) struct OpenQq {    page: Page,
     last_beat: Option<std::time::Instant>,
     /// 已经起了"每 3 秒唤醒一帧"的心跳线程
     tick_waker_started: bool,
-    // 插件权限：管理员 QQ 列表（本机账号天然算管理员）
-    admins: Vec<i64>,
-    admins_text: String,
     /// 测试发送白名单：开启后只允许发往白名单里的 QQ / 群，其余出站（消息与动作）全部拦下
     test_only: bool,
     /// 白名单允许的私聊 QQ（逗号分隔）
@@ -686,6 +682,12 @@ pub(crate) struct OpenQq {    page: Page,
     pwin_cmds_for: Option<usize>,
     // QQ 桥接
     qq_root: String,
+    /// 固定接管的 QQ 号；空 = 不限制（旧行为）。多账号同时在线时只处理这个号。
+    qq_account: String,
+    /// OpenQQ 启动时自动尝试接管（留给热附着就绪后启用）
+    qq_auto_attach: bool,
+    /// 已提示过“当前消息不属于固定账号”，避免每条消息刷状态
+    qq_account_mismatch: bool,
     /// 自动检测 QQ 安装目录的后台任务：结果下一帧取，避免卡住界面
     qq_detect: Option<std::sync::mpsc::Receiver<Option<std::path::PathBuf>>>,
     bridge_rx: Option<Receiver<UiEvent>>,
@@ -814,6 +816,9 @@ impl OpenQq {
     pub(crate) fn mock() -> Self {        OpenQq {
             ws_url: "ws://127.0.0.1:8080".into(),
             qq_root: r"C:\Program Files\Tencent\QQNT".into(),
+            qq_account: "10000001".into(),
+            qq_auto_attach: true,
+            pending_attach: true,
             qq_detect: None,
             status: "未连接".into(),
             auto_scroll: true,
@@ -861,6 +866,22 @@ impl OpenQq {
                     self.status = s;
                 }
                 UiEvent::Message { time, from, text, mtype, id, uid, self_id, msg_id, ats, images, card } => {
+                    // 多账号同时在线时只接管固定账号。self_id 来自 QQ 会话本身，
+                    // 比 PID / 昵称可靠；留空保持旧的“单账号不限制”行为。
+                    let target = self.qq_account.trim().parse::<i64>().ok();
+                    if let Some(target) = target {
+                        if self_id != target {
+                            if !self.qq_account_mismatch {
+                                self.qq_account_mismatch = true;
+                                self.status = format!(
+                                    "已忽略其它 QQ 账号（{}）的消息；固定接管 {}",
+                                    self_id, target
+                                );
+                            }
+                            continue;
+                        }
+                        self.qq_account_mismatch = false;
+                    }
                     let mt: &'static str = if mtype == "group" { "group" } else { "private" };
                     self.last_target = Some((mt, id));
                     self.touch_session(mt, id);
@@ -874,8 +895,6 @@ impl OpenQq {
                     let is_self = self_id != 0 && uid == self_id;
                     let at_me = text.contains("[@我]")
                         || (self_id != 0 && text.contains(&format!("[CQ:at,qq={self_id}]")));
-                    // 管理员：本机账号（主人）+ 管理员列表
-                    let is_admin = is_self || self.admins.contains(&uid);
                     self.push_msg(Msg {
                         from: from.clone(),
                         time,
@@ -899,7 +918,6 @@ impl OpenQq {
                             images: images.clone(),
                             card: card.clone(),
                             msg_id,
-                            is_admin,
                         },
                         &text,
                     );
@@ -1324,9 +1342,9 @@ impl OpenQq {
             return true;
         }
         let list = if mtype == "group" {
-            parse_admins(&self.test_groups_text)
+            parse_id_list(&self.test_groups_text)
         } else {
-            parse_admins(&self.test_uids_text)
+            parse_id_list(&self.test_uids_text)
         };
         list.contains(&id)
     }
@@ -1523,6 +1541,27 @@ impl App for OpenQq {
             self.rx = Some(rx);
             self.tx.attach_ws(tx);
         }
+        if self.pending_attach {
+            self.pending_attach = false;
+            // 启动即接管：有常驻 hook 就直接重连；没有则按设置自动重启 QQ 安装 hook。
+            match util::native_paths() {
+                Ok((launch, bootstrap, payload)) => {
+                    let account = self.qq_account.trim().parse::<i64>().ok();
+                    let (rx, tx) = transport::qqbridge::start(
+                        self.qq_root.clone(),
+                        launch,
+                        bootstrap,
+                        payload,
+                        account,
+                        self.qq_auto_attach,
+                        ui.waker(),
+                    );
+                    self.bridge_rx = Some(rx);
+                    self.tx.attach_bridge(tx);
+                }
+                Err(e) => self.status = e,
+            }
+        }
         self.drain();
         ui.row().fill().children(|ui| {
             // 侧边栏
@@ -1693,7 +1732,6 @@ impl App for OpenQq {
                                             images: vec![],
                                             card: String::new(),
                                             msg_id: String::new(),
-                                            is_admin: true,
                                         },
                                         &text,
                                     );
@@ -1766,10 +1804,6 @@ pub(crate) fn cmd_section(ui: &mut Ui<'_>, cmds: &mut [CmdEdit]) -> bool {
             ui.row().w_fill().gap(8).children(|ui| {
                 ui.text(format!("/{}", e.name)).text_sm().font_bold();
                 ui.text(e.desc).text_sm().muted();
-                if e.admin_only {
-                    let c = ui.theme().accent.alpha(0.85);
-                    ui.text("仅管理员").text_sm().text_color(c);
-                }
                 ui.spacer();
                 if ui.switch(&mut e.on, "").changed() {
                     changed = true;
@@ -1826,6 +1860,16 @@ fn main() -> Result<(), cpui::Error> {
         Ok("launcher") => app.wb.tab = workbench::Tab::Launcher,
         Ok("sub") => app.wb.tab = workbench::Tab::Sub,
         _ => {}
+    }
+    // 测试入口：信息台直接选中某个性能组件（cpu / memory / disk / network / host）
+    if let Ok(pane) = std::env::var("OPENQQ_PERF") {
+        app.wb.info_pane = match pane.as_str() {
+            "memory" => workbench::PerfPane::Memory,
+            "disk" => workbench::PerfPane::Disk,
+            "network" => workbench::PerfPane::Network,
+            "host" => workbench::PerfPane::Host,
+            _ => workbench::PerfPane::Cpu,
+        };
     }
     if std::env::var_os("OPENQQ_LAUNCHER").is_some() {
         app.page = Page::Workbench;

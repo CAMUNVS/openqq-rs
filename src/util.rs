@@ -70,6 +70,10 @@ pub fn native_paths() -> Result<(String, String, String), String> {
         }
     }
     candidates.push(app_dir().join("native"));
+    // 工作副本兼容：0.4 自有 launcher 还没落地时，允许直接复用仓库里
+    // third_party/openqq-native 的上游注入链（仅本机调试，不进安装包）。
+    candidates.push(app_dir().join("third_party").join("openqq-native"));
+    candidates.push(app_dir().join("..").join("..").join("third_party").join("openqq-native"));
     let mut tried = Vec::new();
     for dir in &candidates {
         let launch = dir.join("bin").join("qqbridge-launch.exe");
@@ -82,12 +86,23 @@ pub fn native_paths() -> Result<(String, String, String), String> {
                 payload.display().to_string(),
             ));
         }
+        // 上游布局：openqq-launch.exe + openqq-bootstrap.dll + session.cjs。
+        let launch = dir.join("bin").join("openqq-launch.exe");
+        let bootstrap = dir.join("bin").join("openqq-bootstrap.dll");
+        let payload = dir.join("session.cjs");
+        if launch.is_file() && bootstrap.is_file() && payload.is_file() {
+            return Ok((
+                launch.display().to_string(),
+                bootstrap.display().to_string(),
+                payload.display().to_string(),
+            ));
+        }
         tried.push(dir.display().to_string());
     }
     Err(format!(
-        "还没构建 native（需要 bin/qqbridge-launch.exe、bin/qqbridge-hook.dll、hook/hook.js）。\
-         找过：{}。先在 native/ 里按 HANDOVER-0.4.md §3 构建，或用 OPENQQ_NATIVE_DIR 指到已构建的目录。\
-         0.4 的 native 重写还没完成，暂时只能走 OneBot 通道。",
+        "还没构建 native（需要 bin/qqbridge-launch.exe、bin/qqbridge-hook.dll、hook/hook.js；\
+         或上游布局 bin/openqq-launch.exe、bin/openqq-bootstrap.dll、session.cjs）。\
+         找过：{}。先在 native/ 里按 HANDOVER-0.4.md §3 构建，或用 OPENQQ_NATIVE_DIR 指到已构建的目录。",
         tried.join("、")
     ))
 }

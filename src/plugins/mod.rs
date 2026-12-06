@@ -3,9 +3,9 @@
 //! - 命令框架：`/命令 参数`，别名、冷却、帮助自动注册
 //! - 事件钩子：on_message / on_event / on_command
 //! - 每插件独立存储：`data/<插件id>.json`（走 util::write_file_async 原子写）
-//! - 权限作用域：管理员命令 + 每群单独开关（off_groups）
+//! - 每群单独开关（off_groups）
 //!
-//! 插件本体在 builtin.rs（文本类）与 media.rs（图片类）。
+//! 插件本体在 builtin.rs / social.rs；其余模块保留但暂不注册。
 
 mod builtin;
 mod config;
@@ -21,12 +21,7 @@ mod sub;
 pub use builtin::*;
 pub use config::*;
 pub use decl::*;
-pub use draw::*;
-pub use media::*;
-pub use memory::*;
-pub use rss::*;
 pub use social::*;
-pub use sub::*;
 
 use crate::util;
 use cpui::Ui;
@@ -120,7 +115,7 @@ pub struct MsgCtx {
     pub name: String,
     /// 本机 QQ 号
     pub self_id: i64,
-    /// 是不是自己发的（本机账号 = 主人，天然算管理员）
+    /// 是不是自己发的（本机账号）
     pub mine: bool,
     /// 有没有 @机器人
     pub at_me: bool,
@@ -134,8 +129,6 @@ pub struct MsgCtx {
     pub card: String,
     /// 消息 id（撤回用）
     pub msg_id: String,
-    /// 是否管理员
-    pub is_admin: bool,
 }
 
 /// 命令分发时给插件的宿主视图（帮助菜单 / 最近图片 / 通道类型）。
@@ -157,8 +150,6 @@ pub struct Cmd {
     /// 用法提示，如 "/签到"
     pub usage: &'static str,
     pub desc: &'static str,
-    /// 仅管理员可用
-    pub admin_only: bool,
     /// 同人同会话冷却秒数
     pub cooldown: u64,
 }
@@ -304,23 +295,9 @@ impl PluginHost {
 
     /// 只装内置插件和默认值，不碰磁盘（测试用）。
     pub fn bare() -> PluginHost {
+        // 内置插件只保留这三个；其余模块代码还在，先不注册，等单独修稳再放回。
         let mut plugins: Vec<Box<dyn Plugin>> = vec![
             Box::new(KeywordReply::default()),
-            Box::new(Welcome::default()),
-            Box::new(Stats::default()),
-            Box::new(Help::default()),
-            Box::new(Jrrp::default()),
-            Box::new(Sign::default()),
-            Box::new(Meme::default()),
-            Box::new(WordCloud::default()),
-            Box::new(RandomImg::default()),
-            Box::new(ToolBox::default()),
-            Box::new(ModTool::default()),
-            Box::new(Music::default()),
-            Box::new(BiliSub::default()),
-            Box::new(AiDraw::default()),
-            Box::new(Memory::default()),
-            Box::new(Rss::default()),
             Box::new(ProfileLike::default()),
             Box::new(QzonePost::default()),
         ];
@@ -520,9 +497,6 @@ impl PluginHost {
             if !ov.on {
                 return vec![];
             }
-            if cmd.admin_only && !ctx.is_admin {
-                return vec![Out::text("这个命令只有管理员能用")];
-            }
             let cooldown = ov.cd.unwrap_or(cmd.cooldown);
             if cooldown > 0 {
                 let key = (format!("{}:{}", ctx.mtype, ctx.id), ctx.uid, cmd.name.to_string());
@@ -681,95 +655,121 @@ mod tests {
             images: vec![],
             card: String::new(),
             msg_id: "1".into(),
-            is_admin: true,
         }
     }
 
-    /// 带 /help 这条命令的插件下标
-    fn help_plugin(host: &PluginHost) -> usize {
+    fn enabled_host() -> PluginHost {
+        let mut host = PluginHost::bare();
+        for p in &mut host.plugins {
+            p.set_enabled(true);
+        }
+        host
+    }
+
+    /// 带指定命令的插件下标。
+    fn cmd_plugin(host: &PluginHost, cmd: &str) -> usize {
         let pname = host
             .registry
             .iter()
-            .find(|e| e.cmd.name == "help")
+            .find(|e| e.cmd.name == cmd)
             .map(|e| e.plugin)
-            .expect("help 命令");
-        host.plugins.iter().position(|p| p.name() == pname).expect("help 插件")
+            .unwrap_or_else(|| panic!("{cmd} 命令"));
+        host.plugins
+            .iter()
+            .position(|p| p.name() == pname)
+            .unwrap_or_else(|| panic!("{cmd} 插件"))
+    }
+
+    #[test]
+    fn 内置插件只保留三个() {
+        let host = PluginHost::bare();
+        let names: Vec<&str> = host.plugins.iter().map(|p| p.name()).collect();
+        assert_eq!(names, ["关键词回复", "名片点赞", "空间说说"]);
+    }
+
+    #[test]
+    fn 普通群成员能触发命令() {
+        let mut host = enabled_host();
+        let mut c = ctx();
+        c.uid = 201;
+        c.mine = false;
+        assert!(!host.on_message(&c, "/关键词 列表").is_empty());
     }
 
     #[test]
     fn 自定义别名能命中命令() {
-        let mut host = PluginHost::bare();
-        let idx = help_plugin(&host);
+        let mut host = enabled_host();
+        let idx = cmd_plugin(&host, "关键词");
         host.plugins[idx]
             .cfg_mut()
-            .set("cmd.help.alias", serde_json::json!("h, 菜单"));
-        assert!(!host.on_message(&ctx(), "/h").is_empty());
+            .set("cmd.关键词.alias", serde_json::json!("kw, 词"));
+        assert!(!host.on_message(&ctx(), "/kw").is_empty());
         // 换一个会话，避开上一条命令自己的冷却
         let mut other = ctx();
         other.id = 101;
-        assert!(!host.on_message(&other, "/菜单").is_empty());
+        assert!(!host.on_message(&other, "/词").is_empty());
     }
 
     #[test]
     fn 关掉的命令不响应() {
-        let mut host = PluginHost::bare();
-        let idx = help_plugin(&host);
-        assert!(!host.on_message(&ctx(), "/help").is_empty());
+        let mut host = enabled_host();
+        let idx = cmd_plugin(&host, "关键词");
+        assert!(!host.on_message(&ctx(), "/关键词 列表").is_empty());
         host.plugins[idx]
             .cfg_mut()
-            .set("cmd.help.on", serde_json::json!(false));
-        assert!(host.on_message(&ctx(), "/help").is_empty());
+            .set("cmd.关键词.on", serde_json::json!(false));
+        assert!(host.on_message(&ctx(), "/关键词 列表").is_empty());
     }
 
     #[test]
     fn 冷却覆盖生效() {
-        let mut host = PluginHost::bare();
-        let idx = help_plugin(&host);
+        let mut host = enabled_host();
+        let idx = cmd_plugin(&host, "关键词");
         host.plugins[idx]
             .cfg_mut()
-            .set("cmd.help.cd", serde_json::json!(99));
-        assert!(!host.on_message(&ctx(), "/help").is_empty());
+            .set("cmd.关键词.cd", serde_json::json!(99));
+        assert!(!host.on_message(&ctx(), "/关键词 列表").is_empty());
         // 第二次被自己的 99 秒冷却挡住
-        assert!(host.on_message(&ctx(), "/help").is_empty());
+        assert!(host.on_message(&ctx(), "/关键词 列表").is_empty());
     }
 
     #[test]
     fn 群级命令开关只影响这个群() {
-        let mut host = PluginHost::bare();
-        let idx = help_plugin(&host);
-        // 只在群 100 里关掉 help
+        let mut host = enabled_host();
+        let idx = cmd_plugin(&host, "关键词");
+        // 只在群 100 里关掉关键词
         host.plugins[idx].cfg().set_group(100);
         host.plugins[idx]
             .cfg_mut()
-            .set("cmd.help.on", serde_json::json!(false));
+            .set("cmd.关键词.on", serde_json::json!(false));
         host.plugins[idx].cfg().set_group(0);
 
         let mut g1 = ctx();
         g1.id = 100;
         let mut g2 = ctx();
         g2.id = 200;
-        assert!(host.on_message(&g1, "/help").is_empty());
-        assert!(!host.on_message(&g2, "/help").is_empty());
+        assert!(host.on_message(&g1, "/关键词 列表").is_empty());
+        assert!(!host.on_message(&g2, "/关键词 列表").is_empty());
     }
 
     #[test]
     fn 群级冷却覆盖不串群() {
-        let mut host = PluginHost::bare();
-        let idx = help_plugin(&host);
+        let mut host = enabled_host();
+        let idx = cmd_plugin(&host, "关键词");
         host.plugins[idx].cfg().set_group(100);
         host.plugins[idx]
             .cfg_mut()
-            .set("cmd.help.cd", serde_json::json!(99));
+            .set("cmd.关键词.cd", serde_json::json!(99));
         host.plugins[idx].cfg().set_group(0);
 
         let mut g1 = ctx();
         g1.id = 100;
         let mut g2 = ctx();
         g2.id = 200;
-        assert!(!host.on_message(&g1, "/help").is_empty());
-        assert!(host.on_message(&g1, "/help").is_empty());
+        assert!(!host.on_message(&g1, "/关键词 列表").is_empty());
+        assert!(host.on_message(&g1, "/关键词 列表").is_empty());
         // 另一个群不受影响
-        assert!(!host.on_message(&g2, "/help").is_empty());
+        assert!(!host.on_message(&g2, "/关键词 列表").is_empty());
     }
 
     /// 点「停用」后要落盘，重启再读回来还得是停用（否则每次启动全开）。

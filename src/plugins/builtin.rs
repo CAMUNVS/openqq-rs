@@ -111,8 +111,8 @@ static KEYWORD_FIELDS: &[Field] = &[
 ];
 
 static KEYWORD_CMDS: &[Cmd] = &[
-    Cmd { name: "关键词", aliases: &["kw"], usage: "/关键词 加 <词>|<回复> · /关键词 删 <词> · /关键词 列表", desc: "管理关键词自动回复", admin_only: true, cooldown: 1 },
-    Cmd { name: "回复", aliases: &[], usage: "/回复 你好|喵～", desc: "加一条关键词回复（同 /关键词 加）", admin_only: true, cooldown: 1 },
+    Cmd { name: "关键词", aliases: &["kw"], usage: "/关键词 加 <词>|<回复> · /关键词 删 <词> · /关键词 列表", desc: "管理关键词自动回复", cooldown: 1 },
+    Cmd { name: "回复", aliases: &[], usage: "/回复 你好|喵～", desc: "加一条关键词回复（同 /关键词 加）", cooldown: 1 },
 ];
 
 impl Plugin for KeywordReply {
@@ -399,7 +399,7 @@ static WELCOME_FIELDS: &[Field] = &[
 ];
 
 static WELCOME_CMDS: &[Cmd] = &[
-    Cmd { name: "欢迎语", aliases: &["welcome"], usage: "/欢迎语 设置 <模板> · 加 <模板> · 删 <序号> · 查看", desc: "管理入群欢迎语（{name} {qq} {group} 可用）", admin_only: true, cooldown: 1 },
+    Cmd { name: "欢迎语", aliases: &["welcome"], usage: "/欢迎语 设置 <模板> · 加 <模板> · 删 <序号> · 查看", desc: "管理入群欢迎语（{name} {qq} {group} 可用）", cooldown: 1 },
 ];
 
 impl Plugin for Welcome {
@@ -675,7 +675,6 @@ static STATS_CMDS: &[Cmd] = &[Cmd {
     aliases: &["stats"],
     usage: "/统计",
     desc: "看看本会话的消息统计",
-    admin_only: false,
     cooldown: 3,
 }];
 
@@ -767,7 +766,6 @@ static HELP_FIELDS: &[Field] = &[
     text("prefix", "命令前缀", "帮助里展示的前缀", "/"),
     boolean("show_alias", "显示别名", "例：/签到（打卡、sign）", false),
     boolean("show_version", "显示版本号", "每组命令后面标插件版本", false),
-    boolean("admin_hint", "末尾管理员提示", "", true),
 ];
 
 static HELP_CMDS: &[Cmd] = &[Cmd {
@@ -775,7 +773,6 @@ static HELP_CMDS: &[Cmd] = &[Cmd {
     aliases: &["帮助", "菜单", "menu"],
     usage: "/help",
     desc: "显示全部命令菜单",
-    admin_only: false,
     cooldown: 3,
 }];
 
@@ -846,9 +843,6 @@ impl Plugin for Help {
             };
             s.push_str(&format!("{use_text}{alias} —— {}\n", e.cmd.desc));
         }
-        if self.cfg.b("admin_hint") {
-            s.push_str("\n带 ⚙ 的命令只限管理员（本机账号或管理员列表）使用。");
-        }
         vec![Out::text(s.trim_end().to_string())]
     }
 }
@@ -878,7 +872,6 @@ static JRRP_CMDS: &[Cmd] = &[Cmd {
     aliases: &["今日人品", "人品"],
     usage: "/jrrp",
     desc: "测测今天的人品",
-    admin_only: false,
     cooldown: 3,
 }];
 
@@ -979,9 +972,9 @@ static SIGN_FIELDS: &[Field] = &[
 ];
 
 static SIGN_CMDS: &[Cmd] = &[
-    Cmd { name: "签到", aliases: &["打卡", "sign"], usage: "/签到", desc: "每日签到攒积分", admin_only: false, cooldown: 3 },
-    Cmd { name: "积分", aliases: &["我的积分"], usage: "/积分", desc: "查看我的签到积分", admin_only: false, cooldown: 3 },
-    Cmd { name: "签到榜", aliases: &["积分榜"], usage: "/签到榜", desc: "积分排行榜", admin_only: false, cooldown: 5 },
+    Cmd { name: "签到", aliases: &["打卡", "sign"], usage: "/签到", desc: "每日签到攒积分", cooldown: 3 },
+    Cmd { name: "积分", aliases: &["我的积分"], usage: "/积分", desc: "查看我的签到积分", cooldown: 3 },
+    Cmd { name: "签到榜", aliases: &["积分榜"], usage: "/签到榜", desc: "积分排行榜", cooldown: 5 },
 ];
 
 impl Plugin for Sign {
@@ -1144,8 +1137,8 @@ static TOOLBOX_FIELDS: &[Field] = &[
 ];
 
 static TOOLBOX_CMDS: &[Cmd] = &[
-    Cmd { name: "翻译", aliases: &["fy", "translate"], usage: "/翻译 <要翻译的内容>", desc: "中英互译（走大模型）", admin_only: false, cooldown: 5 },
-    Cmd { name: "天气", aliases: &["weather"], usage: "/天气 <城市>", desc: "查天气（wttr.in）", admin_only: false, cooldown: 5 },
+    Cmd { name: "翻译", aliases: &["fy", "translate"], usage: "/翻译 <要翻译的内容>", desc: "中英互译（走大模型）", cooldown: 5 },
+    Cmd { name: "天气", aliases: &["weather"], usage: "/天气 <城市>", desc: "查天气（wttr.in）", cooldown: 5 },
 ];
 
 impl Plugin for ToolBox {
@@ -1298,12 +1291,12 @@ static MOD_FIELDS: &[Field] = &[
 ];
 
 static MOD_CMDS: &[Cmd] = &[
-    Cmd { name: "禁言", aliases: &["mute"], usage: "/禁言 @某人|QQ号 [分钟]", desc: "禁言群成员（默认 10 分钟）", admin_only: true, cooldown: 1 },
-    Cmd { name: "解禁", aliases: &["unmute"], usage: "/解禁 @某人|QQ号", desc: "解除禁言", admin_only: true, cooldown: 1 },
-    Cmd { name: "踢人", aliases: &["kick"], usage: "/踢人 @某人|QQ号", desc: "移出群聊", admin_only: true, cooldown: 1 },
-    Cmd { name: "全员禁言", aliases: &["wholeban"], usage: "/全员禁言 开|关", desc: "开关全员禁言", admin_only: true, cooldown: 1 },
-    Cmd { name: "撤回", aliases: &["recall", "del"], usage: "/撤回 [@某人|QQ号]", desc: "撤回某人最近消息（不带参数=撤回命令本身）", admin_only: true, cooldown: 1 },
-    Cmd { name: "谁艾特我", aliases: &["whoat"], usage: "/谁艾特我", desc: "看看谁最近 @ 过我", admin_only: false, cooldown: 3 },
+    Cmd { name: "禁言", aliases: &["mute"], usage: "/禁言 @某人|QQ号 [分钟]", desc: "禁言群成员（默认 10 分钟）", cooldown: 1 },
+    Cmd { name: "解禁", aliases: &["unmute"], usage: "/解禁 @某人|QQ号", desc: "解除禁言", cooldown: 1 },
+    Cmd { name: "踢人", aliases: &["kick"], usage: "/踢人 @某人|QQ号", desc: "移出群聊", cooldown: 1 },
+    Cmd { name: "全员禁言", aliases: &["wholeban"], usage: "/全员禁言 开|关", desc: "开关全员禁言", cooldown: 1 },
+    Cmd { name: "撤回", aliases: &["recall", "del"], usage: "/撤回 [@某人|QQ号]", desc: "撤回某人最近消息（不带参数=撤回命令本身）", cooldown: 1 },
+    Cmd { name: "谁艾特我", aliases: &["whoat"], usage: "/谁艾特我", desc: "看看谁最近 @ 过我", cooldown: 3 },
 ];
 
 impl Plugin for ModTool {
@@ -1510,7 +1503,6 @@ static MUSIC_CMDS: &[Cmd] = &[Cmd {
     aliases: &["music", "song"],
     usage: "/点歌 <歌名或歌手>",
     desc: "搜网易云音乐并分享歌曲链接",
-    admin_only: false,
     cooldown: 5,
 }];
 
@@ -1637,7 +1629,6 @@ mod tests {
             images: vec![],
             card: String::new(),
             msg_id: "777".into(),
-            is_admin: uid == 999,
             name: "测试".into(),
         }
     }

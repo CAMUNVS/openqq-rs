@@ -24,7 +24,6 @@ static MEME_CMDS: &[Cmd] = &[
         aliases: &["meme", "梗图"],
         usage: "/表情包 上排字|下排字",
         desc: "图上加字做表情包（带图就用图当底，没图出文字卡）",
-        admin_only: false,
         cooldown: 5,
     },
     Cmd {
@@ -32,7 +31,6 @@ static MEME_CMDS: &[Cmd] = &[
         aliases: &["文字卡"],
         usage: "/表情包色卡 一句话",
         desc: "纯文字渐变卡片（不用底图）",
-        admin_only: false,
         cooldown: 5,
     },
 ];
@@ -144,7 +142,6 @@ static WORDCLOUD_CMDS: &[Cmd] = &[
         aliases: &["wordcloud", "热词"],
         usage: "/词云",
         desc: "本会话热词词云图",
-        admin_only: false,
         cooldown: 10,
     },
     Cmd {
@@ -152,7 +149,6 @@ static WORDCLOUD_CMDS: &[Cmd] = &[
         aliases: &["词榜"],
         usage: "/热词榜",
         desc: "本会话热词文字榜",
-        admin_only: false,
         cooldown: 5,
     },
 ];
@@ -403,7 +399,6 @@ static IMG_CMDS: &[Cmd] = &[Cmd {
     aliases: &["壁纸", "来张图"],
     usage: "/随机图",
     desc: "随机来一张图（源可在插件设置里换）",
-    admin_only: false,
     cooldown: 5,
 }];
 

@@ -48,7 +48,7 @@
 {"type":"session_ready","self_id":123456789,"services":["message","send_msg","recall"]}
 ```
 
-- `self_id`：本机 QQ 号。Rust 用它判断「自己发的消息」、`@我`、管理员身份。
+- `self_id`：本机 QQ 号。Rust 用它判断「自己发的消息」和 `@我`。
 - `services`：v1 可省。M4 起用 `capabilities` 替代，见 §6。
 - Rust 收到后置 `qq_ready = true`，插件定时心跳才开始跑；收到任何 `断开` 状态清零。
 
