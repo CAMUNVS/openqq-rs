@@ -1923,6 +1923,7 @@ name = "openqq-rs"
 version = "0.2.4"
 dependencies = [
  "ab_glyph",
+ "base64",
  "cpui",
  "futures-util",
  "hound",

@@ -104,44 +104,55 @@ pub fn media_desc(path: &str) -> Result<Value, String> {
     }))
 }
 
-/// 桥接图片段的统一入口：本地路径直接探；http(s) 先下到临时文件再探。
-/// OneBot 客户端经常把 `file` 写成图片 URL，hook 只认本地路径。
+/// 桥接图片段的统一入口：本地路径直接探；http(s) / base64 先落临时文件再探。
+/// OneBot 客户端经常把 `file` 写成图片 URL 或 base64，hook 只认本地路径。
 pub fn media_desc_source(src: &str) -> Result<Value, String> {
-    if !(src.starts_with("http://") || src.starts_with("https://")) {
-        return media_desc(src);
-    }
     const MAX: u64 = 32 * 1024 * 1024;
-    let resp = ureq::get(src)
-        .timeout(std::time::Duration::from_secs(20))
-        .call()
-        .map_err(|e| format!("下载图片失败: {e}"))?;
-    let mut bytes = Vec::new();
-    use std::io::Read;
-    resp.into_reader()
-        .take(MAX + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("读取图片响应失败: {e}"))?;
+    let mut name_hint: Option<String> = None;
+    let bytes = if src.starts_with("http://") || src.starts_with("https://") {
+        let resp = ureq::get(src)
+            .timeout(std::time::Duration::from_secs(20))
+            .call()
+            .map_err(|e| format!("下载图片失败: {e}"))?;
+        let mut bytes = Vec::new();
+        use std::io::Read;
+        resp.into_reader()
+            .take(MAX + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("读取图片响应失败: {e}"))?;
+        name_hint = src
+            .split(['?', '#'])
+            .next()
+            .unwrap_or(src)
+            .rsplit('/')
+            .next()
+            .map(str::to_string);
+        bytes
+    } else if let Some(raw) = src.strip_prefix("base64://") {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD
+            .decode(raw.trim())
+            .map_err(|e| format!("base64 图片解码失败: {e}"))?
+    } else if let Some(rest) = src.strip_prefix("data:") {
+        let Some((_, raw)) = rest.split_once(";base64,") else {
+            return Err("data URI 不是 base64 图片".into());
+        };
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD
+            .decode(raw.trim())
+            .map_err(|e| format!("data URI 图片解码失败: {e}"))?
+    } else {
+        return media_desc(src);
+    };
     if bytes.len() as u64 > MAX {
         return Err("图片超过 32 MiB 上限".into());
     }
     let info = probe_bytes(&bytes)?;
-    let raw_name = src
-        .split(['?', '#'])
-        .next()
-        .unwrap_or(src)
-        .rsplit('/')
-        .next()
-        .unwrap_or("")
-        .to_string();
-    let name = if raw_name.is_empty()
-        || raw_name.contains('/')
-        || raw_name.contains('\\')
-        || raw_name.len() > 255
-    {
-        format!("image.{}", info.format)
-    } else {
-        raw_name
-    };
+    let name = name_hint
+        .filter(|n| {
+            !n.is_empty() && !n.contains('/') && !n.contains('\\') && n.len() <= 255
+        })
+        .unwrap_or_else(|| format!("image.{}", info.format));
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -463,6 +474,23 @@ mod tests {
     #[test]
     fn probe_未知格式报错() {
         assert!(probe_bytes(b"hello world").is_err());
+    }
+
+    #[test]
+    fn media_desc_source_base64_图片() {
+        use base64::Engine;
+        let img = image::RgbaImage::from_pixel(4, 3, image::Rgba([1, 2, 3, 255]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+        let d = media_desc_source(&format!("base64://{b64}")).unwrap();
+        assert_eq!(d["kind"], "image");
+        assert_eq!(d["format"], "png");
+        assert_eq!(d["width"], 4);
+        assert_eq!(d["height"], 3);
+        assert_eq!(d["name"], "image.png");
     }
 
     #[test]
