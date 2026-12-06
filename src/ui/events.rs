@@ -64,9 +64,7 @@ impl OpenQq {
                     .muted();
             }
             ui.spacer();
-            ui.text("Home / End 跳转；往上翻会自动暂停跟随")
-                .text_sm()
-                .muted();
+            ui.text("Home / End · 上翻暂停").text_sm().muted();
         });
 
         let mut panel = Style::column()
