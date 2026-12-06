@@ -132,12 +132,43 @@ async fn send(st: &State, action: &str, params: &Value) -> Value {
     }
 
     let out = normalize(st, roundtrip(outbox, plan.action, plan.params.clone(), 8).await);
+    let mut sent_id = None;
     if out.get("retcode").and_then(Value::as_i64) == Some(0) {
         if let Some(id) = out.pointer("/data/message_id").and_then(Value::as_i64) {
             st.remember_ref(id, plan.mtype, plan.target);
+            sent_id = Some(id);
+        }
+    }
+    // QQ 桥接不会把 API 主动发的消息回显成 message 帧；这里补一条 message_sent，
+    // 否则外部 bot 只能看到自己发出去、看不到发送结果事件。
+    if st.chan() == crate::transport::Chan::QqBridge {
+        if let Some(id) = sent_id {
+            publish_sent(st, &plan, id);
         }
     }
     out
+}
+
+fn publish_sent(st: &State, plan: &SendPlan, id: i64) {
+    let (self_id, nickname) = st.login();
+    let raw = plan.params.get("message").cloned().unwrap_or(Value::Null);
+    let ev = super::event::message(&super::event::Message {
+        time: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+        self_id,
+        message_type: plan.mtype,
+        sub_type: if plan.mtype == "group" { "normal" } else { "friend" },
+        target_id: plan.target,
+        user_id: self_id,
+        nickname: &nickname,
+        message_id: id,
+        self_sent: true,
+        raw: &raw,
+        fallback_text: "",
+    });
+    st.publish(ev);
 }
 
 /// 给 image 段补 `openqq_media`：路径、文件名、字节数、宽高、格式一次探明。
@@ -556,6 +587,44 @@ mod tests {
         assert!(resp["data"].get("dry_run").is_none());
         let id = resp["data"]["message_id"].as_i64().unwrap();
         assert_eq!(st.resolve_msg_id(id).as_deref(), Some("777"));
+    }
+
+    #[tokio::test]
+    async fn bridge_send_publishes_message_sent() {
+        use crate::transport::qqbridge::BridgeCmd;
+        let st = State::default();
+        st.set_account(10000001, "test_user");
+        let (btx, mut brx) = tokio::sync::mpsc::unbounded_channel();
+        let mut transport = crate::transport::Transport::default();
+        transport.attach_bridge(btx);
+        let pump_tx = transport.clone();
+        st.attach_transport(transport);
+        let (otx, orx) = std::sync::mpsc::channel();
+        st.attach_outbox(otx);
+        std::thread::spawn(move || {
+            if let Ok(out) = orx.recv() {
+                let _ = pump_tx.send_action_with_data(out.request, None, Some(out.reply));
+            }
+        });
+        tokio::spawn(async move {
+            if let Some(BridgeCmd::Action { request, data, .. }) = brx.recv().await {
+                assert_eq!(request["params"]["message"][0]["data"]["text"], "hi");
+                data.unwrap()
+                    .send(json!({"status":"ok","retcode":0,"data":{"message_id":"777"}}))
+                    .unwrap();
+            }
+        });
+        let mut events = st.subscribe();
+        let resp = dispatch(&st, "send_group_msg", &json!({"group_id": 20000002, "message": "hi"})).await;
+        assert_eq!(resp["retcode"], 0);
+        let ev = tokio::time::timeout(std::time::Duration::from_secs(1), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(ev["post_type"], "message_sent");
+        assert_eq!(ev["message_id"], resp["data"]["message_id"]);
+        assert_eq!(ev["group_id"], 20000002);
+        assert_eq!(ev["message"][0]["data"]["text"], "hi");
     }
 
     #[tokio::test]

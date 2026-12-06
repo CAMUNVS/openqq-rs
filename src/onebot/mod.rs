@@ -204,7 +204,7 @@ impl State {
         let _ = self.events.send(event);
     }
 
-    fn subscribe(&self) -> broadcast::Receiver<Value> {
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<Value> {
         self.events.subscribe()
     }
 
