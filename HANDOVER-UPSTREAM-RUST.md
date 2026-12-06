@@ -402,7 +402,7 @@ openqq-rs/
 - 图片实测：`image` 段补 `openqq_media`（kind/path/name/size/width/height/format）后，`send_group_msg` 返回 `retcode 0`、`msgId 7790240024758115276`；`reply` 段补 `openqq_ref` 后发送成功，`at` 段发送成功，三条测试消息均已撤回。
 - 入站段实测：用历史真实桥接帧（`tests/fixtures/bridge-inbound.jsonl`）跑 `convert`，图片路径、@ uid、引用 msgId 都正确产出；`cargo test` 165 passed。
 - `message_sent`：桥接 API 主动发送成功后由 OneBot 服务端补发 `post_type=message_sent`，用同一整数 `message_id` 去重；真机已用 WS 记录器确认收到。
-- 图片源：本地路径与 `http(s)` URL 都支持（URL 先下到临时文件再探针，上限 32 MiB）；真机已用本地 HTTP 服务发图成功；`base64://` 还没做。
+- 图片源：本地路径、`http(s)` URL、`base64://` 与 `data:image/...;base64,` 都支持（URL 先下到临时文件再探针，上限 32 MiB）；真机已用本地 HTTP 服务发图成功。
 - 昵称：`session_ready` 不带昵称，登录后自动查一次 `get_group_member_info` 回填；真机 `get_login_info` 已返回 `test_user`。
 - 重启实测：停旧进程后新进程立即监听 6700（`Get-NetTCPConnection` OwnedProcess = 新 PID）。
 - 待复验：入站图片 / @ / 引用还没有第二个账号发真消息；`get_login_info` 昵称仍空。
