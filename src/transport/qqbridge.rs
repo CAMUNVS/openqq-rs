@@ -1101,6 +1101,19 @@ mod tests {
     }
 
     #[test]
+    fn convert_request_保留flag并补self() {
+        let frame = json!({"type":"request","self":{"uin":"999"},"time":"1796520000","key":"friend:u_x:123",
+            "event":{"request_type":"friend","user_id":"30000003","comment":"hi","flag":"f:u_x:123"}});
+        let ev = convert(&frame).unwrap();
+        let UiEvent::Raw(raw) = ev else { panic!("不是 Raw 事件") };
+        assert_eq!(raw["post_type"], "request");
+        assert_eq!(raw["request_type"], "friend");
+        assert_eq!(raw["user_id"], 30000003i64);
+        assert_eq!(raw["flag"], "f:u_x:123");
+        assert_eq!(raw["self_id"], 999);
+    }
+
+    #[test]
     fn convert_戳一戳变notice_poke() {
         let frame = json!({"type":"message","self":{"uin":"999"},"message":{
             "chatType":2,"peerUin":"20000002","senderUin":"30000003","msgId":"123","msgTime":"1796520000",
