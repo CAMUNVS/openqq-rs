@@ -516,6 +516,9 @@ fn publish_direct(ev: &UiEvent) {
             if *user_id > 0 {
                 ob.set_account(*user_id, nickname.clone());
                 ob.set_online(true);
+                if nickname.trim().is_empty() {
+                    crate::onebot::probe_nickname();
+                }
             }
         }
         UiEvent::Raw(raw) => {

@@ -313,11 +313,67 @@ fn dedupe_key(event: &Value) -> Option<String> {
 }
 
 static STATE: OnceLock<Arc<State>> = OnceLock::new();
+static NICK_PROBE: AtomicBool = AtomicBool::new(false);
 
 /// 给宿主用：拿到当前服务端的共享状态，后续接账号 / 在线状态。
 #[allow(dead_code)] // 等 R2 接登录态
 pub fn state() -> Option<Arc<State>> {
     STATE.get().cloned()
+}
+
+/// 桥接的 `session_ready` 只有 self_id，没有昵称；登录后补一次群成员信息。
+/// 只跑一次，失败不影响收发，`get_login_info` 先返回空串。
+pub(crate) fn probe_nickname() {
+    let Some(st) = state() else {
+        return;
+    };
+    let uid = st.account_id();
+    if uid <= 0 || !st.login().1.trim().is_empty() {
+        return;
+    }
+    if NICK_PROBE.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+            return;
+        };
+        rt.block_on(async move {
+            for _ in 0..6 {
+                let groups = actions::dispatch(&st, "get_group_list", &json!({})).await;
+                let Some(list) = groups.get("data").and_then(Value::as_array) else {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    continue;
+                };
+                let mut done = false;
+                for group in list.iter().take(4) {
+                    let Some(gid) = group.get("group_id").and_then(Value::as_i64) else {
+                        continue;
+                    };
+                    let info = actions::dispatch(
+                        &st,
+                        "get_group_member_info",
+                        &json!({ "group_id": gid, "user_id": uid }),
+                    )
+                    .await;
+                    if let Some(nick) = info
+                        .pointer("/data/nickname")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        st.set_account(uid, nick.to_string());
+                        done = true;
+                        break;
+                    }
+                }
+                if done {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        });
+    });
 }
 
 /// 启动 OneBot v11 服务：默认监听 `127.0.0.1:6700`，外部 bot 可直接连。
