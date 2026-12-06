@@ -1,7 +1,7 @@
 # RustQQ R2 交接
 
 > 交接时间：2026-12-06  
-> 代码基线：`main` @ `afd33c5`（0.2.4.3 合并 + RustQQ 改名）  
+> 代码基线：`main`（RustQQ 主线；0.2.4.3 合并 + 改名）  
 > 当前状态：R2 收尾完成；`main` 已切为 RustQQ 主线，除 native 快照物理上没有的接口外，无已知待做项  
 > 适用对象：下一位接手维护、发版或继续补 native 的人
 
@@ -23,7 +23,7 @@
 | 主仓库 | `C:\Users\TestUser\DoubaoWork\chats\2026-12-02\new-chat\openqq-rs` |
 | 主工作树分支 | `native-clean`（0.2.4.3 历史线，不再作为主线） |
 | R2 工作树 | `C:\Users\TestUser\DoubaoWork\chats\2026-12-02\new-chat\openqq-rs-parity` |
-| R2 分支 | `main`（RustQQ 主线；`rustqq-rename` 同指向 `afd33c5`） |
+| R2 分支 | `main`（RustQQ 主线；`rustqq-rename` 同指向合并提交） |
 | 稳定构建 target | `...\openqq-rs-parity\target` |
 | 稳定二进制 | `...\openqq-rs-parity\target\debug\rustqq.exe` |
 | 测试运行目录 | `...\openqq-rs-parity\run-home`（未跟踪，含 settings / native / data / logs） |
