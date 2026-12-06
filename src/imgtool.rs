@@ -104,6 +104,59 @@ pub fn media_desc(path: &str) -> Result<Value, String> {
     }))
 }
 
+/// 桥接图片段的统一入口：本地路径直接探；http(s) 先下到临时文件再探。
+/// OneBot 客户端经常把 `file` 写成图片 URL，hook 只认本地路径。
+pub fn media_desc_source(src: &str) -> Result<Value, String> {
+    if !(src.starts_with("http://") || src.starts_with("https://")) {
+        return media_desc(src);
+    }
+    const MAX: u64 = 32 * 1024 * 1024;
+    let resp = ureq::get(src)
+        .timeout(std::time::Duration::from_secs(20))
+        .call()
+        .map_err(|e| format!("下载图片失败: {e}"))?;
+    let mut bytes = Vec::new();
+    use std::io::Read;
+    resp.into_reader()
+        .take(MAX + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("读取图片响应失败: {e}"))?;
+    if bytes.len() as u64 > MAX {
+        return Err("图片超过 32 MiB 上限".into());
+    }
+    let info = probe_bytes(&bytes)?;
+    let raw_name = src
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(src)
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .to_string();
+    let name = if raw_name.is_empty()
+        || raw_name.contains('/')
+        || raw_name.contains('\\')
+        || raw_name.len() > 255
+    {
+        format!("image.{}", info.format)
+    } else {
+        raw_name
+    };
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let path = std::env::temp_dir().join(format!(
+        "openqq-media-{}-{nonce}.{}",
+        std::process::id(),
+        info.format
+    ));
+    std::fs::write(&path, &bytes).map_err(|e| format!("写临时图片失败: {e}"))?;
+    let mut desc = media_desc(&path.to_string_lossy())?;
+    desc["name"] = json!(name);
+    Ok(desc)
+}
+
 // ---------------- 字体 ----------------
 
 use ab_glyph::{point, Font, FontArc, FontRef, PxScale, ScaleFont};
@@ -410,5 +463,36 @@ mod tests {
     #[test]
     fn probe_未知格式报错() {
         assert!(probe_bytes(b"hello world").is_err());
+    }
+
+    #[test]
+    fn media_desc_source_下载_http_图片() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut req = [0u8; 2048];
+            let _ = s.read(&mut req);
+            let img = image::RgbaImage::from_pixel(2, 1, image::Rgba([9, 8, 7, 255]));
+            let mut png = Vec::new();
+            image::DynamicImage::ImageRgba8(img)
+                .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+                .unwrap();
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: image/png\r\n\r\n",
+                png.len()
+            );
+            s.write_all(head.as_bytes()).unwrap();
+            s.write_all(&png).unwrap();
+        });
+        let d = media_desc_source(&format!("http://{addr}/pic/test.png?v=1")).unwrap();
+        assert_eq!(d["kind"], "image");
+        assert_eq!(d["format"], "png");
+        assert_eq!(d["width"], 2);
+        assert_eq!(d["height"], 1);
+        assert_eq!(d["name"], "test.png");
+        server.join().unwrap();
     }
 }

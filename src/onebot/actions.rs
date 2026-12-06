@@ -182,7 +182,7 @@ fn attach_image_media(plan: &mut SendPlan) -> Result<(), ActionError> {
             .get("file")
             .ok_or_else(|| ActionError::bad("image 段缺 data.file"))?;
         let path = local_path(raw);
-        let desc = crate::imgtool::media_desc(&path).map_err(|e| {
+        let desc = crate::imgtool::media_desc_source(&path).map_err(|e| {
             ActionError::bad(format!("image 段的文件没有经过处理，或描述无效（{e}）"))
         })?;
         seg.data.insert("openqq_media".into(), desc);
