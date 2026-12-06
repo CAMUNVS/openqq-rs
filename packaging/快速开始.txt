@@ -57,7 +57,7 @@ B. 安装版：运行 RustQQ-Setup-x.x.x.exe。
 
 六、常见问题
 ------------
-- exe 没有图标：说明是本地自己编的 debug 版且没走 VsDevCmd，不影响功能。
+- exe 没有图标：说明构建机既没找到 VS 的 rc.exe，也没找到 LLVM 的 llvm-rc.exe；不影响功能。
 - 报 os error 10061：那是 OneBot WebSocket 没连上（没跑 NapCat 之类的服务），不影响 QQ 桥接。
 - 时间差 8 小时：界面固定按北京时间（UTC+8）显示。
 - 机器人不回复群消息：检查「人格」页的人格名是否为空——名字为空时群聊不会自动回复。

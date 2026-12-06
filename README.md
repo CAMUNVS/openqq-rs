@@ -27,7 +27,7 @@ RustQQ 是用 Rust 重写的 QQ 机器人桌面客户端，替代上游 [feijx3/
 
 最新版在 [Releases](https://github.com/CAMUNVS/rustqq/releases)：
 
-> RustQQ 0.2.8 固定了 AstrBot 首次 WebUI 密码，并让启动器异步打开应用，避免点 AstrBot / SnowLuma 时窗口卡住；安装包见 Releases 最新版。
+> RustQQ 0.2.8 换用新的 RQ 渐变图标，并固定了 AstrBot 首次 WebUI 密码、让启动器异步打开应用，避免点 AstrBot / SnowLuma 时窗口卡住；安装包见 Releases 最新版。
 
 | 文件 | 适合 | 说明 |
 |---|---|---|
@@ -73,9 +73,9 @@ powershell -File packaging\build-release.ps1 -Version 0.2.8
 
 ## 快速开始
 
-环境：Rust 1.85+（edition 2024）、VS 2022 BuildTools（MSVC + rc.exe）。
+环境：Rust 1.85+（edition 2024）、VS 2022 BuildTools（MSVC + rc.exe）或 LLVM（clang-cl + llvm-rc）。
 
-**构建必须走 VsDevCmd**——普通 PowerShell 里 `rc.exe` 不在 PATH，构建会静默降级成没图标的 exe：
+推荐走 VsDevCmd；如果没装 VS，`build.rs` 会退回 LLVM 的 `llvm-rc.exe`（也可用 `LLVM_RC` 指定），两者都没有才会降级成没图标的 exe：
 
 ```powershell
 cmd /c "`"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat`" -arch=amd64 -host_arch=amd64 >nul 2>&1 && cargo build"
@@ -142,7 +142,7 @@ node tools\mock-llm.cjs       # OpenAI 兼容 mock，http://127.0.0.1:18081/v1
 
 ## FAQ
 
-- **exe 没图标？** 构建没走 VsDevCmd，`rc.exe` 不可用。见上文构建命令。
+- **exe 没图标？** 构建机既没有 VS 的 `rc.exe`，也没有 LLVM 的 `llvm-rc.exe`。装其中一个，或设置 `LLVM_RC` 指向 `llvm-rc.exe`。
 - **第一次启动会自动打开 QQ 吗？** 不会。全新安装默认不接管、不拉起 QQ；需要时在「设置」里勾选「启动时自动接管 QQ」，或直接点「挂接 QQ」。
 - **安装包为什么一百多 MB？** 里面带了 NapCat / SnowLuma 两个未修改的 Node 运行时压缩包；首次选择外置时解压到 `%LOCALAPPDATA%\RustQQ\runtime`，之后不会重复解压。
 - **外置模式第一次点没反应？** 首次解压 160 MB 需要几秒，日志会写「内置运行时还在准备」，完成后自动继续，不用再点一次。

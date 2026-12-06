@@ -59,7 +59,7 @@
 | `src/llm.rs` | 103 | 大模型调用：阻塞 HTTPS，`spawn` 独立线程，回包经 mpsc + Waker 回 UI |
 | `vendor/cpui`、`vendor/cpui-render` | — | **本地补丁 fork**：帧节奏锁定 + 分阶段计时插桩（见 §6），改动清单在 `NOTICE` |
 | `third_party/openqq-native` | — | 上游注入层：`launch.cpp` / `bootstrap.cpp` / `session.cjs` / `actions.cjs` 等 |
-| `assets/` | — | `app.ico`、`icon-256.rgba`（窗口图标） |
+| `assets/` | — | `icon.svg`（README / 安装包图形源）、`app.ico`、`icon-256.rgba`（窗口图标） |
 | `tools/` | — | mock 服务与 GUI 测试脚本 |
 | `packaging/` | — | 出包：`build-release.ps1` 一把出 zip + 安装包；`installer/` 是安装器源码；`快速开始.txt` 随包分发 |
 
@@ -74,10 +74,10 @@
 ### 3.1 依赖
 
 - Rust（edition 2024，需 1.85+）
-- VS 2022 BuildTools（提供 MSVC 链接器与 `rc.exe`）
+- VS 2022 BuildTools（提供 MSVC 链接器与 `rc.exe`）或 LLVM（`clang-cl` + `llvm-rc`）
 - CMake（只在需要重新编译 `third_party/openqq-native` 时用）
 
-`cargo` 未加入 PATH，必须经 VsDevCmd 启动（**不走 VsDevCmd 构建出的 exe 没图标**，`rc.exe` 不在 PATH 会静默降级）：
+`cargo` 未加入 PATH，推荐经 VsDevCmd 启动；没有 VS 时 `build.rs` 会退回 LLVM 的 `llvm-rc.exe` 嵌入图标：
 
 ```powershell
 cmd /c "`"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat`" -arch=amd64 -host_arch=amd64 >nul 2>&1 && cd /d <项目根> && `"%USERPROFILE%\.cargo\bin\cargo.exe`" build"
