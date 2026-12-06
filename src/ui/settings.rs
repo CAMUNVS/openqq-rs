@@ -23,6 +23,7 @@ impl OpenQq {
         let mut mode_choice: Option<crate::services::Mode> = None;
         let mut endpoint_choice: Option<crate::services::Endpoint> = None;
         let mut open_panel = false;
+        let mut open_astrbot = false;
         let mut redetect = false;
         // 先在闭包外算好，避免和 settings_scroll 的可变借用打架
         let current_mode = self.svc.cfg.mode;
@@ -31,9 +32,10 @@ impl OpenQq {
         let logs = self.svc.tail(40);
         let panel_url = match current_mode {
             crate::services::Mode::External => self.svc.cfg.svc(current_endpoint.kind()).webui.clone(),
-            crate::services::Mode::Direct => self.svc.cfg.astrbot.webui.clone(),
-            crate::services::Mode::Native => String::new(),
+            // 直连模式的 AstrBot 面板走下面的独立入口，避免两个按钮打开同一个地址。
+            crate::services::Mode::Direct | crate::services::Mode::Native => String::new(),
         };
+        let astrbot_panel = self.svc.cfg.astrbot.webui.clone();
         // 与人格 / 外观页同一套缓动滚动
         let (_, page_info) = self.settings_scroll.show_with(
             ui,
@@ -53,7 +55,7 @@ impl OpenQq {
                 .muted();
             let theme = ui.theme();
             let current = current_mode;
-            ui.grid_cols(3).w_fill().gap(10).children(|ui| {
+            ui.grid_cols(3).w_fill().gap(10).items_stretch().children(|ui| {
                 for m in [
                     crate::services::Mode::Native,
                     crate::services::Mode::External,
@@ -63,8 +65,10 @@ impl OpenQq {
                     let mut card = ui.card().w_fill().p(10).gap(4);
                     if selected {
                         card = card.border(1, theme.accent.alpha(0.85));
+                    } else {
+                        card = card.hover(|s| s.border(1, theme.border_strong));
                     }
-                    card.children(|ui| {
+                    let (_, resp) = card.children_with_response(|ui| {
                         ui.row().w_fill().children(|ui| {
                             ui.text(m.name()).font_bold();
                             ui.spacer();
@@ -92,14 +96,14 @@ impl OpenQq {
                                 }
                             });
                         }
-                        if ui
-                            .button(if selected { "重新应用" } else { "用这个" })
-                            .small()
-                            .clicked()
-                        {
-                            mode_choice = Some(m);
-                        }
                     });
+                    // 整张卡片就是入口：点一下切换；已是当前模式时不重复应用。
+                    if resp.hovered() {
+                        ui.set_cursor(cpui::CursorIcon::Pointer);
+                    }
+                    if resp.clicked() && !selected {
+                        mode_choice = Some(m);
+                    }
                 }
             });
             ui.text(mode_text.as_str()).text_sm();
@@ -110,8 +114,24 @@ impl OpenQq {
                     .text_sm()
                     .muted();
                 ui.spacer();
-                if !panel_url.is_empty() && ui.button("打开面板").small().ghost().clicked() {
+                if !panel_url.is_empty()
+                    && ui
+                        .button("协议端面板")
+                        .small()
+                        .ghost()
+                        .clicked()
+                {
                     open_panel = true;
+                }
+                if !astrbot_panel.is_empty()
+                    && ui
+                        .button("AstrBot 面板")
+                        .small()
+                        .ghost()
+                        .tooltip("AstrBot 的 WebUI；需先启动 AstrBot")
+                        .clicked()
+                {
+                    open_astrbot = true;
                 }
                 if ui.button("重新检测").small().ghost().clicked() {
                     redetect = true;
@@ -296,6 +316,9 @@ impl OpenQq {
         if open_panel {
             // 面板地址由自动检测写好：NapCat 带 token，SnowLuma 是 WebUI 入口。
             crate::util::open_url(&panel_url);
+        }
+        if open_astrbot {
+            crate::util::open_url(&astrbot_panel);
         }
         if redetect {
             self.autodetect_services();
