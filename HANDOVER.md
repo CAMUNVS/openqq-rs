@@ -312,7 +312,7 @@ node tools\mock-llm.cjs      # HTTP 18081，OpenAI 兼容，用来验证大模�
 `third_party/openqq-native/UPSTREAM.md`（来源快照与改动登记表）。
 整仓 AGPL-3.0-or-later（因 `third_party/openqq-native` 同协议，理由在清单 G 节）。
 
-**已发布**：https://github.com/CAMUNVS/openqq-rs （10 个模块化 commit，默认分支 `main`）。
+**已发布**：https://github.com/CAMUNVS/rustqq （10 个模块化 commit，默认分支 `main`）。
 旧 DeepSeek Key 已吊销，本地 `settings.json` 里也已清空。
 
 发布后仍剩 1 件：**真机发消息验收**——QQ 登录 → 群里 @机器人 → 消息真的进群（收消息已验通）。

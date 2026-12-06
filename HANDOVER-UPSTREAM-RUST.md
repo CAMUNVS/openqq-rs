@@ -2,7 +2,7 @@
 
 > 状态：R2 已完成，当前运行与交接细节见 [HANDOVER-R2.md](HANDOVER-R2.md)  
 > 最后更新：2026-12-06  
-> 适用仓库：`CAMUNVS/openqq-rs`  
+> 适用仓库：`CAMUNVS/rustqq`  
 > 上游：`feijx3/OpenQQ`（AGPL-3.0-or-later）  
 > 当前分支：`upstream-parity`（不要直接在 `native-clean` 或 0.3 主线上做）  
 > 相关文档：[HANDOVER-R2.md](HANDOVER-R2.md)、[HANDOVER.md](HANDOVER.md)、[HANDOVER-0.4.md](HANDOVER-0.4.md)、[docs/qqbridge-protocol.md](docs/qqbridge-protocol.md)、[docs/onebot-parity.md](docs/onebot-parity.md)
@@ -550,6 +550,6 @@ test/*.test.mjs（文件名见 §3.4）
 
 - 上游仓库：<https://github.com/feijx3/OpenQQ>
 - 上游清空提交：`9b94a3a`（"chore: keep empty repository shell"，2026-11-30）
-- 本仓库：<https://github.com/CAMUNVS/openqq-rs>
+- 本仓库：<https://github.com/CAMUNVS/rustqq>
 - 0.4 native 文档：`HANDOVER-0.4.md`
 - qqbridge 协议：`docs/qqbridge-protocol.md`

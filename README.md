@@ -6,7 +6,7 @@
 > 
 > 本项目是 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ) 的 Rust 重实现，由第三方维护，
 > **与上游作者没有隶属、合作或背书关系**。2026-12 起产品名改为 **RustQQ**（原名 OpenQQ-rs）；
-> 仓库地址暂沿用 `CAMUNVS/openqq-rs`，上游来源与兼容标识仍保留 OpenQQ 字样。
+> 仓库已迁到 `CAMUNVS/rustqq`，旧 `CAMUNVS/openqq-rs` 链接由 GitHub 自动跳转；上游来源与兼容标识仍保留 OpenQQ 字样。
 >
 > 上游于 2026-11-30 清空了仓库源码；本项目的 `third_party/openqq-native/` 取自清空前的快照，
 > 本地改动（Cookie 读取、发说说、多会话容错等）逐条登记在
@@ -21,7 +21,7 @@ RustQQ 是用 Rust 重写的 QQ 机器人桌面客户端，替代上游 [feijx3/
 
 ## 下载
 
-最新版在 [Releases](https://github.com/CAMUNVS/openqq-rs/releases)：
+最新版在 [Releases](https://github.com/CAMUNVS/rustqq/releases)：
 
 | 文件 | 适合 | 说明 |
 |---|---|---|
