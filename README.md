@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/icon.svg?v=0.2.8" width="96" height="96" alt="RustQQ" />
+  <img src="assets/icon-rq.svg" width="96" height="96" alt="RustQQ" />
 </p>
 
 <h1 align="center">RustQQ</h1>

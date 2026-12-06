@@ -59,7 +59,7 @@
 | `src/llm.rs` | 103 | 大模型调用：阻塞 HTTPS，`spawn` 独立线程，回包经 mpsc + Waker 回 UI |
 | `vendor/cpui`、`vendor/cpui-render` | — | **本地补丁 fork**：帧节奏锁定 + 分阶段计时插桩（见 §6），改动清单在 `NOTICE` |
 | `third_party/openqq-native` | — | 上游注入层：`launch.cpp` / `bootstrap.cpp` / `session.cjs` / `actions.cjs` 等 |
-| `assets/` | — | `icon.svg`（README / 安装包图形源）、`app.ico`、`icon-256.rgba`（窗口图标） |
+| `assets/` | — | `icon.svg` / `icon-rq.svg`（README / 安装包图形源）、`app.ico`、`icon-256.rgba`（窗口图标） |
 | `tools/` | — | mock 服务与 GUI 测试脚本 |
 | `packaging/` | — | 出包：`build-release.ps1` 一把出 zip + 安装包；`installer/` 是安装器源码；`快速开始.txt` 随包分发 |
 
