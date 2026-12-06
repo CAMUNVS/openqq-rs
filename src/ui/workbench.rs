@@ -16,6 +16,10 @@ use crate::sysmon::{self, human_bytes, human_rate, Snapshot};
 use crate::workbench::{PerfPane, Tab};
 use crate::*;
 
+/// 信息台各性能页的图表高度必须一致，否则 CPU/内存/磁盘/网络切换时
+/// 图表下沿、统计卡片起点会上下跳，看起来像整页错位。
+const PERF_CHART_HEIGHT: f32 = 236.0;
+
 /// 一条启动器结果
 enum Act {
     Page(Page),
@@ -75,10 +79,16 @@ impl OpenQq {
         }
         let current = self.wb.info_pane;
         let mut pick = None;
-        ui.scroll().w_fill().h_fill().children(|ui| {
-            ui.row().w_fill().gap(22).pr(14).children(|ui| {
-                info_sidebar(ui, &s, theme, current, &mut pick);
-                info_detail(ui, &s, theme, current);
+        // 每个性能页用独立滚动区：CPU 页比内存页多「内核」小图，如果共用滚动
+        // 偏移，切页时会把标题/卡片/图表一起带偏。也顺便让每页记住自己的位置。
+        ui.key(current as u8, |ui| {
+            ui.scroll().w_fill().h_fill().children(|ui| {
+                // 左栏必须顶对齐：右栏 CPU 页多出「内核」小图，整列更高；
+                // 默认的垂直居中会把左侧卡片压到 CPU 页中部，切到内存页又弹回顶部。
+                ui.row().w_fill().gap(22).pr(14).items_start().children(|ui| {
+                    info_sidebar(ui, &s, theme, current, &mut pick);
+                    info_detail(ui, &s, theme, current);
+                });
             });
         });
         if let Some(p) = pick {
@@ -1259,7 +1269,7 @@ fn info_detail(ui: &mut Ui<'_>, s: &Snapshot, theme: Theme, pane: PerfPane) {
             perf_chart(
                 ui,
                 vec![(hist, theme.accent)],
-                210.0,
+                PERF_CHART_HEIGHT,
                 100.0,
                 theme,
                 "正在采样…",
@@ -1297,7 +1307,7 @@ fn info_detail(ui: &mut Ui<'_>, s: &Snapshot, theme: Theme, pane: PerfPane) {
             perf_chart(
                 ui,
                 vec![(hist, theme.accent)],
-                236.0,
+                PERF_CHART_HEIGHT,
                 100.0,
                 theme,
                 "正在采样…",
@@ -1340,7 +1350,7 @@ fn info_detail(ui: &mut Ui<'_>, s: &Snapshot, theme: Theme, pane: PerfPane) {
             perf_chart(
                 ui,
                 vec![(hist, theme.accent)],
-                236.0,
+                PERF_CHART_HEIGHT,
                 max,
                 theme,
                 "暂无磁盘活动",
@@ -1386,7 +1396,7 @@ fn info_detail(ui: &mut Ui<'_>, s: &Snapshot, theme: Theme, pane: PerfPane) {
             perf_chart(
                 ui,
                 vec![(rx, theme.accent), (tx, theme.success)],
-                236.0,
+                PERF_CHART_HEIGHT,
                 max * 1.15,
                 theme,
                 "正在采样…",
@@ -1461,7 +1471,9 @@ fn info_detail(ui: &mut Ui<'_>, s: &Snapshot, theme: Theme, pane: PerfPane) {
 }
 
 fn detail_head(ui: &mut Ui<'_>, _theme: Theme, title: &str, meta: &str) {
-    ui.row().w_fill().items_center().children(|ui| {
+    // 固定标题行高度：中文标题（内存）和拉丁标题（CPU）的字形行高不同，
+    // 不固定会把下面的图表起点带出几个像素的差。
+    ui.row().w_fill().h(40.0).items_center().children(|ui| {
         ui.text(title).text_size(30).font_bold();
         ui.spacer();
         if !meta.is_empty() {
@@ -1471,7 +1483,7 @@ fn detail_head(ui: &mut Ui<'_>, _theme: Theme, title: &str, meta: &str) {
 }
 
 fn chart_caption(ui: &mut Ui<'_>, label: &str, value: &str, theme: Theme) {
-    ui.row().w_fill().items_center().children(|ui| {
+    ui.row().w_fill().h(30.0).items_center().children(|ui| {
         ui.text(label).text_sm().muted();
         ui.spacer();
         ui.text(value).text_size(22).text_color(theme.foreground);
