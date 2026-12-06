@@ -20,8 +20,8 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
 
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    // Cargo 的 package.version 只认三段 semver，测试版 0.2.4.1 进不去；
-    // 出包脚本用 RUSTQQ_VERSION 单独注入四段版本，exe 属性页和安装器保持一致。
+    // Cargo 的 package.version 只认三段 semver；出包脚本用 RUSTQQ_VERSION
+    // 单独注入完整版本，exe 属性页和安装器保持一致。
     // 旧 OPENQQ_VERSION 仍兼容，免得旧出包脚本突然不认版本。
     let version = std::env::var("RUSTQQ_VERSION")
         .ok()

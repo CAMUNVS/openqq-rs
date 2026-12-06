@@ -1,8 +1,8 @@
 [package]
 name = "rustqq"
-# Cargo 只认三段 semver；四段测试版 0.2.4.1 由 packaging/build-release.ps1 用
-# RUSTQQ_VERSION 注入（主程序 VERSIONINFO 和安装器都读它；旧 OPENQQ_VERSION 兼容）。
-version = "0.2.4"
+# Cargo 只认三段 semver；发布脚本仍用 RUSTQQ_VERSION 注入完整版本号
+# （主程序 VERSIONINFO 和安装器都读它；旧 OPENQQ_VERSION 兼容）。
+version = "0.2.5"
 edition = "2024"
 
 [dependencies]
