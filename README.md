@@ -84,7 +84,7 @@ cmd /c "`"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7
 产物 `target\debug\rustqq.exe`，**整个 `target\debug` 目录拷到任意位置都能跑**
 （配置写 exe 旁的 `settings.json` / `plugins.json`，注入器资源在 `native\`，构建时自动拷贝）。
 
-首次使用：复制 `settings.example.json` 为 `settings.json`，填入你的大模型 API Key。
+首次使用：复制 `settings.example.json` 为 `settings.json`，填入你的大模型 API Key。全新安装首次启动默认**不接管、不拉起 QQ**；需要接 QQ 时先登录 QQ，再到「设置」点「挂接 QQ」或勾选「启动时自动接管 QQ」。
 
 ## 连接方式
 
@@ -98,7 +98,7 @@ cmd /c "`"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7
    - AstrBot 默认接 `ws://127.0.0.1:6199/ws`；RustQQ 负责把协议端 OneBot 配置指过去。
 3. **直连**：RustQQ 直接把 QQ 桥接暴露给 AstrBot，不需要额外协议端。
 
-协议端和 AstrBot 首次启动都需要先登录 QQ / 配好 AstrBot；RustQQ 会自动拉起 QQ，但不会替你输密码或扫码。
+协议端和 AstrBot 首次启动都需要先登录 QQ / 配好 AstrBot；只有在你选择外置 / SnowLuma 后，RustQQ 才会拉起 QQ，但不会替你输密码或扫码。
 
 ### 协议端、备份与 AstrBot
 
@@ -142,6 +142,7 @@ node tools\mock-llm.cjs       # OpenAI 兼容 mock，http://127.0.0.1:18081/v1
 ## FAQ
 
 - **exe 没图标？** 构建没走 VsDevCmd，`rc.exe` 不可用。见上文构建命令。
+- **第一次启动会自动打开 QQ 吗？** 不会。全新安装默认不接管、不拉起 QQ；需要时在「设置」里勾选「启动时自动接管 QQ」，或直接点「挂接 QQ」。
 - **安装包为什么一百多 MB？** 里面带了 NapCat / SnowLuma 两个未修改的 Node 运行时压缩包；首次选择外置时解压到 `%LOCALAPPDATA%\RustQQ\runtime`，之后不会重复解压。
 - **外置模式第一次点没反应？** 首次解压 160 MB 需要几秒，日志会写「内置运行时还在准备」，完成后自动继续，不用再点一次。
 - **SnowLuma 一直 awaiting login？** 它挂的是已登录的 QQ 进程。先把 QQ 登录好，再切到 SnowLuma；RustQQ 会自动拉起 QQ，但账号密码 / 扫码要你自己完成。
