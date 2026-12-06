@@ -1,8 +1,8 @@
 # RustQQ R2 交接
 
 > 交接时间：2026-12-06  
-> 代码基线：`upstream-parity` @ `95b67f8`（0.2.4.3 合并 + RustQQ 改名）  
-> 当前状态：R2 收尾完成；除“版本合并”和 native 快照物理上没有的接口外，无已知待做项  
+> 代码基线：`main` @ `afd33c5`（0.2.4.3 合并 + RustQQ 改名）  
+> 当前状态：R2 收尾完成；`main` 已切为 RustQQ 主线，除 native 快照物理上没有的接口外，无已知待做项  
 > 适用对象：下一位接手维护、发版或继续补 native 的人
 
 ## 0. 一分钟版
@@ -12,7 +12,7 @@
 - 入站消息、`message_sent`、notice、request、meta 事件都已接到外部 bot；notice 有去重，QQ 号/群号统一转整数。
 - 图片支持本地路径、HTTP(S)、`base64://`、`data:image/...;base64,`；引用和 @ 已按桥接协议补齐。
 - UI 收尾完成：连接页显示 OneBot 服务状态，日志页支持关键词过滤和条数统计。
-- `cargo test`：**174 passed**。
+- `cargo test`：**176 passed**。
 - 当前实例：Windows 计划任务 `OpenQQRSParity` 保活，app PID `42940`（交接时），6700 在线，登录号 `test_user / 10000001`。
 - 未做：native 无接口的 action、语音发送、第二个号入站复验、7×24 挂机/100 条连续收发压测。
 
@@ -21,9 +21,9 @@
 | 项 | 值 |
 |---|---|
 | 主仓库 | `C:\Users\TestUser\DoubaoWork\chats\2026-12-02\new-chat\openqq-rs` |
-| 主工作树分支 | `native-clean`（不要在这里做 R2 改动） |
+| 主工作树分支 | `native-clean`（0.2.4.3 历史线，不再作为主线） |
 | R2 工作树 | `C:\Users\TestUser\DoubaoWork\chats\2026-12-02\new-chat\openqq-rs-parity` |
-| R2 分支 | `upstream-parity`（已含 RustQQ 改名；`rustqq-rename` 同指向） |
+| R2 分支 | `main`（RustQQ 主线；`rustqq-rename` 同指向 `afd33c5`） |
 | 稳定构建 target | `...\openqq-rs-parity\target` |
 | 稳定二进制 | `...\openqq-rs-parity\target\debug\rustqq.exe` |
 | 测试运行目录 | `...\openqq-rs-parity\run-home`（未跟踪，含 settings / native / data / logs） |
