@@ -38,6 +38,17 @@ RustQQ（原名 OpenQQ-rs）是 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ
   - cpui/src/context.rs、cpui/src/app/runner.rs：draw/pass/present 分阶段计时插桩
   - 两个 crate 的 Cargo.toml：改用本地 path 依赖
 
+### runtime/（随安装包分发的第三方协议端）
+
+- NapCat 4.18.41：来源 https://github.com/Applepinea/NapCatQQ 的 Windows Node 包，
+  上游 https://github.com/NapNeko/NapCatQQ 的 Release 已下架；版权与许可归 NapCat 作者，
+  包内 LICENSE 原样保留。
+- SnowLuma 2.4.2：来源 https://github.com/TomyJan/SnowLuma 备份仓库的 Windows x64 包；
+  版权与许可归 SnowLuma 作者，包内 LICENSE / EULA / PRIVACY 原样保留。
+- RustQQ 不修改上述二进制，只在首次外置启动时解压，并生成账号对应的 WebUI / OneBot 配置；
+  与两个项目没有隶属、合作或背书关系。版本、SHA-256 与备份地址见
+  `packaging/runtime/RUNTIME-NOTICE.md`。
+
 ## 本项目
 
 除上述目录外，src/ 下的代码由本项目作者编写，按 AGPL-3.0-or-later 发布（见 LICENSE）。

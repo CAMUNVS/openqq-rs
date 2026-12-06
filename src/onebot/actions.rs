@@ -37,6 +37,16 @@ pub struct SendPlan {
 /// action 总入口：发送类要先校验消息段，其余是透传动作（查询 / 群管理）。
 pub async fn dispatch(st: &State, action: &str, params: &Value) -> Value {
     match action {
+        "get_login_info" => ok(json!({
+            "user_id": st.account_id(),
+            "nickname": st.nickname(),
+        })),
+        "get_status" => ok(st.status_data()),
+        "get_version_info" | "get_version" => ok(json!({
+            "app_name": "rustqq",
+            "app_version": env!("CARGO_PKG_VERSION"),
+            "protocol_version": super::PROTOCOL_VERSION,
+        })),
         "send_msg" | "send_private_msg" | "send_group_msg" => send(st, action, params).await,
         "delete_msg" => delete_msg(st, params).await,
         "get_group_list" => call(st, "get_group_list", json!({})).await,

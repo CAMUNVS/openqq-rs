@@ -15,6 +15,11 @@ tools/mock.log
 # 本地配置（含 API Key，绝不入库）
 settings.json
 plugins.json
+# 本地测试账本 / 插件配置目录（含 QQ 与群数据）
+/config/
+/guild1.db
+/guild1.db-shm
+/guild1.db-wal
 # 源码备份
 *.bak
 *.bak-*
@@ -24,6 +29,11 @@ OPEN-SOURCE-CHECKLIST.md
 
 # 打包产物与安装器构建目录（分发用，不入库）
 /dist
+# 内置协议端发行包（体积大，按 packaging/runtime/RUNTIME-NOTICE.md 的 SHA 重新下载）
+/packaging/runtime/*.zip
+/packaging/runtime/*.zip.part
+/packaging/runtime/_inspect/
+/run-home/
 packaging/installer/target
 # 扫码登录是独立 crate，自带 target
 /qzone-login/target

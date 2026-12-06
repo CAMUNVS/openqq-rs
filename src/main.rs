@@ -7,6 +7,7 @@
 #![windows_subsystem = "windows"]
 
 pub(crate) mod audio;
+pub(crate) mod astrbot;
 pub(crate) mod bridge_record;
 pub(crate) mod imgtool;
 pub(crate) mod launcher;
@@ -16,7 +17,9 @@ pub(crate) mod message;
 pub(crate) mod onebot;
 pub(crate) mod look;
 pub(crate) mod plugins;
+pub(crate) mod runtime;
 pub(crate) mod scroll;
+pub(crate) mod services;
 pub(crate) mod store;
 pub(crate) mod subtitle;
 pub(crate) mod sysmon;
@@ -226,6 +229,10 @@ pub(crate) fn load_settings(app: &mut OpenQq) -> Result<(), String> {
             Err(e) => app.status = format!("外观配置有误（已用默认）：{e}"),
         }
     }
+    // 外部服务 / 三模式配置：缺字段按默认补
+    if let Some(o) = v.get("services") {
+        app.svc.load(o);
+    }
     // 窗口位置：上一次关闭时保存的逻辑像素；没有就由启动逻辑居中
     if let (Some(x), Some(y)) = (
         v.get("window_x").and_then(serde_json::Value::as_f64),
@@ -271,6 +278,7 @@ pub(crate) fn save_settings(app: &OpenQq) -> Result<(), String> {
         "test_uids": parse_id_list(&app.test_uids_text),
         "test_groups": parse_id_list(&app.test_groups_text),
         "look": app.look,
+        "services": &app.svc.cfg,
         "window_x": app.window_pos.map(|(x, _)| x),
         "window_y": app.window_pos.map(|(_, y)| y),
     });
@@ -795,6 +803,17 @@ pub(crate) struct OpenQq {    page: Page,
     mon: Option<sysmon::Monitor>,
     /// 工作台界面状态：标签、启动器、字幕文档
     wb: workbench::Workbench,
+    /// 外部服务与三种运行模式（工作台「服务」页）
+    svc: services::Manager,
+    /// AstrBot 直连的 UI 事件 / 控制通道
+    astrbot_rx: Option<Receiver<astrbot::Event>>,
+    astrbot_tx: Option<tokio::sync::mpsc::UnboundedSender<astrbot::Cmd>>,
+    astrbot_connected: bool,
+    astrbot_status: String,
+    /// 直连模式等 QQ 就绪后自动连 AstrBot
+    pending_direct: bool,
+    /// 外置模式等内置运行时首次解压完成后再启动
+    pending_external: bool,
 }
 
 impl OpenQq {
@@ -878,8 +897,240 @@ impl OpenQq {
         }
     }
 
+    /// 当前模式的一句话状态，设置页顶部只显示这个，不铺开路径 / 参数。
+    pub(crate) fn mode_line(&self) -> String {
+        match self.svc.cfg.mode {
+            services::Mode::Native => "RustQQ 自己接 QQ、自己回复；不启动外部服务。".into(),
+            services::Mode::External => {
+                let ep = self.svc.cfg.endpoint;
+                let ep_state = self.svc.status(ep.kind()).label();
+                let ab = self.svc.status(services::Kind::AstrBot).label();
+                format!("{}：{ep_state} · AstrBot：{ab}；RustQQ 只托管，不参与回复。", ep.name())
+            }
+            services::Mode::Direct => {
+                let ab = if self.astrbot_connected {
+                    "已连接"
+                } else if self.astrbot_tx.is_some() {
+                    "连接中"
+                } else if self.pending_direct {
+                    "等待中"
+                } else {
+                    "未连接"
+                };
+                if self.astrbot_connected {
+                    format!("AstrBot：{ab}；RustQQ 作为 OneBot 端直连 6199/ws。")
+                } else {
+                    format!("AstrBot：{ab}；{}", self.astrbot_status)
+                }
+            }
+        }
+    }
+
+    fn stop_service_if_running(&mut self, kind: services::Kind) {
+        if self.svc.status(kind).running() {
+            match self.svc.stop(kind) {
+                Ok(()) => self.svc.note(format!("停止 {}", kind.name())),
+                Err(e) => self.svc.note(format!("停止 {} 失败：{e}", kind.name())),
+            }
+        }
+    }
+
+    fn start_service_if_needed(&mut self, kind: services::Kind) {
+        if !self.svc.configured(kind) {
+            self.svc
+                .note(format!("{}：未检测到，跳过", kind.name()));
+            return;
+        }
+        if self.svc.status(kind).running() {
+            return;
+        }
+        // 用户可能自己开过 AstrBot：面板或反向 WS 已在听就直接复用，别再起第二个。
+        if kind == services::Kind::AstrBot
+            && (services::Manager::local_port_open(6199)
+                || services::Manager::local_port_open(6185))
+        {
+            self.svc.mark_reused(kind);
+            self.svc.note("AstrBot：已有实例在运行，直接复用");
+            return;
+        }
+        // 协议端也一样：6099 / 5099 已有面板在听，说明它已经跑起来了。
+        let panel_port = match kind {
+            services::Kind::NapCat => Some(6099),
+            services::Kind::SnowLuma => Some(5099),
+            services::Kind::AstrBot => None,
+        };
+        if let Some(port) = panel_port
+            && services::Manager::local_port_open(port)
+        {
+            self.svc.mark_reused(kind);
+            self.svc
+                .note(format!("{}：面板已在监听，复用已运行的实例", kind.name()));
+            return;
+        }
+        match self.svc.start(kind) {
+            Ok(()) => self.svc.note(format!("启动 {}", kind.name())),
+            Err(e) => self.svc.note(format!("{} 启动失败：{e}", kind.name())),
+        }
+    }
+
+    /// 统一入口：把当前 QQ 号 / AstrBot 地址传给自动检测，生成内置运行时配置。
+    pub(crate) fn autodetect_services(&mut self) {
+        let account = self.qq_account.clone();
+        let url = self.svc.cfg.astrbot_url.clone();
+        let token = self.svc.cfg.astrbot_token.clone();
+        self.svc.autodetect(&account, &url, &token);
+    }
+
+    /// 外置模式的实际启动：内置运行时没解压完就等，完成后由 drain 再进来。
+    fn apply_external(&mut self) {
+        self.autodetect_services();
+        let ep = self.svc.cfg.endpoint;
+        if !self.svc.configured(ep.kind()) {
+            if !crate::runtime::done() {
+                self.pending_external = true;
+                self.svc.note("内置协议端首次准备中，完成后自动启动");
+                self.status = "外置模式：正在准备内置运行时…".into();
+                return;
+            }
+            self.pending_external = false;
+            let err = crate::runtime::last_error();
+            self.svc.note(if err.is_empty() {
+                format!("{}：不可用，外置链路未启动", ep.name())
+            } else {
+                format!("{}：{}", ep.name(), err)
+            });
+            self.status = format!("外置模式：{} 不可用", ep.name());
+            return;
+        }
+        self.pending_external = false;
+
+        // 同一个 QQ 只允许一个协议端；切换 NapCat / SnowLuma 时先停另一个，避免双回。
+        let other = match ep {
+            services::Endpoint::NapCat => services::Kind::SnowLuma,
+            services::Endpoint::SnowLuma => services::Kind::NapCat,
+        };
+        self.stop_service_if_running(other);
+
+        // SnowLuma 是挂到已有 QQ 进程上的；QQ 没开就先拉起来，登录后会自动挂载。
+        if ep == services::Endpoint::SnowLuma && !crate::runtime::qq_running() {
+            match crate::runtime::launch_qq_plain(&self.qq_root) {
+                Ok(()) => self.svc.note("SnowLuma：QQ 未运行，已自动启动 QQ"),
+                Err(e) => self
+                    .svc
+                    .note(format!("SnowLuma：QQ 未运行（{e}），登录 QQ 后自动挂载")),
+            }
+        }
+
+        self.start_service_if_needed(ep.kind());
+        self.start_service_if_needed(services::Kind::AstrBot);
+        self.status = format!("外置模式：{} + AstrBot", ep.name());
+    }
+
+    /// 切换运行模式：只在这里做自动检测 / 自动起停，UI 不暴露路径和参数。
+    pub(crate) fn apply_mode(&mut self, mode: services::Mode) {
+        self.svc.cfg.mode = mode;
+        self.svc.note(format!("运行模式 → {}", mode.name()));
+        match mode {
+            services::Mode::Native => {
+                self.pending_direct = false;
+                self.pending_external = false;
+                self.disconnect_astrbot();
+                for kind in services::Kind::ALL {
+                    self.stop_service_if_running(kind);
+                }
+                self.status = "原生模式：RustQQ 自己回复".into();
+            }
+            services::Mode::External => {
+                self.pending_direct = false;
+                self.disconnect_astrbot();
+                self.apply_external();
+            }
+            services::Mode::Direct => {
+                self.pending_external = false;
+                self.autodetect_services();
+                // 直连不需要 NapCat / SnowLuma，停掉它们避免两个协议端抢 QQ
+                self.stop_service_if_running(services::Kind::NapCat);
+                self.stop_service_if_running(services::Kind::SnowLuma);
+                self.start_service_if_needed(services::Kind::AstrBot);
+                self.pending_direct = true;
+                self.try_direct();
+                self.status = "直连模式：RustQQ → AstrBot".into();
+            }
+        }
+        let _ = save_settings(self);
+    }
+
+    /// 直连要等 QQ 账号就绪；AstrBot 的 X-Self-ID 不能是 0。
+    pub(crate) fn try_direct(&mut self) {
+        if self.svc.cfg.mode != services::Mode::Direct {
+            return;
+        }
+        if self.astrbot_connected || self.astrbot_tx.is_some() {
+            self.pending_direct = false;
+            return;
+        }
+        if !self.qq_ready {
+            self.astrbot_status = "等待 QQ 会话就绪后自动连接".into();
+            return;
+        }
+        // 桥接偶尔只发 session_ready、不带账号；固定接管账号可以兜底，别让 X-Self-ID 卡在 0。
+        if crate::astrbot::state().account_id() <= 0
+            && let Ok(id) = self.qq_account.trim().parse::<i64>()
+            && id > 0
+        {
+            crate::astrbot::state().set_account(id, "");
+        }
+        if crate::astrbot::state().account_id() <= 0 {
+            self.astrbot_status = "等待 QQ 账号信息后自动连接".into();
+            return;
+        }
+        let Some(w) = self.waker.clone() else {
+            self.astrbot_status = "等待界面就绪后自动连接 AstrBot".into();
+            return;
+        };
+        self.svc.note("直连：开始连接 AstrBot 6199/ws");
+        self.connect_astrbot(w);
+        self.pending_direct = false;
+    }
+
     /// 每帧先抽干后台线程送来的事件。
     pub(crate) fn drain(&mut self) {
+        // AstrBot 直连状态：后台线程每帧最多送几条，攒完再改 UI，避免借冲突
+        if let Some(rx) = self.astrbot_rx.take() {
+            let mut batch = Vec::new();
+            while let Ok(ev) = rx.try_recv() {
+                batch.push(ev);
+            }
+            for ev in batch {
+                match ev {
+                    astrbot::Event::Status(s) => {
+                        // 直连线程会每 3 秒重试；同一句状态只记一次，免得刷屏。
+                        if self.astrbot_status != s {
+                            self.svc.note(format!("AstrBot：{s}"));
+                            self.astrbot_status = s;
+                        }
+                    }
+                    astrbot::Event::Connected(on) => {
+                        if self.astrbot_connected != on {
+                            self.svc.note(if on {
+                                "AstrBot：反向 WS 已连接"
+                            } else {
+                                "AstrBot：反向 WS 断开"
+                            });
+                        }
+                        self.astrbot_connected = on;
+                    }
+                    astrbot::Event::Action { action, ok } => {
+                        self.astrbot_status =
+                            format!("AstrBot action {action}：{}", if ok { "成功" } else { "失败" });
+                        if !ok {
+                            self.svc.note(format!("AstrBot action {action} 失败"));
+                        }
+                    }
+                }
+            }
+            self.astrbot_rx = Some(rx);
+        }
         // 插件配置解析失败在这里说话（只说一次）
         if let Some(e) = self.host.load_error.take() {
             self.status = e;
@@ -904,6 +1155,11 @@ impl OpenQq {
                         if let Some(ob) = onebot::state() {
                             ob.set_online(false);
                         }
+                        astrbot::state().set_online(false);
+                        if self.svc.cfg.mode == services::Mode::Direct {
+                            self.disconnect_astrbot();
+                            self.pending_direct = true;
+                        }
                     }
                     self.status = s;
                 }
@@ -914,11 +1170,15 @@ impl OpenQq {
                             ob.set_account(user_id, nickname.clone());
                             ob.set_online(true);
                         }
+                        let ab = astrbot::state();
+                        ab.set_account(user_id, nickname.clone());
+                        ab.set_online(true);
                         if !nickname.is_empty() {
                             self.names.entry(("private", user_id)).or_insert_with(|| nickname.clone());
                         }
                     }
                     self.qq_ready = true;
+                    self.try_direct();
                     let detail = if user_id > 0 {
                         format!("登录账号 {user_id} 已就绪")
                     } else {
@@ -933,18 +1193,22 @@ impl OpenQq {
                 }
                 UiEvent::Raw(mut v) => {
                     // 上游 notice / request 原样进 OneBot 总线；缺 self_id / time 的补齐
-                    if let Some(ob) = onebot::state() {
-                        if v.get("self_id").and_then(serde_json::Value::as_i64).unwrap_or(0) == 0 {
-                            let known = ob.account_id();
-                            if known > 0 {
-                                v["self_id"] = serde_json::json!(known);
-                            }
-                        }
-                        if v.get("time").and_then(serde_json::Value::as_i64).unwrap_or(0) == 0 {
-                            v["time"] = serde_json::json!(onebot::unix_now());
-                        }
-                        ob.publish(v);
+                    let known = onebot::state()
+                        .map(|ob| ob.account_id())
+                        .filter(|id| *id > 0)
+                        .unwrap_or_else(|| astrbot::state().account_id());
+                    if v.get("self_id").and_then(serde_json::Value::as_i64).unwrap_or(0) == 0
+                        && known > 0
+                    {
+                        v["self_id"] = serde_json::json!(known);
                     }
+                    if v.get("time").and_then(serde_json::Value::as_i64).unwrap_or(0) == 0 {
+                        v["time"] = serde_json::json!(onebot::unix_now());
+                    }
+                    if let Some(ob) = onebot::state() {
+                        ob.publish(v.clone());
+                    }
+                    astrbot::state().publish(v);
                 }
                 UiEvent::Message { time, from, text, mtype, id, uid, self_id, msg_id, ats, images, card, raw } => {
                     // 多账号同时在线时只接管固定账号。self_id 来自 QQ 会话本身，
@@ -972,6 +1236,11 @@ impl OpenQq {
                                 ob.set_online(true);
                             }
                         }
+                        let ab = astrbot::state();
+                        if ab.account_id() == 0 {
+                            ab.set_account(self_id, "");
+                            ab.set_online(true);
+                        }
                     }
                     // 转发给 OneBot 服务端；没起服务时 state() 是 None，开销就一次读
                     if let Some(ob) = onebot::state() {
@@ -980,6 +1249,27 @@ impl OpenQq {
                             ob.remember_ref(mid, mt, id);
                         }
                         ob.publish(onebot::event::message(&onebot::event::Message {
+                            time: onebot::unix_now(),
+                            self_id,
+                            message_type: mt,
+                            sub_type: if mt == "group" { "normal" } else { "friend" },
+                            target_id: id,
+                            user_id: uid,
+                            nickname: &from,
+                            message_id: mid,
+                            self_sent: self_id != 0 && uid == self_id,
+                            raw: &raw,
+                            fallback_text: &text,
+                        }));
+                    }
+                    // 直连 AstrBot 也收一份同样的 OneBot 事件
+                    {
+                        let ab = astrbot::state();
+                        let mid = ab.intern_msg_id(&msg_id);
+                        if !msg_id.is_empty() {
+                            ab.remember_ref(mid, mt, id);
+                        }
+                        ab.publish(onebot::event::message(&onebot::event::Message {
                             time: onebot::unix_now(),
                             self_id,
                             message_type: mt,
@@ -1014,27 +1304,30 @@ impl OpenQq {
                         sess: Some((mt, id)),
                         born: std::time::Instant::now(),
                     });
-                    // 插件流水线：命令优先，可能产生回复 / 动作 / 后台任务
-                    let outs = self.host.on_message(
-                        &MsgCtx {
-                            mtype: mt,
-                            id,
-                            uid,
-                            name: from,
-                            self_id,
-                            mine: is_self,
-                            at_me,
-                            ats,
-                            images: images.clone(),
-                            card: card.clone(),
-                            msg_id,
-                        },
-                        &text,
-                    );
-                    self.dispatch_outs(mt, id, outs, "插件");
-                    // 别人说的话交给大模型，按人格提示词回一句；命令不接话
-                    if !is_self && plugins::parse_command(&text).is_none() {
-                        self.maybe_llm_reply(mt, id, &text, at_me, &images);
+                    // 插件流水线：命令优先，可能产生回复 / 动作 / 后台任务。
+                    // 外置 / 直连模式由 AstrBot 接管，RustQQ 不再自动回，避免双回。
+                    if !self.svc.cfg.mode.takeover() {
+                        let outs = self.host.on_message(
+                            &MsgCtx {
+                                mtype: mt,
+                                id,
+                                uid,
+                                name: from,
+                                self_id,
+                                mine: is_self,
+                                at_me,
+                                ats,
+                                images: images.clone(),
+                                card: card.clone(),
+                                msg_id,
+                            },
+                            &text,
+                        );
+                        self.dispatch_outs(mt, id, outs, "插件");
+                        // 别人说的话交给大模型，按人格提示词回一句；命令不接话
+                        if !is_self && plugins::parse_command(&text).is_none() {
+                            self.maybe_llm_reply(mt, id, &text, at_me, &images);
+                        }
                     }
                 }
                 UiEvent::Names { mtype, entries } => {
@@ -1087,6 +1380,20 @@ impl OpenQq {
                     }
                 }
             }
+        }
+        // AstrBot 首次启动可能要一两分钟；账号就绪后持续尝试，别只试一次。
+        if self.pending_direct && self.svc.cfg.mode == services::Mode::Direct {
+            self.try_direct();
+        }
+        // 内置运行时首次解压：完成后自动继续外置链路，不需要用户再点一次。
+        if self.pending_external
+            && self.svc.cfg.mode == services::Mode::External
+            && crate::runtime::done()
+        {
+            self.pending_external = false;
+            self.svc.note("内置运行时已就绪，继续启动外置链路");
+            self.apply_external();
+            let _ = save_settings(self);
         }
         // ---- 大模型回包 ----
         let mut llm_events = Vec::new();
@@ -1611,6 +1918,10 @@ impl App for OpenQq {
         if let Some(pos) = window_state::current_position() {
             self.window_pos = Some(pos);
         }
+        // 正常退出时把内置协议端一起收掉，别让它们继续挂着 QQ 接消息。
+        // Reused 的外部实例只会解除标记，不会被误杀；崩溃残留由启动时 kill_orphans 清。
+        self.stop_service_if_running(services::Kind::NapCat);
+        self.stop_service_if_running(services::Kind::SnowLuma);
         save_window_pos(self);
         true
     }
@@ -1712,10 +2023,24 @@ impl App for OpenQq {
                         Page::Settings => "设置",
                     };
                     ui.heading(title);
-                    if self.tx.is_up() {
-                        ui.badge("已连接").icon(IconName::Circle);
+                    let (link_text, link_on) = match self.svc.cfg.mode {
+                        services::Mode::External => {
+                            let on = self.svc.status(services::Kind::AstrBot).running();
+                            (if on { "托管中" } else { "未连接" }, on)
+                        }
+                        services::Mode::Direct => {
+                            let on = self.astrbot_connected;
+                            (if on { "直连中" } else { "未连接" }, on)
+                        }
+                        services::Mode::Native => {
+                            let on = self.qq_ready || self.tx.ws_up();
+                            (if on { "已连接" } else { "未连接" }, on)
+                        }
+                    };
+                    if link_on {
+                        ui.badge(link_text).icon(IconName::Circle);
                     } else {
-                        ui.badge("未连接");
+                        ui.badge(link_text);
                     }
                 });
                 ui.separator();
@@ -1983,6 +2308,17 @@ fn main() -> Result<(), cpui::Error> {
     logs::log("[启动] RustQQ 开始运行");
     if let Err(e) = load_settings(&mut app) {
         app.status = e;
+    }
+    // 上次异常退出可能留下内置协议端进程；先清掉，避免端口被“复用”后切不掉。
+    runtime::kill_orphans();
+    // 路径 / 参数自动检测；用户不需要在界面上填 exe 和 args。
+    // 内置的 NapCat / SnowLuma 首次要先解压，后台线程先跑起来，别卡住首屏。
+    runtime::prefetch();
+    app.autodetect_services();
+    // 上次选的是外置 / 直连：启动时自动把链路接起来；原生模式不动。
+    let saved_mode = app.svc.cfg.mode;
+    if saved_mode != services::Mode::Native {
+        app.apply_mode(saved_mode);
     }
     // 测试入口：设置 RUSTQQ_WS_URL 时启动即自动连接
     if let Some(url) = util::env_str("WS_URL") {

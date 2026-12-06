@@ -20,6 +20,20 @@ impl OpenQq {
         }
         let mut save_whitelist = false;
         let mut login_qzone = false;
+        let mut mode_choice: Option<crate::services::Mode> = None;
+        let mut endpoint_choice: Option<crate::services::Endpoint> = None;
+        let mut open_panel = false;
+        let mut redetect = false;
+        // 先在闭包外算好，避免和 settings_scroll 的可变借用打架
+        let current_mode = self.svc.cfg.mode;
+        let current_endpoint = self.svc.cfg.endpoint;
+        let mode_text = self.mode_line();
+        let logs = self.svc.tail(40);
+        let panel_url = match current_mode {
+            crate::services::Mode::External => self.svc.cfg.svc(current_endpoint.kind()).webui.clone(),
+            crate::services::Mode::Direct => self.svc.cfg.astrbot.webui.clone(),
+            crate::services::Mode::Native => String::new(),
+        };
         // 与人格 / 外观页同一套缓动滚动
         let (_, page_info) = self.settings_scroll.show_with(
             ui,
@@ -33,6 +47,90 @@ impl OpenQq {
                 height: None,
             },
             |ui| {
+            ui.heading("运行模式");
+            ui.text("只选一种。路径、参数和启动命令会自动检测，结果显示在下面的日志里。")
+                .text_sm()
+                .muted();
+            let theme = ui.theme();
+            let current = current_mode;
+            ui.grid_cols(3).w_fill().gap(10).children(|ui| {
+                for m in [
+                    crate::services::Mode::Native,
+                    crate::services::Mode::External,
+                    crate::services::Mode::Direct,
+                ] {
+                    let selected = current == m;
+                    let mut card = ui.card().w_fill().p(10).gap(4);
+                    if selected {
+                        card = card.border(1, theme.accent.alpha(0.85));
+                    }
+                    card.children(|ui| {
+                        ui.row().w_fill().children(|ui| {
+                            ui.text(m.name()).font_bold();
+                            ui.spacer();
+                            if selected {
+                                ui.badge("当前").icon(IconName::Circle);
+                            }
+                        });
+                        ui.text(m.desc()).text_sm().muted();
+                        // 外置模式只多一个协议端小切换：NapCat / SnowLuma，两个都随包内置。
+                        if m == crate::services::Mode::External && current == m {
+                            ui.row().gap(4).children(|ui| {
+                                for ep in [
+                                    crate::services::Endpoint::NapCat,
+                                    crate::services::Endpoint::SnowLuma,
+                                ] {
+                                    let active = current_endpoint == ep;
+                                    let r = if active {
+                                        ui.button(ep.name()).small().primary()
+                                    } else {
+                                        ui.button(ep.name()).small().ghost()
+                                    };
+                                    if r.clicked() && !active {
+                                        endpoint_choice = Some(ep);
+                                    }
+                                }
+                            });
+                        }
+                        if ui
+                            .button(if selected { "重新应用" } else { "用这个" })
+                            .small()
+                            .clicked()
+                        {
+                            mode_choice = Some(m);
+                        }
+                    });
+                }
+            });
+            ui.text(mode_text.as_str()).text_sm();
+
+            ui.row().w_fill().gap(8).children(|ui| {
+                ui.text("运行日志").font_bold();
+                ui.text("自动检测、启动、连接、报错都在这里")
+                    .text_sm()
+                    .muted();
+                ui.spacer();
+                if !panel_url.is_empty() && ui.button("打开面板").small().ghost().clicked() {
+                    open_panel = true;
+                }
+                if ui.button("重新检测").small().ghost().clicked() {
+                    redetect = true;
+                }
+            });
+            ui.card().w_fill().p(10).children(|ui| {
+                if logs.is_empty() {
+                    ui.text("还没有日志。选择模式后会自动检测并记录。")
+                        .text_sm()
+                        .muted();
+                } else {
+                    ui.scroll().w_fill().h(150.0).children(|ui| {
+                        for line in logs.iter().rev() {
+                            ui.text(line).text_sm().muted();
+                        }
+                    });
+                }
+            });
+            ui.separator();
             ui.heading("OneBot 连接");
             ui.column().w_fill().gap(8).children(|ui| {
                 ui.text("正向 WebSocket 地址").text_sm().muted();
@@ -86,7 +184,7 @@ impl OpenQq {
                 ui.text("固定接管 QQ 号（留空 = 不限制；多账号时只处理这个号）").text_sm().muted();
                 ui.text_input(&mut self.qq_account)
                     .w_fill()
-                    .placeholder("例如 10000001");
+                    .placeholder("例如 123456789");
             });
             ui.row().gap(8).children(|ui| {
                 if ui.button("挂接 QQ").primary().clicked() {
@@ -124,11 +222,11 @@ impl OpenQq {
                 ui.text("允许的 QQ 号（逗号分隔）").text_sm().muted();
                 ui.text_input(&mut self.test_uids_text)
                     .w_fill()
-                    .placeholder("例如 30000003");
+                    .placeholder("例如 111111111,222222222");
                 ui.text("允许的群号（逗号分隔）").text_sm().muted();
                 ui.text_input(&mut self.test_groups_text)
                     .w_fill()
-                    .placeholder("例如 20000002");
+                    .placeholder("例如 999999999");
             });
             ui.row().gap(8).children(|ui| {
                 if ui.button("保存白名单").clicked() {
@@ -185,6 +283,24 @@ impl OpenQq {
             },
         );
         self.scroll_thumb(ui, &page_info, 16.0, 4);
+        if let Some(m) = mode_choice {
+            self.apply_mode(m);
+        }
+        if let Some(ep) = endpoint_choice {
+            if ep != self.svc.cfg.endpoint {
+                self.svc.cfg.endpoint = ep;
+                self.svc.note(format!("外置协议端 → {}", ep.name()));
+                self.apply_mode(crate::services::Mode::External);
+            }
+        }
+        if open_panel {
+            // 面板地址由自动检测写好：NapCat 带 token，SnowLuma 是 WebUI 入口。
+            crate::util::open_url(&panel_url);
+        }
+        if redetect {
+            self.autodetect_services();
+            self.status = "已重新检测服务；结果见运行日志".into();
+        }
         if login_qzone {
             self.start_qzone_login();
         }

@@ -21,29 +21,29 @@
 
 RustQQ 是用 Rust 重写的 QQ 机器人桌面客户端，替代上游 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ) 的 WebUI：
 **原生单进程**——C++ 注入 QQ NT → 命名管道 → Rust 宿主（OneBot v11）→ CPU 光栅界面直接画在窗口里，
-不带浏览器、不带 Node 运行时（注入层脚本除外）。
+不带浏览器、本体不带 Node 运行时（外置模式的 NapCat / SnowLuma 使用随包附带的 Node）。
 
 ## 下载
 
 最新版在 [Releases](https://github.com/CAMUNVS/rustqq/releases)：
 
-> RustQQ 0.2.5 已发布在 [v0.2.5](https://github.com/CAMUNVS/rustqq/releases/tag/v0.2.5)。
+> RustQQ 0.2.6 已内置 NapCat / SnowLuma；安装包见 Releases 最新版。
 
 | 文件 | 适合 | 说明 |
 |---|---|---|
 | `RustQQ-Setup-x.y.z.exe` | 装完就用 | 图形向导，可自选安装位置（支持浏览文件夹）、可选开始菜单 / 桌面快捷方式；可在「应用和功能」里卸载 |
 | `RustQQ-x.y.z-win64-portable.zip` | 随身带 / 不想装 | 解压即用，配置写在 exe 旁边的 `settings.json` |
 
-安装版默认装到 `%LOCALAPPDATA%\Programs\RustQQ`，**刻意不装到 `Program Files`**：本程序把配置写在 exe 旁边，装到系统目录会因 UAC 文件虚拟化导致「保存设置失败」。安装器允许你自己改位置，但选到系统目录时会先给出提示。
+安装包默认装到 `%LOCALAPPDATA%\Programs\RustQQ`，**刻意不装到 `Program Files`**：本程序把配置写在 exe 旁边，装到系统目录会因 UAC 文件虚拟化导致「保存设置失败」。安装器允许你自己改位置，但选到系统目录时会先给出提示。
 
-> **注意**：安装包随带热附着所需的上游注入运行时（`native/bin` 与 `native/` 下的 session 脚本）；`third_party/` 源码目录不进包，AGPL 署名见 `NOTICE`。
+> **注意**：安装包随带热附着所需的上游注入运行时（`native/bin` 与 `native/` 下的 session 脚本），以及外置模式的 NapCat / SnowLuma 运行时（`runtime/`，首次选择时自动解压）；`third_party/` 源码目录不进包，AGPL 署名见 `NOTICE`。
 
 安装包没有做代码签名，首次运行时 Windows 可能弹 SmartScreen 提示（选「更多信息 → 仍要运行」）。
 
 自己出包：
 
 ```powershell
-powershell -File packaging\build-release.ps1 -Version 0.2.5
+powershell -File packaging\build-release.ps1 -Version 0.2.6
 ```
 
 ## 它是什么 / 不是什么
@@ -56,6 +56,8 @@ powershell -File packaging\build-release.ps1 -Version 0.2.5
 ## 特性
 
 - 八页界面：消息 / 事件流 / 插件 / 人格 / 外观 / 连接 / 工作台 / 设置
+- **内置协议端（0.2.6）**：NapCat 4.18.41 与 SnowLuma 2.4.2 随安装包分发；设置页只选「原生 / 外置 / 直连」，外置再点 NapCat 或 SnowLuma 切换。exe、参数、工作目录、WebUI 端口、OneBot 反向 WS 全部由 RustQQ 自动生成，不需要装 Node，也不需要在 AstrBot 里手填地址
+- **AstrBot 反向 WS**：外置模式自动把协议端接到 `ws://127.0.0.1:6199/ws`，AstrBot 只负责回复；切换协议端会先停另一个，避免同一个 QQ 双回
 - 工作台（0.2.4.1 测试版，0.2.4.3 收口，0.2.5 布局对齐）：本地信息台、日志 / 进程监控、全局启动器（`Ctrl+K` / `Ctrl+Alt+Space`）、字幕 / 波形编辑器（SRT 读写、WAV / MP3 波形、MCI 播放）
 - QQ 热附着（0.2.4.3）：QQ 已登录运行时也能接管；RustQQ 重启后常驻 hook 自动重连，不再要求退出 QQ 重来
 - OneBot v11 服务端（R2）：HTTP / 正向 WS 共用 `127.0.0.1:6700`，30 个 action，事件、图片、引用、@、群管、表情回应已接通
@@ -86,8 +88,25 @@ cmd /c "`"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7
 
 ## 连接方式
 
-1. **OneBot v11 服务端（R2）**：启动后监听 `127.0.0.1:6700`，HTTP 与正向 WebSocket 共用端口；外部 bot 直接连这个地址。
-2. **QQ 桥接（0.2.4.3 热附着）**：设置页填 QQ 安装目录后点「挂接 QQ」。QQ 已登录时会尝试直接接管；没有常驻 hook 时按设置重启一次 QQ 并安装 hook。RustQQ 重启只重建命名管道，hook 会自动重连。
+设置页「运行模式」只留三张卡片：
+
+1. **原生**：RustQQ 自己注入 QQ、自己处理曲线，不依赖外部协议端。
+2. **外置**：RustQQ 只做安装器 / 启动器 / 看护，QQ 消息走内置协议端，再以 OneBot v11 反向 WS 交给 AstrBot。
+   - 卡片内可切 **NapCat** / **SnowLuma**；同一时间只跑一个。
+   - NapCat WebUI：`http://127.0.0.1:6099/webui?token=rustqq-local`
+   - SnowLuma WebUI：`http://127.0.0.1:5099`，初始账号 `admin`，初始密码 `rustqq-2026`（首次启动日志也会写，登录后请改）
+   - AstrBot 默认接 `ws://127.0.0.1:6199/ws`；RustQQ 负责把协议端 OneBot 配置指过去。
+3. **直连**：RustQQ 直接把 QQ 桥接暴露给 AstrBot，不需要额外协议端。
+
+协议端和 AstrBot 首次启动都需要先登录 QQ / 配好 AstrBot；RustQQ 会自动拉起 QQ，但不会替你输密码或扫码。
+
+### 协议端、备份与 AstrBot
+
+- **SnowLuma**：使用 [TomyJan/SnowLuma](https://github.com/TomyJan/SnowLuma) 备份仓库的 `v2.4.2` Windows x64 包。
+- **NapCat**：用户提供的备份仓库是 [VanillaNahida/NapCatQQ](https://github.com/VanillaNahida/NapCatQQ)，但它目前没有附带 Release 构建产物；官方 `NapNeko/NapCatQQ` 的 Release 也已下架。本项目实际内置社区仍在维护的 [Applepinea/NapCatQQ](https://github.com/Applepinea/NapCatQQ) `v4.18.41` Windows Node 包，内含 `node.exe`、`index.js` 和 QQNT 原生模块。
+- **AstrBot**：[AstrBotDevs/AstrBot](https://github.com/AstrBotDevs/AstrBot)。外置模式把协议端当 OneBot 客户端，反向连到 AstrBot 的 `ws://127.0.0.1:6199/ws`；直连模式则让 AstrBot 直接连 RustQQ 的 OneBot 服务端。
+
+版本、来源、SHA-256 和许可说明见 [`packaging/runtime/RUNTIME-NOTICE.md`](packaging/runtime/RUNTIME-NOTICE.md)。下载脚本：`packaging/runtime/fetch-runtimes.ps1`（先走 `ghproxy.net`，失败再直连 GitHub）。
 
 ## 配置（settings.json）
 
@@ -123,6 +142,10 @@ node tools\mock-llm.cjs       # OpenAI 兼容 mock，http://127.0.0.1:18081/v1
 ## FAQ
 
 - **exe 没图标？** 构建没走 VsDevCmd，`rc.exe` 不可用。见上文构建命令。
+- **安装包为什么一百多 MB？** 里面带了 NapCat / SnowLuma 两个未修改的 Node 运行时压缩包；首次选择外置时解压到 `%LOCALAPPDATA%\RustQQ\runtime`，之后不会重复解压。
+- **外置模式第一次点没反应？** 首次解压 160 MB 需要几秒，日志会写「内置运行时还在准备」，完成后自动继续，不用再点一次。
+- **SnowLuma 一直 awaiting login？** 它挂的是已登录的 QQ 进程。先把 QQ 登录好，再切到 SnowLuma；RustQQ 会自动拉起 QQ，但账号密码 / 扫码要你自己完成。
+- **怎么清理解压缓存？** 退出 RustQQ 后删 `%LOCALAPPDATA%\RustQQ\runtime`，下次启动会重新解压；`%LOCALAPPDATA%\RustQQ\services` 是自动生成的协议端配置，也可一起删。
 - **窗口每次位置不一样？** 0.2.4.3 起首次启动居中，之后记住上次关闭位置（`settings.json` 的 `window_x` / `window_y`）。换显示器布局后若落在屏幕外，删掉这两个字段再启动即可重新居中。
 - **时间差 8 小时？** 界面按北京时间显示。
 - **为什么没有 Linux 版？** 注入层与帧节奏锁定都只针对 Win32。
@@ -153,3 +176,5 @@ AGPL-3.0-or-later（见 LICENSE）。第三方代码与修改声明见 [NOTICE](
 
 - [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ)：QQ NT 注入层（AGPL-3.0-or-later）
 - [cpui](https://crates.io/crates/cpui) / cpui-render：CPU 光栅 UI 框架（Apache-2.0，本地补丁见 NOTICE）
+- [Applepinea/NapCatQQ](https://github.com/Applepinea/NapCatQQ)：内置 NapCat 4.18.41 Windows Node 包（第三方，许可见包内 LICENSE）
+- [TomyJan/SnowLuma](https://github.com/TomyJan/SnowLuma)：内置 SnowLuma 2.4.2 Windows x64 包（第三方，许可见包内 LICENSE / EULA）

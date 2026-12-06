@@ -87,7 +87,8 @@ impl Transport {
         self.with(|i| i.ws.is_some())
     }
 
-    /// 任一通道在跑（状态栏的「已连接」只看这个）。
+    /// 任一通道在跑（仅供测试断言）。
+    #[cfg(test)]
     pub fn is_up(&self) -> bool {
         self.with(|i| i.bridge.is_some() || i.ws.is_some())
     }

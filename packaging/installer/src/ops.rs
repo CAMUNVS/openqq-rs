@@ -24,6 +24,7 @@ pub const BUNDLED: &[&str] = &[
     "README.md",
     "settings.example.json",
     "快速开始.txt",
+    "RUNTIME-NOTICE.md",
     "uninstall.exe",
     "bridge-token.txt",
     "bridge.json",
@@ -32,6 +33,8 @@ pub const BUNDLED: &[&str] = &[
 
 /// QQ 注入层目录
 pub const NATIVE_DIR: &str = "native";
+/// 内置 NapCat / SnowLuma 发行包目录
+pub const RUNTIME_DIR: &str = "runtime";
 /// README 图标等随包资源目录
 pub const ASSETS_DIR: &str = "assets";
 
@@ -221,12 +224,25 @@ pub fn uninstall(
         let _ = std::fs::remove_file(dir.join(name));
     }
     let _ = std::fs::remove_dir_all(dir.join(NATIVE_DIR));
+    let _ = std::fs::remove_dir_all(dir.join(RUNTIME_DIR));
     let _ = std::fs::remove_dir_all(dir.join(ASSETS_DIR));
 
     progress(0.7, "清理配置文件…");
     if !keep_config {
         for name in CONFIG_FILES {
             let _ = std::fs::remove_file(dir.join(name));
+        }
+        // 内置运行时解压缓存（约 400 MB）和自动生成的协议端配置在 LocalAppData，
+        // 不在安装目录里；用户选择「不保留配置」时一起清掉。
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let cache = std::path::PathBuf::from(local).join("RustQQ");
+            let dir_abs = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+            let cache_abs = cache.canonicalize().unwrap_or_else(|_| cache.clone());
+            // 安装目录恰好落在缓存根下时不要动缓存根，避免卸载删到自己的安装目录。
+            if !dir_abs.starts_with(&cache_abs) {
+                let _ = std::fs::remove_dir_all(cache.join("runtime"));
+                let _ = std::fs::remove_dir_all(cache.join("services"));
+            }
         }
     }
 

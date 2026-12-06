@@ -114,6 +114,26 @@ fn main() {
             }
             println!("cargo:rerun-if-changed={}", upstream.display());
         }
+        // 内置协议端运行时：随包携带 NapCat / SnowLuma 的压缩包，运行期解压到
+        // LocalAppData；开发构建也拷到 target/<profile>/runtime，exe 旁直接可用。
+        let rt_src = Path::new("packaging").join("runtime");
+        let rt_dst = profile_dir.join("runtime");
+        let _ = std::fs::remove_dir_all(&rt_dst);
+        let _ = std::fs::create_dir_all(&rt_dst);
+        for name in ["napcat-v4.18.41.zip", "snowluma-v2.4.2.zip", "RUNTIME-NOTICE.md"] {
+            let p = rt_src.join(name);
+            if p.is_file() {
+                let _ = std::fs::copy(&p, rt_dst.join(name));
+            } else if name.ends_with(".zip") {
+                println!(
+                    "cargo:warning=缺少 packaging/runtime/{name}；外置模式内置协议端不可用。\
+                     先运行 packaging/runtime/fetch-runtimes.ps1"
+                );
+            }
+        }
+        if rt_src.exists() {
+            println!("cargo:rerun-if-changed={}", rt_src.display());
+        }
     } else {
         println!("cargo:warning=找不到产物目录，native/ 未拷贝");
     }

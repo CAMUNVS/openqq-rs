@@ -190,6 +190,27 @@ impl State {
         self.login().0
     }
 
+    /// 当前账号昵称（未探测到就是空串）。
+    pub fn nickname(&self) -> String {
+        self.login().1
+    }
+
+    /// QQ 会话是否在线。
+    pub fn online(&self) -> bool {
+        self.online.load(Ordering::Relaxed)
+    }
+
+    /// OneBot `get_status` 的 data 段。
+    pub fn status_data(&self) -> Value {
+        json!({
+            "online": self.online(),
+            "good": self.online(),
+            "app_initialized": true,
+            "app_enabled": true,
+            "uptime_ms": self.started.elapsed().as_millis() as u64,
+        })
+    }
+
     /// 往所有 WS 连接推一条 OneBot 事件；没有连接时静默丢弃。
     ///
     /// 幂等：同一条 QQ 消息 / notice 可能先由桥接线程直推、再由 UI 线程补推，
@@ -468,6 +489,19 @@ pub fn start_from_env() -> Option<Arc<State>> {
         });
     });
     Some(ret)
+}
+
+/// 直连模式用：把一个共享 `Transport` 挂到独立 `State` 上，并起独立的
+/// outbox 泵。和 HTTP 服务端的 `start_from_env` 用同一套动作语义，
+/// 但两者状态互不覆盖，原生模式 / 直连模式可以各自启停。
+pub(crate) fn attach_transport_with_pump(st: Arc<State>, tx: crate::transport::Transport) {
+    let (ob_tx, ob_rx) = std::sync::mpsc::channel();
+    st.attach_outbox(ob_tx);
+    st.attach_transport(tx);
+    let pump_state = st.clone();
+    let _ = std::thread::Builder::new()
+        .name("astrbot-outbox".into())
+        .spawn(move || pump_outbox(pump_state, ob_rx));
 }
 
 /// 出站泵：阻塞读宿主发来的请求，交给共享 `Transport`。它跑在自己的线程上，

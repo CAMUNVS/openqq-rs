@@ -311,6 +311,34 @@ impl OpenQq {
         self.wb.proc_sel = sel;
     }
 
+
+    pub(crate) fn connect_astrbot(&mut self, waker: Waker) {
+        crate::astrbot::attach_transport(self.tx.clone());
+        let (rx, tx) = crate::astrbot::start(
+            self.svc.cfg.astrbot_url.clone(),
+            self.svc.cfg.astrbot_token.clone(),
+            waker,
+        );
+        self.astrbot_rx = Some(rx);
+        self.astrbot_tx = Some(tx);
+        self.astrbot_connected = false;
+        self.astrbot_status = format!("正在连接 {}", self.svc.cfg.astrbot_url);
+    }
+
+    pub(crate) fn disconnect_astrbot(&mut self) {
+        if self.astrbot_tx.is_none() {
+            self.astrbot_connected = false;
+            return;
+        }
+        if let Some(tx) = &self.astrbot_tx {
+            let _ = tx.send(crate::astrbot::Cmd::Disconnect);
+        }
+        self.astrbot_tx = None;
+        self.astrbot_rx = None;
+        self.astrbot_connected = false;
+        self.astrbot_status = "AstrBot 已断开".into();
+    }
+
     // ---------------------------------------------------------------- 启动器页
     fn wb_launcher(&mut self, ui: &mut Ui<'_>) {
         self.ensure_apps(ui);

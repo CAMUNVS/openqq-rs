@@ -4,7 +4,7 @@
   用法：powershell -File packaging\build-release.ps1 [-Version 0.2.0] [-SkipBuild]
 #>
 param(
-    [string]$Version = "0.2.0",
+    [string]$Version = "0.2.6",
     [switch]$SkipBuild
 )
 
@@ -86,6 +86,13 @@ if (Test-Path "target\release\native") {
 } else {
     Write-Warning "target\release\native 不存在，本次包不带注入器资源"
 }
+# 内置协议端：两个 zip 随包走，运行期解压到 LocalAppData；没有就明确失败，别出个缺功能的包。
+if (-not (Test-Path "target\release\runtime\napcat-v4.18.41.zip") -or
+    -not (Test-Path "target\release\runtime\snowluma-v2.4.2.zip")) {
+    throw "缺少内置协议端发行包。先运行 packaging\runtime\fetch-runtimes.ps1 再出包。"
+}
+Copy-Item "target\release\runtime" $pkg -Recurse
+Copy-Item "packaging\runtime\RUNTIME-NOTICE.md" $pkg
 Copy-Item "settings.example.json", "README.md", "LICENSE", "NOTICE" $pkg
 Copy-Item "packaging\快速开始.txt" $pkg
 # README 顶部的品牌图标：保留仓库里的原图标，随包一起带上。
