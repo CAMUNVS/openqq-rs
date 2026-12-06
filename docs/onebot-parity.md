@@ -52,7 +52,7 @@ P0 = R2 必须过契约测试；P1 = R2 收尾；P2 = R3 之后。
 | `get_friend_msg_history` | P2 | ❌ | 无 |
 | `get_group_msg_history` | P2 | ❌ | 无 |
 | `can_send_image` | P1 | ✅ | 能力探测直接回 `yes:true` |
-| `can_send_record` | P1 | ✅ | 同上 |
+| `can_send_record` | P1 | ✅ | 如实回 `yes:false`（语音段还没接媒体描述符） |
 | `get_image` | P1 | 🟢 | 按 `file` / `file_id` 查 native 媒体缓存；真机按本地路径成功 |
 | `get_record` | P2 | ❌ | 无 |
 | `upload_group_file` | P1 | ❌ | native 无群文件接口 |

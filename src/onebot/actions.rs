@@ -112,9 +112,9 @@ pub async fn dispatch(st: &State, action: &str, params: &Value) -> Value {
                 None => fail(1400, "get_image 需要 file 或 file_id"),
             }
         }
-        // 这两个是能力探测：QQ 桥接本身支持图片 / 语音段，回 yes 让客户端继续。
+        // 图片桥接已能自己探描述符；语音段还需要单独的媒体描述，先如实回 no。
         "can_send_image" => ok(json!({ "yes": true })),
-        "can_send_record" => ok(json!({ "yes": true })),
+        "can_send_record" => ok(json!({ "yes": false })),
         "set_input_status" => match (want_id(params, "user_id"), params.get("event_type").and_then(loose_i64)) {
             (Ok(uid), Some(t)) if (0..=0x7fffffff).contains(&t) => {
                 call(st, "set_input_status", json!({ "user_id": uid, "event_type": t })).await
