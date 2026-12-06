@@ -23,12 +23,16 @@ RustQQ 是用 Rust 重写的 QQ 机器人桌面客户端，替代上游 [feijx3/
 
 最新版在 [Releases](https://github.com/CAMUNVS/rustqq/releases)：
 
+> 当前 `v0.2.4.3` Release 仍是改名前的 `OpenQQ-rs-*` 测试资产；下表是 RustQQ 改名包的命名，本地已生成，尚未上传新 Release。
+
 | 文件 | 适合 | 说明 |
 |---|---|---|
 | `RustQQ-Setup-x.y.z.exe` | 装完就用 | 图形向导，可自选安装位置（支持浏览文件夹）、可选开始菜单 / 桌面快捷方式；可在「应用和功能」里卸载 |
 | `RustQQ-x.y.z-win64-portable.zip` | 随身带 / 不想装 | 解压即用，配置写在 exe 旁边的 `settings.json` |
 
 安装版默认装到 `%LOCALAPPDATA%\Programs\RustQQ`，**刻意不装到 `Program Files`**：本程序把配置写在 exe 旁边，装到系统目录会因 UAC 文件虚拟化导致「保存设置失败」。安装器允许你自己改位置，但选到系统目录时会先给出提示。
+
+> **注意**：当前 RustQQ 0.2.4.3 包是 0.4-alpha 形态，`native/bin` 为空，只带 `native/hook/hook.js`；可以启动 UI，但不能直接挂接 QQ。R2 的完整挂接仍依赖 `third_party/openqq-native` 旧快照和 `run-home/native`。
 
 安装包没有做代码签名，首次运行时 Windows 可能弹 SmartScreen 提示（选「更多信息 → 仍要运行」）。
 
