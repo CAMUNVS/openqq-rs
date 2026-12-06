@@ -1,4 +1,8 @@
-# RustQQ
+<p align="center">
+  <img src="assets/icon.svg" width="96" height="96" alt="RustQQ" />
+</p>
+
+<h1 align="center">RustQQ</h1>
 
 > **非官方重写（unofficial rewrite）**
 >
@@ -23,7 +27,7 @@ RustQQ 是用 Rust 重写的 QQ 机器人桌面客户端，替代上游 [feijx3/
 
 最新版在 [Releases](https://github.com/CAMUNVS/rustqq/releases)：
 
-> 当前 `v0.2.4.3` Release 仍是改名前的 `OpenQQ-rs-*` 测试资产；下表是 RustQQ 改名包的命名，本地已生成，尚未上传新 Release。
+> 仓库主线已切到 `main` 的 RustQQ；GitHub 上旧的 `v0.2.4.3` Release 仍是改名前的 `OpenQQ-rs-*` 测试资产。下表是 RustQQ 主线包的命名，当前构建在本地 `dist/`，尚未上传新 Release。
 
 | 文件 | 适合 | 说明 |
 |---|---|---|
@@ -59,6 +63,7 @@ powershell -File packaging\build-release.ps1 -Version 0.2.4.3
 - 60Hz 帧节奏锁定：动效按真实时间推进，帧步距稳定 17~18ms（`sw-after.txt`）
 - 人格 + 大模型：人格提示词直接作 system prompt，OpenAI 兼容接口（DeepSeek 等）
 - 插件流水线（0.2.4.3 收敛）：内置插件只保留 **关键词回复**、**名片点赞**、**空间说说**（可定时，走扫码登录拿到的空间登录态）；其余插件代码保留但暂不注册，等单独修稳后再放回
+- 本地 Agent 底座（0.2.4）：记忆、待推事件、抓取去重都存在 `data/agent.db`（SQLite / WAL）；`on_heartbeat` 让输入源在没连 QQ 时也能照常抓，连上后再推
 - 空间说说要登录态：设置页「QQ 空间登录态 → 扫码登录空间」会拉起独立小窗口，用手机 QQ 扫码后自动保存 cookie（含 HttpOnly 的 `p_skey`）到 `data/qzone_cookie.json`
 - 空间操作：`/发动态` 之外还有 `/删动态`、`/说说评论`、`/说说转发`，不带 tid 就作用于最新一条
 - 测试发送白名单：设置页可限定只往指定 QQ / 群发消息，测试期防止误发到别人

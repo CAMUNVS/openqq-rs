@@ -65,7 +65,7 @@ wss.on('connection', (ws) => {
     try { req = JSON.parse(s); } catch { return; }
     if (req.action === 'get_group_list') {
       ws.send(JSON.stringify({ status: 'ok', retcode: 0, echo: req.echo ?? null, data: [
-        { group_id: 20002, group_name: 'OpenQQ 测试群' },
+        { group_id: 20002, group_name: 'RustQQ 测试群' },
       ] }));
       return;
     }

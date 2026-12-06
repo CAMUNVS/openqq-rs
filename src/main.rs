@@ -688,7 +688,7 @@ pub(crate) struct OpenQq {    page: Page,
     qq_root: String,
     /// 固定接管的 QQ 号；空 = 不限制（旧行为）。多账号同时在线时只处理这个号。
     qq_account: String,
-    /// OpenQQ 启动时自动尝试接管（留给热附着就绪后启用）
+    /// RustQQ 启动时自动尝试接管（留给热附着就绪后启用）
     qq_auto_attach: bool,
     /// 已提示过“当前消息不属于固定账号”，避免每条消息刷状态
     qq_account_mismatch: bool,

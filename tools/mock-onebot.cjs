@@ -14,7 +14,7 @@ console.log('[mock] OneBot v11 mock listening on ws://127.0.0.1:18080');
 
 const script = [
   { post_type: 'message', message_type: 'private', time: 0, user_id: 10001,
-    sender: { nickname: '小明' }, raw_message: 'OpenQQ 启动了吗？' },
+    sender: { nickname: '小明' }, raw_message: 'RustQQ 启动了吗？' },
   { post_type: 'message', message_type: 'group', time: 0, group_id: 20002, user_id: 10001,
     sender: { nickname: '小明' }, raw_message: '大家好，这是来自 mock 服务端的群消息' },
   { post_type: 'notice', notice_type: 'group_increase', time: 0, group_id: 20002, user_id: 30003 },
@@ -47,7 +47,7 @@ wss.on('connection', (ws) => {
     // 名单查询：群名 / 好友昵称
     if (req.action === 'get_group_list') {
       ws.send(JSON.stringify({ status: 'ok', retcode: 0, echo: req.echo ?? null, data: [
-        { group_id: 20002, group_name: 'OpenQQ 测试群' },
+        { group_id: 20002, group_name: 'RustQQ 测试群' },
         { group_id: 20003, group_name: '摸鱼闲聊群' },
       ] }));
       return;

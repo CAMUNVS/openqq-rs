@@ -962,7 +962,7 @@ fn live_agent_pid(path: &std::path::Path) -> Option<u32> {
 /// 热附着主循环：固定管道 + 常驻 hook。
 ///
 /// 首次没有 agent.json 时走一次上游 launcher（可选先重启 QQ）；
-/// 之后 OpenQQ 重启只重建同一个命名管道，hook 自己每秒重连，不再碰 QQ 进程。
+/// 之后 RustQQ 重启只重建同一个命名管道，hook 自己每秒重连，不再碰 QQ 进程。
 #[cfg(windows)]
 async fn run_hot(
     qq_root: String,
@@ -1092,7 +1092,7 @@ async fn run_hot(
         launched = true;
     } else {
         note.send(UiEvent::Status(format!(
-            "检测到常驻 hook（pid {}），等待 OpenQQ 重连…",
+            "检测到常驻 hook（pid {}），等待 RustQQ 重连…",
             agent_pid.unwrap_or(0)
         )));
     }
@@ -1110,7 +1110,7 @@ async fn run_hot(
         let server = match server {
             Some(s) => s,
             None => {
-                note.send(UiEvent::Status("创建命名管道失败（可能另一个 OpenQQ 实例在运行）".into()));
+                note.send(UiEvent::Status("创建命名管道失败（可能另一个 RustQQ 实例在运行）".into()));
                 break;
             }
         };

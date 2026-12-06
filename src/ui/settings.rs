@@ -80,7 +80,7 @@ impl OpenQq {
                     }
                 });
             });
-            ui.text("QQ 已在运行时也能接管：首次会自动重启 QQ 安装常驻 hook，之后 OpenQQ 重启会自动重连。").text_sm().muted();
+            ui.text("QQ 已在运行时也能接管：首次会自动重启 QQ 安装常驻 hook，之后 RustQQ 重启会自动重连。").text_sm().muted();
             ui.checkbox(&mut self.qq_auto_attach, "首次接管时自动重启 QQ（安装驻留 hook）");
             ui.column().w_fill().gap(8).children(|ui| {
                 ui.text("固定接管 QQ 号（留空 = 不限制；多账号时只处理这个号）").text_sm().muted();

@@ -5,6 +5,7 @@
 产品名从 **OpenQQ-rs** 改为 **RustQQ**，同时把 0.2.4.3 的 QQ 热附着与工作台收口合入同一条线。
 
 ### 品牌与包
+- `main` 主线合并 RustQQ 改名线与 0.2.4.3 热附着/工作台，主线不再保留 `OpenQQ-rs` 产品分支
 - Cargo 包 / 可执行文件：`openqq-rs` / `openqq-rs.exe` → `rustqq` / `rustqq.exe`
 - 安装器与卸载器：`rustqq-setup` / `rustqq-uninstaller`；产物改为 `RustQQ-Setup-*.exe` 与 `RustQQ-*-win64-portable.zip`
 - 默认安装目录、控制面板卸载项、快捷方式、窗口标题、托盘与安装器文案统一为 RustQQ
@@ -30,6 +31,22 @@
 - 0.2.4.3 仍随包附带上游预编译注入运行时（`native/` 下的 launcher / bootstrap / 已修改的 `session.cjs`）作为过渡；`third_party/` 源码目录不进安装包
 - `NOTICE` 与 `UPSTREAM.md` 登记 `session.cjs` 的热附着修改
 - 这只完成品牌层改名；真正去掉 OpenQQ 依赖仍要看 0.4 的自有 launcher / bootstrap，不在本次改名范围
+
+## 0.2.4.2 — 2026-12-05（测试版）
+
+这一版收口插件权限和内置插件范围：去掉管理员机制，内置插件只保留关键词回复、名片点赞、空间说说。
+
+### 插件权限
+- 删除 `Cmd.admin_only`、`MsgCtx.is_admin`、`OpenQq.admins/admins_text`
+- 设置页删除「插件权限 / 管理员 QQ 列表」，`settings.json` 不再读写 `admins`
+- 帮助菜单的管理员提示、插件设置里的「仅管理员」标签、声明式插件的 `admin_only` 解析、名片点赞的批量点赞管理员检查全部移除
+- 旧 `settings.json` 里的 `admins` 会被忽略，下次保存自动消失；旧声明式插件 JSON 带 `admin_only` 仍可导入，字段被忽略
+- 群管动作仍受 QQ 自身权限约束
+
+### 内置插件收敛
+- `PluginHost::bare()` 只注册 `关键词回复`、`名片点赞`、`空间说说`
+- 欢迎语、统计、帮助、今日人品、签到、表情包、词云、随机图、翻译天气、群管、点歌、B 站订阅、AI 生图、长期记忆、RSS 的模块代码保留，但不再注册，后续逐个修稳再放回
+- `/help` 随帮助插件一起暂时下线；插件页仍是三张卡加「添加插件」入口，声明式插件导入未动
 
 ## 0.4.0-alpha — 未发布（`native-clean` 分支）
 
@@ -62,7 +79,6 @@
 - `qqbridge-hook.dll` 不链 `node.lib`、不用 `node_api.h`：`napi_*` 按符号名从宿主动态解析，构建机不需要 Node 头文件
 - 新增 `native/range`：Electron 33 靶场，验「env 捕获 → 加载 hook.js → JS 回调 C++ → hello/session_ready/action_result 回环」
 - 注入器 `launcher/` 未实现，Rust 侧「挂接 QQ」仍会提示缺 native
-
 ## 0.2.4.1 — 2026-12-04（测试版）
 
 工作台四件套的可试用版本：信息台、日志 / 进程监控、全局启动器、字幕 / 波形编辑器。界面按 1171×804 窗口重新对了一遍边距和对齐，先交给测试者跑，问题继续在 0.2.x 修，稳定后再进 0.3。
