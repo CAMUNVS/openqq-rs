@@ -1,7 +1,7 @@
 # RustQQ R2 交接
 
 > 交接时间：2026-12-06  
-> 代码基线：`upstream-parity` @ `77d554b`（含 RustQQ 改名）  
+> 代码基线：`upstream-parity` @ `95b67f8`（0.2.4.3 合并 + RustQQ 改名）  
 > 当前状态：R2 收尾完成；除“版本合并”和 native 快照物理上没有的接口外，无已知待做项  
 > 适用对象：下一位接手维护、发版或继续补 native 的人
 
@@ -14,7 +14,7 @@
 - UI 收尾完成：连接页显示 OneBot 服务状态，日志页支持关键词过滤和条数统计。
 - `cargo test`：**174 passed**。
 - 当前实例：Windows 计划任务 `OpenQQRSParity` 保活，app PID `42940`（交接时），6700 在线，登录号 `test_user / 10000001`。
-- 未做：0.2.4.3 版本合并（按当前决定排除）、native 无接口的 action、语音发送、第二个号入站复验、7×24 挂机/100 条连续收发压测。
+- 未做：native 无接口的 action、语音发送、第二个号入站复验、7×24 挂机/100 条连续收发压测。
 
 ## 1. 仓库、分支与运行位置
 
@@ -234,8 +234,8 @@ Get-ScheduledTask -TaskName 'OpenQQRSParity' | Select-Object State
 
 ### 6.3 发版状态
 
-- R2 改动只在 `upstream-parity` 分支，**没有合回 0.2.4.3 发布线**；已安装的 0.2.4.3 不含这些改动。
-- 按当前决定“除了合并新版本”，版本合并未做。下一版如果要发，先做合并、重打包、干净机 smoke test，再更新 CHANGELOG。
+- R2 改动已合入 `0.2.4.3` 的 RustQQ 线（合并提交 `95b67f8`）；新包已按 `RustQQ-0.2.4.3-*` 重新出包。
+- 下一版如果要发，先重打包、干净机 smoke test，再更新 CHANGELOG 和 GitHub Release 资产。
 - `run-home/` 和日志含 QQ 号、消息内容、本地路径；不要提交、不要外发。
 
 ### 6.4 常见坑
@@ -249,12 +249,12 @@ Get-ScheduledTask -TaskName 'OpenQQRSParity' | Select-Object State
 | 图片 1400 且提示下载失败 | 检查 HTTP 是否可达、base64 是否合法、文件是否超过 32 MiB |
 | 收不到撤回 notice | 先看 `run-home\logs\bridge-*.jsonl` 有没有原始帧，再查去重窗口 |
 | 昵称一直空 | `probe_nickname` 登录后异步查群成员；等几秒再调 `get_login_info`，仍空就看日志 |
-| app 消失但 stderr 为空 | 看 `run-home\openqq-exit.log`；多数是父进程被回收，不一定是 panic |
+| app 消失但 stderr 为空 | 看 `run-home\rustqq-exit.log`；多数是父进程被回收，不一定是 panic |
 | UI 自动化点击报 STALE | 窗口 index 跨轮失效；重新 `getState()` 再点，不要复用旧 index |
 
 ## 7. 接手后的建议顺序
 
-1. **先确认要不要发版**：要发就做 0.2.4.3 → 下一版的合并、重打包、干净机验证；不发就继续留在 `upstream-parity`。
+1. **确认发版方式**：`RustQQ-0.2.4.3-*` 已出包，下一步是上传独立 prerelease，还是只保留本地测试包。
 2. **确认 native 边界是否解锁**：不解锁就别碰 `third_party`，缺的 action 保持 1404。
 3. **补语音发送**：给 record 段加 `openqq_media`（`kind=record` + duration），再把 `can_send_record` 改成 true。
 4. **补合并转发真机验证**：用测试号造一条合并转发，确认 `get_forward_msg` 的 `openqq_ref` 能回查。
@@ -278,17 +278,17 @@ Get-ScheduledTask -TaskName 'OpenQQRSParity' | Select-Object State
 | `run-home/keep-alive.cmd` | 计划任务保活脚本 |
 | `run-home/logs/bridge-*.jsonl` | 桥接原始帧录制 |
 | `run-home/logs/ws-final2.jsonl` | 本轮 WS 事件验收记录 |
-| `run-home/openqq-exit.log` | 退出原因 / panic 记录 |
+| `run-home/rustqq-exit.log` | 退出原因 / panic 记录 |
 
 ## 9. 交接勾选
 
-- [x] `upstream-parity` 可构建，`cargo test` 174 passed
+- [x] `upstream-parity` 可构建，`cargo test` 176 passed
 - [x] OneBot HTTP / WS 6700 在线，`get_login_info` 正常
 - [x] 30 个 action 已接，未知 action 返回 1404
 - [x] 图片 / 引用 / @ / `message_sent` / `notice.group_recall` 真机通过
 - [x] UI 连接页、日志过滤完成
 - [x] parity 表与总交接文档已更新
-- [ ] 0.2.4.3 版本合并（按当前决定未做）
+- [x] 0.2.4.3 版本合并（提交 `95b67f8`）
 - [ ] native 缺口的 14 个 action（需先解锁 third_party 边界）
 - [ ] 语音发送（record 媒体描述符）
 - [ ] 第二个号入站复验（用户明确不用第二个号）
