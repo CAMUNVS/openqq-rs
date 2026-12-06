@@ -82,12 +82,24 @@ pub fn native_paths() -> Result<(String, String, String), String> {
                 payload.display().to_string(),
             ));
         }
+        // 兼容 0.4 之前的注入器快照（本机已安装版本仍是这套资产）：
+        // 真机联调时先用它跑通，0.4 native 构建好后这段可以删。
+        let legacy_launch = dir.join("bin").join("openqq-launch.exe");
+        let legacy_bootstrap = dir.join("bin").join("openqq-bootstrap.dll");
+        let legacy_payload = dir.join("session.cjs");
+        if legacy_launch.is_file() && legacy_bootstrap.is_file() && legacy_payload.is_file() {
+            return Ok((
+                legacy_launch.display().to_string(),
+                legacy_bootstrap.display().to_string(),
+                legacy_payload.display().to_string(),
+            ));
+        }
         tried.push(dir.display().to_string());
     }
     Err(format!(
-        "还没构建 native（需要 bin/qqbridge-launch.exe、bin/qqbridge-hook.dll、hook/hook.js）。\
-         找过：{}。先在 native/ 里按 HANDOVER-0.4.md §3 构建，或用 OPENQQ_NATIVE_DIR 指到已构建的目录。\
-         0.4 的 native 重写还没完成，暂时只能走 OneBot 通道。",
+        "找不到注入器资源（新布局 bin/qqbridge-launch.exe、bin/qqbridge-hook.dll、hook/hook.js；\
+         旧布局 bin/openqq-launch.exe、bin/openqq-bootstrap.dll、session.cjs）。\
+         找过：{}。先在 native/ 里按 HANDOVER-0.4.md §3 构建，或用 OPENQQ_NATIVE_DIR 指到有资源的目录。",
         tried.join("、")
     ))
 }

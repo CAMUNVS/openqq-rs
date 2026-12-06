@@ -7,6 +7,7 @@
 #![windows_subsystem = "windows"]
 
 pub(crate) mod audio;
+pub(crate) mod bridge_record;
 pub(crate) mod imgtool;
 pub(crate) mod launcher;
 pub(crate) mod llm;

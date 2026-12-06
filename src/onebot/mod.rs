@@ -9,12 +9,12 @@
 use crate::logs;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::broadcast;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request as WsRequest, Response as WsResponse};
 use tokio_tungstenite::tungstenite::http::StatusCode;
@@ -94,6 +94,33 @@ impl IdMap {
     }
 }
 
+/// 事件去重窗口：桥接线程直接推 OneBot 之后，UI 线程稍后还会把同一条事件
+/// 再推一遍（UI 展示需要）。两边用同一个 `message_id` / 原始 `key` 做幂等。
+/// 窗口只保留最近 `SEEN_LIMIT` 个 key，避免长期运行内存涨。
+const SEEN_LIMIT: usize = 2048;
+
+#[derive(Debug, Default)]
+struct SeenKeys {
+    set: HashSet<String>,
+    order: VecDeque<String>,
+}
+
+impl SeenKeys {
+    /// 第一次见到返回 true；重复返回 false。
+    fn mark(&mut self, key: &str) -> bool {
+        if !self.set.insert(key.to_string()) {
+            return false;
+        }
+        self.order.push_back(key.to_string());
+        while self.order.len() > SEEN_LIMIT {
+            if let Some(old) = self.order.pop_front() {
+                self.set.remove(&old);
+            }
+        }
+        true
+    }
+}
+
 /// 服务端交给宿主的发送请求：宿主 UI 线程每帧 `try_recv` 取出，
 /// 经 transport 下发；上游回包（含 data.message_id）从 `reply` 交回。
 pub struct Outbound {
@@ -118,6 +145,8 @@ pub struct State {
     refs: Mutex<std::collections::HashMap<i64, (&'static str, i64)>>,
     /// 宿主接上后的发送通道；None 时发送类动作保持 dry-run（纯测试模式）
     outbox: std::sync::Mutex<Option<std::sync::mpsc::Sender<Outbound>>>,
+    /// 事件幂等窗口：桥接线程与 UI 线程可能各推一遍同一条事件
+    seen: Mutex<SeenKeys>,
 }
 
 impl Default for State {
@@ -131,6 +160,7 @@ impl Default for State {
             dry_seq: AtomicU64::new(0),
             refs: Mutex::new(std::collections::HashMap::new()),
             outbox: std::sync::Mutex::new(None),
+            seen: Mutex::new(SeenKeys::default()),
         }
     }
 }
@@ -153,8 +183,20 @@ impl State {
     }
 
     /// 往所有 WS 连接推一条 OneBot 事件；没有连接时静默丢弃。
-    #[allow(dead_code)] // 等 R2 接事件转换
-    pub fn publish(&self, event: Value) {
+    ///
+    /// 幂等：同一条 QQ 消息 / notice 可能先由桥接线程直推、再由 UI 线程补推，
+    /// 用 `message_id` 或桥接帧自带 `key` 去重，外部 bot 只看到一次。
+    pub fn publish(&self, mut event: Value) {
+        if let Some(key) = dedupe_key(&event) {
+            let fresh = self.seen.lock().map(|mut s| s.mark(&key)).unwrap_or(true);
+            if !fresh {
+                return;
+            }
+        }
+        // `openqq_key` 只用于去重，不暴露给 OneBot 客户端。
+        if let Some(obj) = event.as_object_mut() {
+            obj.remove("openqq_key");
+        }
         let _ = self.events.send(event);
     }
 
@@ -229,6 +271,24 @@ impl State {
     }
 }
 
+/// 事件的幂等键：消息用 message_id，notice/request 用桥接原始 key。
+/// meta_event 不去重（heartbeat 本来就该按时间连续发）。
+fn dedupe_key(event: &Value) -> Option<String> {
+    match event.get("post_type").and_then(Value::as_str) {
+        Some("message" | "message_sent") => event
+            .get("message_id")
+            .and_then(Value::as_i64)
+            .filter(|id| *id > 0)
+            .map(|id| format!("m:{id}")),
+        Some("notice" | "request") => event
+            .get("openqq_key")
+            .and_then(Value::as_str)
+            .filter(|k| !k.is_empty())
+            .map(|k| format!("n:{k}")),
+        _ => None,
+    }
+}
+
 static STATE: OnceLock<Arc<State>> = OnceLock::new();
 
 /// 给宿主用：拿到当前服务端的共享状态，后续接账号 / 在线状态。
@@ -237,14 +297,27 @@ pub fn state() -> Option<Arc<State>> {
     STATE.get().cloned()
 }
 
-/// 测试入口：`OPENQQ_ONEBOT_ADDR=127.0.0.1:6700` 时启动 HTTP 服务。
+/// 启动 OneBot v11 服务：默认监听 `127.0.0.1:6700`，外部 bot 可直接连。
+/// `OPENQQ_ONEBOT_ADDR` 可改地址 / 端口，设为 `off` / `none` / `0` 关闭。
 /// token 走 `OPENQQ_ONEBOT_TOKEN`；没配就只监听回环、不校验。
 pub fn start_from_env() -> Option<(Arc<State>, std::sync::mpsc::Receiver<Outbound>)> {
-    let raw = std::env::var("OPENQQ_ONEBOT_ADDR").ok()?;
+    let raw = std::env::var("OPENQQ_ONEBOT_ADDR").unwrap_or_else(|_| "127.0.0.1:6700".to_string());
+    let raw = raw.trim().to_string();
+    if raw.is_empty() || matches!(raw.to_ascii_lowercase().as_str(), "off" | "none" | "0") {
+        logs::log("onebot: 已关闭（OPENQQ_ONEBOT_ADDR）");
+        return None;
+    }
     let Some(cfg) = parse_addr(&raw) else {
         logs::log(format!("onebot: OPENQQ_ONEBOT_ADDR 格式不对：{raw}"));
         return None;
     };
+    if cfg.host != "127.0.0.1" && cfg.host != "localhost" && cfg.host != "::1" && cfg.token.is_empty() {
+        logs::log(format!(
+            "onebot: {} 不是回环地址且没配 OPENQQ_ONEBOT_TOKEN，拒绝监听",
+            cfg.host
+        ));
+        return None;
+    }
     let st = Arc::new(State::default());
     // 宿主每帧从这个接收端取发送请求；接收端没人收时，动作会明确报「通道断开」
     let (ob_tx, ob_rx) = std::sync::mpsc::channel();
@@ -262,7 +335,22 @@ pub fn start_from_env() -> Option<(Arc<State>, std::sync::mpsc::Receiver<Outboun
             }
         };
         rt.block_on(async move {
-            match TcpListener::bind((cfg.host.as_str(), cfg.port)).await {
+            // Windows 上服务刚重启时 6700 会处于 TIME_WAIT，直接 bind 会失败。
+            // 用 TcpSocket 显式开 SO_REUSEADDR，开发期反复重启不用等两分钟。
+            let addr: std::net::SocketAddr = match format!("{}:{}", cfg.host, cfg.port).parse() {
+                Ok(a) => a,
+                Err(e) => {
+                    logs::log(format!("onebot: 地址 {desc} 解析失败：{e}"));
+                    return;
+                }
+            };
+            let bound = (|| -> std::io::Result<TcpListener> {
+                let socket = if addr.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
+                socket.set_reuseaddr(true)?;
+                socket.bind(addr)?;
+                socket.listen(1024)
+            })();
+            match bound {
                 Ok(l) => {
                     logs::log(format!(
                         "OneBot HTTP 已监听 http://{desc}（token：{}）",
@@ -283,7 +371,7 @@ fn parse_addr(raw: &str) -> Option<Config> {
         None => ("127.0.0.1", raw.parse().ok()?),
     };
     Some(Config {
-        host: host.to_string(),
+        host: if host.eq_ignore_ascii_case("localhost") { "127.0.0.1".into() } else { host.to_string() },
         port,
         token: std::env::var("OPENQQ_ONEBOT_TOKEN").unwrap_or_default(),
     })
@@ -963,5 +1051,29 @@ mod tests {
         assert_eq!(st.resolve_msg_id(999_999), None);
         // 空 id 不占号，避免把「上游没给 message_id」映射成可撤回的假 id
         assert_eq!(st.intern_msg_id(""), 0);
+    }
+
+    #[test]
+    fn dedupe_key_by_message_and_bridge_key() {
+        assert_eq!(
+            dedupe_key(&json!({"post_type":"message","message_id":12})).as_deref(),
+            Some("m:12")
+        );
+        // message_id 0 不去重：没有 id 的消息本来就不该被当成同一条
+        assert_eq!(dedupe_key(&json!({"post_type":"message","message_id":0})), None);
+        assert_eq!(
+            dedupe_key(&json!({"post_type":"notice","openqq_key":"recall:2:1:2"})).as_deref(),
+            Some("n:recall:2:1:2")
+        );
+        // heartbeat 不参与去重
+        assert_eq!(dedupe_key(&json!({"post_type":"meta_event"})), None);
+    }
+
+    #[test]
+    fn seen_keys_只放行第一次() {
+        let mut s = SeenKeys::default();
+        assert!(s.mark("a"));
+        assert!(!s.mark("a"));
+        assert!(s.mark("b"));
     }
 }

@@ -234,7 +234,13 @@ fn normalize(st: &State, mut resp: Value) -> Value {
         resp["status"] = json!(if ok { "ok" } else { "failed" });
     }
     if ok {
-        if let Some(raw) = resp.pointer("/data/message_id").and_then(raw_id) {
+        // 上游两种形状：OneBot 风格 data.message_id，或 QQ 原生
+        // data.message.msgId（真机 send_group_msg 就是后者）。
+        let raw = resp
+            .pointer("/data/message_id")
+            .and_then(raw_id)
+            .or_else(|| resp.pointer("/data/message/msgId").and_then(raw_id));
+        if let Some(raw) = raw {
             let id = st.intern_msg_id(&raw);
             resp["data"]["message_id"] = json!(id);
         }

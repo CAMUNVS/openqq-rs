@@ -6,11 +6,12 @@
 //! 注入器 / hook 归 `native/` 目录：0.4 起是自有实现（qqbridge-launch.exe /
 //! qqbridge-hook.dll / hook/hook.js），不再随包携带上游 OpenQQ 的二进制。
 
+use crate::message::segment::{self, Segment};
 use crate::util::{clip, fmt_time};
 use crate::ws::UiEvent;
 use cpui::Waker;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -87,6 +88,34 @@ impl Notifier {
     fn send(&self, ev: UiEvent) {
         let _ = self.tx.send(ev);
         self.waker.wake();
+    }
+}
+
+/// QQ 内脚本同一个 notice / request 会重复上报多帧（撤回实测 4 帧）。
+/// 按帧里的 `key` 做一个小窗口去重，避免外部 bot 被同一条事件触发多次。
+struct RecentKeys {
+    set: HashSet<String>,
+    order: VecDeque<String>,
+}
+
+impl RecentKeys {
+    fn new() -> Self {
+        Self { set: HashSet::new(), order: VecDeque::new() }
+    }
+
+    /// true = 这个 key 刚出现过，应当丢弃。
+    fn duplicate(&mut self, key: &str) -> bool {
+        if self.set.contains(key) {
+            return true;
+        }
+        self.set.insert(key.to_string());
+        self.order.push_back(key.to_string());
+        if self.order.len() > 256 {
+            if let Some(old) = self.order.pop_front() {
+                self.set.remove(&old);
+            }
+        }
+        false
     }
 }
 
@@ -206,6 +235,126 @@ fn elements_info(elements: &Value, self_uin: i64) -> (String, Vec<String>, Vec<i
     (out, images, ats)
 }
 
+/// 元素数组 → OneBot v11 消息段数组。
+///
+/// 只做结构转换，不改语义：图片用 QQ 落盘的 `sourcePath`，
+/// @ 用 `atUid`，引用用 `replyElement.openqq.msgId`。
+/// 外部 bot 拿到的是能直接读的段，而不是 `[图片]` / `[@我]` 这种占位文本。
+fn elements_to_segments(elements: &Value, self_uin: i64) -> Option<Value> {
+    let list = elements.as_array()?;
+    let mut segs: Vec<Segment> = Vec::new();
+    for el in list {
+        let kind = el.get("elementType").and_then(Value::as_i64).unwrap_or(0);
+        match kind {
+            1 => {
+                let text_el = el.get("textElement");
+                let at = text_el.and_then(|v| v.get("atType")).and_then(Value::as_i64).unwrap_or(0);
+                let content = text_el
+                    .and_then(|v| v.get("content"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if at == 0 {
+                    if !content.is_empty() {
+                        segs.push(Segment::text(content));
+                    }
+                } else if at == 1 {
+                    segs.push(Segment::at("all"));
+                } else {
+                    let at_uid = loose_i64(text_el.and_then(|v| v.get("atUid"))).unwrap_or(0);
+                    if at_uid != 0 {
+                        // 自己也算普通 at：OneBot 侧不区分「@我」，由 bot 自己判断。
+                        let _ = self_uin;
+                        segs.push(Segment::at(at_uid.to_string()));
+                    } else if !content.is_empty() {
+                        segs.push(Segment::text(content));
+                    }
+                }
+            }
+            2 => {
+                let path = el
+                    .get("sourcePath")
+                    .or_else(|| el.get("picElement").and_then(|v| v.get("sourcePath")))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty());
+                match path {
+                    Some(p) => segs.push(Segment::image(p)),
+                    None => segs.push(Segment::text("[图片]")),
+                }
+            }
+            3 => {
+                let file = el
+                    .get("fileElement")
+                    .and_then(|f| {
+                        f.get("filePath")
+                            .or_else(|| f.get("fileName"))
+                            .or_else(|| f.get("fileUuid"))
+                    })
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty());
+                match file {
+                    Some(f) => segs.push(Segment::new("file").with("file", f)),
+                    None => segs.push(Segment::text("[文件]")),
+                }
+            }
+            4 => {
+                let file = el
+                    .get("pttElement")
+                    .and_then(|p| p.get("filePath").or_else(|| p.get("fileName")))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty());
+                match file {
+                    Some(f) => segs.push(Segment::new("record").with("file", f)),
+                    None => segs.push(Segment::text("[语音]")),
+                }
+            }
+            5 => {
+                let file = el
+                    .get("videoElement")
+                    .and_then(|v| v.get("filePath").or_else(|| v.get("fileName")))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty());
+                match file {
+                    Some(f) => segs.push(Segment::new("video").with("file", f)),
+                    None => segs.push(Segment::text("[视频]")),
+                }
+            }
+            6 | 11 => {
+                let id = el
+                    .get("faceElement")
+                    .and_then(|f| f.get("faceIndex"))
+                    .and_then(Value::as_i64)
+                    .or_else(|| el.get("marketFaceElement").and_then(|f| f.get("emojiId")).and_then(Value::as_i64));
+                match id {
+                    Some(id) => segs.push(Segment::new("face").with("id", id.to_string())),
+                    None => segs.push(Segment::text("[表情]")),
+                }
+            }
+            7 => {
+                let q = el.get("replyElement");
+                let msg_id = q
+                    .and_then(|r| r.get("openqq"))
+                    .and_then(|o| o.get("msgId"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .or_else(|| {
+                        q.and_then(|r| r.get("replayMsgId"))
+                            .map(|v| v.to_string().trim_matches('"').to_string())
+                            .filter(|s| s != "0" && !s.is_empty())
+                    });
+                match msg_id {
+                    Some(id) => segs.push(Segment::new("reply").with("id", id)),
+                    None => segs.push(Segment::text("[引用]")),
+                }
+            }
+            10 => segs.push(Segment::text("[卡片]")),
+            16 => segs.push(Segment::text("[转发]")),
+            _ => segs.push(Segment::text("[消息]")),
+        }
+    }
+    Some(segment::to_array(&segs))
+}
+
+
 /// 合并转发卡片：`elementType: 10` 且 app 是 `com.tencent.multimsg` 时，
 /// 原样返回 `arkElement.bytesData`。这段 JSON 就是卡片本身——标题、摘要行、
 /// `查看 N 条转发消息`、resid 全在里面，发回去即复现同一张卡。
@@ -282,6 +431,10 @@ fn convert(frame: &Value) -> Option<UiEvent> {
                 Some(els) => elements_info(els, self_id),
                 None => ("[无法解析的消息]".into(), Vec::new(), Vec::new()),
             };
+            let raw = msg
+                .get("elements")
+                .and_then(|els| elements_to_segments(els, self_id))
+                .unwrap_or(Value::Null);
             let card = msg.get("elements").map(card_of).unwrap_or_default();
             let text = if text.is_empty() { "[无法解析的消息]".into() } else { text };
             let time = loose_i64(msg.get("msgTime"))
@@ -303,11 +456,33 @@ fn convert(frame: &Value) -> Option<UiEvent> {
                 ats,
                 images,
                 card,
-                // 桥接只有 QQ 元素，没有 OneBot message 段；服务端转事件时退化成 text
-                raw: Value::Null,
+                // QQ 元素已转成 OneBot 段：图片 / @ / 引用都不再退化成占位文本
+                raw,
             })
         }
         "hello" => None,
+        // QQ 内脚本已经产出 OneBot 形状的 notice / request：把 event 摊平、
+        // 补 post_type / self_id / time 后直接进服务端总线，Rust 侧不再按 kind 猜字段。
+        "notice" | "request" => {
+            let mut ev = frame.get("event").cloned().unwrap_or(Value::Null);
+            if let Some(obj) = ev.as_object_mut() {
+                if obj.get("self_id").and_then(Value::as_i64).unwrap_or(0) == 0 {
+                    if let Some(uid) = frame.get("self").and_then(|s| loose_i64(s.get("uin"))) {
+                        obj.insert("self_id".into(), json!(uid));
+                    }
+                }
+                if obj.get("time").and_then(Value::as_i64).unwrap_or(0) == 0 {
+                    if let Some(t) = loose_i64(frame.get("time")).filter(|t| *t > 0) {
+                        obj.insert("time".into(), json!(t));
+                    }
+                }
+                if let Some(key) = frame.get("key").and_then(Value::as_str).filter(|k| !k.is_empty()) {
+                    obj.insert("openqq_key".into(), json!(key));
+                }
+                obj.insert("post_type".into(), json!(kind));
+            }
+            Some(UiEvent::Raw(ev))
+        }
         _ => {
             let time = loose_i64(frame.get("time"))
                 .map(fmt_time)
@@ -324,6 +499,78 @@ fn convert(frame: &Value) -> Option<UiEvent> {
                     .or_else(|| loose_i64(frame.get("peerUin")).map(|u| ("private", u))),
             })
         }
+    }
+}
+
+/// 桥接线程直接推 OneBot：不等 UI 帧。
+///
+/// QQ 窗口最小化时 UI 线程不跑帧，之前事件全积压在 `drain()` 里，外部 bot
+/// 会静默断流。这里在拿到帧的当下就进服务端总线；UI 稍后补推同一条事件
+/// 会被 `State::publish` 按 message_id / key 幂等丢掉。
+fn publish_direct(ev: &UiEvent) {
+    let Some(ob) = crate::onebot::state() else {
+        return;
+    };
+    match ev {
+        UiEvent::Account { user_id, nickname } => {
+            if *user_id > 0 {
+                ob.set_account(*user_id, nickname.clone());
+                ob.set_online(true);
+            }
+        }
+        UiEvent::Raw(raw) => {
+            let mut event = raw.clone();
+            if let Some(obj) = event.as_object_mut() {
+                if obj.get("self_id").and_then(Value::as_i64).unwrap_or(0) == 0 {
+                    let self_id = ob.account_id();
+                    if self_id > 0 {
+                        obj.insert("self_id".into(), json!(self_id));
+                    }
+                }
+                if obj.get("time").and_then(Value::as_i64).unwrap_or(0) == 0 {
+                    obj.insert("time".into(), json!(crate::onebot::unix_now()));
+                }
+            }
+            ob.publish(event);
+        }
+        UiEvent::Message {
+            from,
+            text,
+            mtype,
+            id,
+            uid,
+            self_id,
+            msg_id,
+            raw,
+            ..
+        } => {
+            let message_type = if mtype == "group" { "group" } else { "private" };
+            let sub_type = if message_type == "group" { "normal" } else { "friend" };
+            let mid = ob.intern_msg_id(msg_id);
+            if mid > 0 {
+                ob.remember_ref(mid, message_type, *id);
+            }
+            if ob.account_id() == 0 && *self_id > 0 {
+                ob.set_account(*self_id, String::new());
+            }
+            ob.set_online(true);
+            let ev = crate::onebot::event::message(&crate::onebot::event::Message {
+                time: crate::onebot::unix_now(),
+                self_id: *self_id,
+                message_type,
+                sub_type,
+                target_id: *id,
+                user_id: *uid,
+                nickname: from,
+                message_id: mid,
+                self_sent: *self_id != 0 && *uid == *self_id,
+                raw,
+                fallback_text: text,
+            });
+            ob.publish(ev);
+        }
+        UiEvent::Status(msg) if msg.contains("断开") => ob.set_online(false),
+        _ => {}
     }
 }
 
@@ -355,6 +602,17 @@ async fn run(
             }
         };
         note.send(UiEvent::Status(format!("QQ {version} 检查通过，正在启动…")));
+
+        // 原始帧录制：真机上的 notice / request 形状只能从录下来的帧里确认
+        crate::bridge_record::start();
+        if let Some(p) = crate::bridge_record::path() {
+            note.send(UiEvent::Event {
+                time: "--:--:--".into(),
+                kind: "record".into(),
+                detail: format!("桥接帧录制：{p}"),
+                target: None,
+            });
+        }
 
         let pipe = format!(r"\\.\pipe\openqq-{}", random_hex(16));
         let token = random_hex(32);
@@ -438,6 +696,11 @@ async fn run(
         let authed = loop {
             match tokio::time::timeout(Duration::from_secs(10), lines.next_line()).await {
                 Ok(Ok(Some(line))) => {
+                    if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                        crate::bridge_record::record("in", &v);
+                    } else {
+                        crate::bridge_record::line("in", &line);
+                    }
                     let Ok(v) = serde_json::from_str::<Value>(&line) else { continue; };
                     if v.get("type").and_then(Value::as_str) == Some("hello")
                         && v.get("token").and_then(Value::as_str) == Some(token.as_str())
@@ -466,12 +729,26 @@ async fn run(
         // 主循环
         // 退回执的动作：action id → 回执去向（会话 / 重试队列）
         let mut pending: HashMap<String, Pending> = HashMap::new();
+        let mut recent = RecentKeys::new();
         loop {
             tokio::select! {
                 line = lines.next_line() => {
                     match line {
                         Ok(Some(line)) => {
+                            if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                                crate::bridge_record::record("in", &v);
+                            } else {
+                                crate::bridge_record::line("in", &line);
+                            }
                             let Ok(v) = serde_json::from_str::<Value>(&line) else { continue; };
+                            // 同一 notice / request 重复上报时只放第一帧进事件流
+                            if matches!(v.get("type").and_then(Value::as_str), Some("notice" | "request")) {
+                                if let Some(key) = v.get("key").and_then(Value::as_str) {
+                                    if recent.duplicate(key) {
+                                        continue;
+                                    }
+                                }
+                            }
                             if v.get("type").and_then(Value::as_str) == Some("action_result") {
                                 // 带回执的动作把结果送回发起会话；其余动作失败必须显形，
                                 // 否则"发不出去"是无声的。
@@ -508,6 +785,7 @@ async fn run(
                                     None => {}
                                 }
                             } else if let Some(ev) = convert(&v) {
+                                publish_direct(&ev);
                                 note.send(ev);
                             }
                         }
@@ -523,6 +801,7 @@ async fn run(
                 }
                 log = log_rx.recv() => {
                     if let Some(line) = log {
+                        crate::bridge_record::line("native", &line);
                         // QQ NT 自身的 [XXX][INFO] 内部日志会刷屏（音频渲染等），只放行非日志行。
                         let is_qq_log = line.contains("[INFO]")
                             || line.contains("[WARN]")
@@ -549,7 +828,9 @@ async fn run(
                             if reply.is_some() || data.is_some() {
                                 pending.insert(id.clone(), Pending::Reply { reply, data });
                             }
-                            let frame = json!({ "type": "action", "id": id, "request": request }).to_string() + "\n";
+                            let frame_value = json!({ "type": "action", "id": id, "request": request });
+                            crate::bridge_record::record("out", &frame_value);
+                            let frame = frame_value.to_string() + "\n";
                             if let Err(e) = lines.get_mut().write_all(frame.as_bytes()).await {
                                 pending.remove(&id);
                                 note.send(UiEvent::Status(format!("动作发送失败: {e}")));
@@ -587,6 +868,19 @@ fn reap(mut child: std::process::Child) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn recent_keys_同key只放行一次() {
+        let mut k = RecentKeys::new();
+        assert!(!k.duplicate("recall:1"));
+        assert!(k.duplicate("recall:1"));
+        assert!(!k.duplicate("recall:2"));
+        for i in 0..300 {
+            k.duplicate(&format!("k{i}"));
+        }
+        // 超过 256 窗口后旧 key 被淘汰，重新出现时还会放行
+        assert!(!k.duplicate("recall:1"));
+    }
 
     #[test]
     fn loose_i64_接受数字与字符串() {
@@ -659,6 +953,44 @@ mod tests {
                 assert!(nickname.is_empty());
             }
             other => panic!("应当解析成账号事件，得到 {other:?}"),
+        }
+    }
+
+    #[test]
+    fn elements_to_segments_图片_at_引用() {
+        let els = json!([
+            {"elementType":1,"textElement":{"content":"看图 ","atType":0}},
+            {"elementType":2,"picElement":{"sourcePath":"C:\\cache\\a.jpg"}},
+            {"elementType":1,"textElement":{"content":"@小明","atType":2,"atUid":"10001"}},
+            {"elementType":7,"replyElement":{"openqq":{"msgId":"42"}}}
+        ]);
+        let segs = elements_to_segments(&els, 999).unwrap();
+        let arr = segs.as_array().unwrap();
+        assert_eq!(arr.len(), 4);
+        assert_eq!(arr[0]["type"], "text");
+        assert_eq!(arr[1]["type"], "image");
+        assert_eq!(arr[1]["data"]["file"], "C:\\cache\\a.jpg");
+        assert_eq!(arr[2]["type"], "at");
+        assert_eq!(arr[2]["data"]["qq"], "10001");
+        assert_eq!(arr[3]["type"], "reply");
+        assert_eq!(arr[3]["data"]["id"], "42");
+    }
+
+    #[test]
+    fn convert_消息带图片段不只占位文本() {
+        let frame = json!({"type":"message","self":{"uin":"999"},"message":{
+            "chatType":"2","peerUin":"20002","senderUin":"10001","msgTime":"1700000000",
+            "elements":[
+                {"elementType":2,"picElement":{"sourcePath":"C:\\cache\\a.jpg"}},
+                {"elementType":1,"textElement":{"content":"@猫猫","atType":2,"atUid":"999"}}
+            ]}});
+        match convert(&frame) {
+            Some(UiEvent::Message { raw, .. }) => {
+                let arr = raw.as_array().unwrap();
+                assert_eq!(arr[0]["type"], "image");
+                assert_eq!(arr[1]["type"], "at");
+            }
+            other => panic!("应当解析成消息，得到 {other:?}"),
         }
     }
 
