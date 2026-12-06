@@ -456,6 +456,26 @@ fn convert(frame: &Value) -> Option<UiEvent> {
                 .or_else(|| loose_i64(frame.get("selfUin")))
                 .or_else(|| frame.get("self").and_then(|s| loose_i64(s.get("uin"))))
                 .unwrap_or(0);
+            // 戳一戳在 QQ 里是一条灰条消息；OneBot 客户端等的是 notice.notify.poke。
+            if let Some(poke) = msg.get("poke") {
+                let operator = loose_i64(poke.get("userUin")).unwrap_or(0);
+                let target = loose_i64(poke.get("targetUin")).unwrap_or(0);
+                let mut ev = json!({
+                    "post_type": "notice",
+                    "notice_type": "notify",
+                    "sub_type": "poke",
+                    "self_id": self_id,
+                    "user_id": operator,
+                    "target_id": target,
+                    "time": loose_i64(msg.get("msgTime"))
+                        .or_else(|| loose_i64(frame.get("time")))
+                        .unwrap_or_else(|| crate::onebot::unix_now() as i64),
+                });
+                if group {
+                    ev["group_id"] = json!(id);
+                }
+                return Some(UiEvent::Raw(ev));
+            }
             let (text, images, ats) = match msg.get("elements") {
                 Some(els) => elements_info(els, self_id),
                 None => ("[无法解析的消息]".into(), Vec::new(), Vec::new()),
@@ -1078,6 +1098,22 @@ mod tests {
             }
         }
         assert!(image && at && reply, "真实帧应同时解析出 image/at/reply");
+    }
+
+    #[test]
+    fn convert_戳一戳变notice_poke() {
+        let frame = json!({"type":"message","self":{"uin":"999"},"message":{
+            "chatType":2,"peerUin":"20000002","senderUin":"30000003","msgId":"123","msgTime":"1796520000",
+            "poke":{"userUin":"30000003","targetUin":"10000001"},
+            "elements":[{"elementType":8}]
+        }});
+        let ev = convert(&frame).unwrap();
+        let UiEvent::Raw(raw) = ev else { panic!("不是 Raw 事件") };
+        assert_eq!(raw["notice_type"], "notify");
+        assert_eq!(raw["sub_type"], "poke");
+        assert_eq!(raw["user_id"].as_i64(), Some(30000003));
+        assert_eq!(raw["target_id"].as_i64(), Some(10000001));
+        assert_eq!(raw["group_id"].as_i64(), Some(20000002));
     }
 
     #[test]
