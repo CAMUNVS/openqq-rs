@@ -38,13 +38,13 @@ P0 = R2 必须过契约测试；P1 = R2 收尾；P2 = R3 之后。
 | `set_group_ban` | P0 | 🟢 | 透传；`duration` 默认 1800，0 = 解禁 |
 | `set_group_whole_ban` | P1 | 🟢 | 透传；`enable` 默认 true |
 | `set_group_kick` | P0 | 🟢 | 透传；`reject_add_request` 可选 |
-| `set_group_leave` | P1 | ❌ | 无 |
-| `set_group_name` | P2 | ❌ | 无 |
-| `set_group_card` | P2 | ❌ | 无 |
-| `set_group_admin` | P2 | ❌ | 无 |
+| `set_group_leave` | P1 | 🟢 | 透传；`is_dismiss` 默认 false |
+| `set_group_name` | P2 | 🟢 | 透传；`group_name` 非空、≤48 字由 native 校验 |
+| `set_group_card` | P2 | 🟢 | 透传；`card` 可为空串 |
+| `set_group_admin` | P2 | 🟢 | 透传；`enable` 默认 true |
 | `set_group_special_title` | P2 | ❌ | 无 |
-| `set_group_add_request` | P1 | ❌ | 无 |
-| `set_friend_add_request` | P1 | ❌ | 无 |
+| `set_group_add_request` | P1 | 🟢 | 透传；`flag` 必须来自入群申请事件 |
+| `set_friend_add_request` | P1 | 🟢 | 透传；`flag` 必须来自好友申请事件 |
 | `get_msg` | P1 | ❌ | 依赖消息 id 映射 |
 | `get_forward_msg` | P1 | ❌ | 无 |
 | `send_group_forward_msg` | P1 | ❌ | 无 |
@@ -57,11 +57,11 @@ P0 = R2 必须过契约测试；P1 = R2 收尾；P2 = R3 之后。
 | `get_record` | P2 | ❌ | `audio.rs` 只做本地转换 |
 | `upload_group_file` | P1 | ❌ | 无 |
 | `upload_private_file` | P2 | ❌ | 无 |
-| `send_like` | P1 | 🟡 | `plugins/social.rs` 名片点赞 |
+| `send_like` | P1 | 🟢 | 已进 OneBot dispatch：`user_id` + `times`（1..20），透传 native |
 | `send_poke` | P1 | ❌ | 待实测上游是否支持 |
-| `set_msg_emoji_like` | P2 | ❌ | 待实测 |
-| `get_stranger_info` | P2 | ❌ | 无 |
-| `get_group_info` | P2 | ❌ | 无 |
+| `set_msg_emoji_like` | P2 | 🟢 | 整数 `message_id` → `openqq_ref`；仅群消息 |
+| `get_stranger_info` | P2 | 🟢 | 透传；真机返回昵称/性别/年龄 |
+| `get_group_info` | P2 | 🟢 | 透传；真机返回群名/人数 |
 | `get_group_notice` | P2 | ❌ | 无 |
 | `send_group_notice` | P2 | ❌ | 无 |
 | `get_cookies` | P2 | ❌ | 空间能力走 `qzone-login`，不走 OneBot |
