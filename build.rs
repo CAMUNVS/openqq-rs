@@ -30,12 +30,13 @@ fn main() {
         .unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".into()));
     println!("cargo:rerun-if-env-changed=RUSTQQ_VERSION");
     println!("cargo:rerun-if-env-changed=OPENQQ_VERSION");
+    println!("cargo:rerun-if-env-changed=LLVM_RC");
 
     let rc_exe = find_rc();
     if rc_exe.is_none() {
         println!(
-            "cargo:warning=找不到 rc.exe（Windows SDK），exe 将没有图标和版本信息。\
-             装 Windows SDK，或在 VS 开发者命令提示符里构建。"
+            "cargo:warning=找不到 rc.exe 或 llvm-rc.exe（Windows SDK / LLVM），\
+             exe 将没有图标和版本信息。装 Windows SDK，或在 VS 开发者命令提示符里构建。"
         );
     }
 
@@ -218,10 +219,17 @@ END
     )
 }
 
+/// 找资源编译器：优先 Windows SDK 的 rc.exe；没装 SDK 时退回 LLVM 的 llvm-rc.exe。
+/// llvm-rc 和 rc 的参数兼容（/nologo /c 65001 /fo），本项目两个 .rc 都很小，
+/// 没有 rc 特有的 include 语法。这样只装 LLVM + xwin 的构建机也能打出带图标的包。
+fn find_rc() -> Option<PathBuf> {
+    find_sdk_rc().or_else(find_llvm_rc)
+}
+
 /// 在 Windows SDK 的各个版本目录里找 x64 的 rc.exe。
 /// 只认名字是版本号的子目录 —— `bin` 下面还有 `x64` / `x86` 这种目录，
 /// 按字符串排序会把它们排到最前面，挑出个不存在的路径。
-fn find_rc() -> Option<PathBuf> {
+fn find_sdk_rc() -> Option<PathBuf> {
     let mut best: Option<(Vec<u32>, PathBuf)> = None;
     for key in ["ProgramFiles(x86)", "ProgramFiles"] {
         let Ok(pf) = std::env::var(key) else { continue };
@@ -247,4 +255,30 @@ fn find_rc() -> Option<PathBuf> {
         }
     }
     best.map(|(_, p)| p)
+}
+
+/// LLVM 的 llvm-rc.exe：先看显式环境变量，再扫 PATH，最后看默认安装目录。
+fn find_llvm_rc() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("LLVM_RC") {
+        let p = PathBuf::from(p);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let p = dir.join("llvm-rc.exe");
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    for key in ["ProgramFiles", "ProgramFiles(x86)"] {
+        let Ok(pf) = std::env::var(key) else { continue };
+        let p = Path::new(&pf).join(r"LLVM\bin\llvm-rc.exe");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
 }

@@ -27,7 +27,7 @@ RustQQ 是用 Rust 重写的 QQ 机器人桌面客户端，替代上游 [feijx3/
 
 最新版在 [Releases](https://github.com/CAMUNVS/rustqq/releases)：
 
-> RustQQ 0.2.6 已内置 NapCat / SnowLuma；安装包见 Releases 最新版。
+> RustQQ 0.2.7 已内置 NapCat / SnowLuma，并修复运行模式卡片与安装包图标；安装包见 Releases 最新版。
 
 | 文件 | 适合 | 说明 |
 |---|---|---|
@@ -43,7 +43,7 @@ RustQQ 是用 Rust 重写的 QQ 机器人桌面客户端，替代上游 [feijx3/
 自己出包：
 
 ```powershell
-powershell -File packaging\build-release.ps1 -Version 0.2.6
+powershell -File packaging\build-release.ps1 -Version 0.2.7
 ```
 
 ## 它是什么 / 不是什么

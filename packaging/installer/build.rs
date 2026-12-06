@@ -24,17 +24,22 @@ fn main() {
         .unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".into()));
     println!("cargo:rerun-if-env-changed=RUSTQQ_VERSION");
     println!("cargo:rerun-if-env-changed=OPENQQ_VERSION");
+    println!("cargo:rerun-if-env-changed=LLVM_RC");
 
     let ico = crate_dir.join("../../assets/app.ico");
     let ico = ico.canonicalize().unwrap_or(ico);
+    // llvm-rc 不认 Windows 的 \\?\ 扩展长度前缀；rc.exe 认，但这里统一去掉。
+    let ico_display = ico.display().to_string();
+    let ico_display = ico_display.strip_prefix(r"\\?\").unwrap_or(&ico_display);
     // rc 的字符串字面量里反斜杠要成对
-    let ico_esc = ico.display().to_string().replace('\\', "\\\\");
+    let ico_esc = ico_display.replace('\\', "\\\\");
 
     let rc_exe = find_rc();
     if rc_exe.is_none() {
         println!(
-            "cargo:warning=找不到 rc.exe（Windows SDK）。安装器将没有图标与版本信息，\
-             请在打开 VS 开发者命令提示符的环境下构建，或安装 Windows SDK。"
+            "cargo:warning=找不到 rc.exe 或 llvm-rc.exe（Windows SDK / LLVM）。\
+             安装器将没有图标与版本信息，请在打开 VS 开发者命令提示符的环境下构建，\
+             或安装 Windows SDK / LLVM。"
         );
     }
 
@@ -181,8 +186,14 @@ END
     )
 }
 
-/// 在 Windows SDK 的各个版本目录里找 x64 的 rc.exe
+/// 找资源编译器：优先 Windows SDK 的 rc.exe；没装 SDK 时退回 LLVM 的 llvm-rc.exe。
+/// 两者的命令行参数在本项目用到的范围内兼容。
 fn find_rc() -> Option<PathBuf> {
+    find_sdk_rc().or_else(find_llvm_rc)
+}
+
+/// 在 Windows SDK 的各个版本目录里找 x64 的 rc.exe
+fn find_sdk_rc() -> Option<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
     for key in ["ProgramFiles(x86)", "ProgramFiles"] {
         if let Ok(pf) = std::env::var(key) {
@@ -210,6 +221,32 @@ fn find_rc() -> Option<PathBuf> {
         }
     }
     best.map(|(_, p)| p)
+}
+
+/// LLVM 的 llvm-rc.exe：显式环境变量、PATH、默认安装目录依次查找。
+fn find_llvm_rc() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("LLVM_RC") {
+        let p = PathBuf::from(p);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let p = dir.join("llvm-rc.exe");
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    for key in ["ProgramFiles", "ProgramFiles(x86)"] {
+        let Ok(pf) = std::env::var(key) else { continue };
+        let p = Path::new(&pf).join(r"LLVM\bin\llvm-rc.exe");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
 }
 
 /// 递归收集文件，rel 用 `/` 分隔（安装时按它建目录）
