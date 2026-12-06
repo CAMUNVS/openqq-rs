@@ -32,8 +32,20 @@ impl OpenQq {
             });
             ui.card().w_fill().p(14).gap(6).children(|ui| {
                 ui.icon(IconName::Server);
-                ui.text("反向 WebSocket / HTTP API").font_bold();
-                ui.text("尚未实现（规划中）").text_sm().muted();
+                ui.text("OneBot v11 HTTP / 正向 WebSocket 服务端").font_bold();
+                if crate::onebot::state().is_some() {
+                    ui.badge("监听中").icon(IconName::Circle);
+                } else {
+                    ui.badge("未启动");
+                }
+                let addr = std::env::var("OPENQQ_ONEBOT_ADDR")
+                    .unwrap_or_else(|_| "127.0.0.1:6700".into());
+                ui.text(format!("地址：{addr}；HTTP 与 WS 共用一个端口"))
+                    .text_sm()
+                    .muted();
+                ui.text("外部 bot 可直接 POST /send_group_msg 或连 ws:// 收事件")
+                    .text_sm()
+                    .muted();
             });
         });
     }
