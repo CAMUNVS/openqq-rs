@@ -104,7 +104,7 @@ impl ChatScroll {
         self.jump = Some(1.0);
     }
 
-    /// 回到顶部（事件流最新在顶部，用这个），带缓动。
+    /// 回到顶部（日志 / 消息历史，带缓动）。
     pub fn jump_to_top(&mut self) {
         self.stick = false;
         self.jump = Some(0.0);

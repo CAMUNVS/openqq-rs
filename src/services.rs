@@ -234,7 +234,7 @@ impl Default for Runtime {
 pub struct Manager {
     pub cfg: Configs,
     rt: [Runtime; 3],
-    /// 模式切换 / 自动检测的说明，设置页直接当运行日志看
+    /// 模式切换 / 自动检测的说明；同步镜像到统一日志环。
     notes: VecDeque<String>,
 }
 
@@ -394,14 +394,19 @@ impl Manager {
         std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok()
     }
 
-    /// 模式切换 / 自动检测的说明，跟各服务 stdout 合在一起给设置页看。
+    /// 模式切换 / 自动检测的说明；同时进「日志」页，设置页不再单独重复一块。
     pub fn note(&mut self, line: impl Into<String>) {
-        self.notes.push_back(format!("{} {}", chrono_like_now(), line.into()));
+        let line = line.into();
+        let stamp = chrono_like_now();
+        self.notes.push_back(format!("{stamp} {line}"));
+        crate::logs::log(format!("[{stamp}] [服务] {line}"));
         while self.notes.len() > 200 {
             self.notes.pop_front();
         }
     }
 
+    /// 给按服务分开看的旧视图留的聚合日志；统一日志页已不再用它。
+    #[allow(dead_code)]
     pub fn tail(&self, n: usize) -> Vec<String> {
         let mut out: Vec<String> = self.notes.iter().cloned().collect();
         for kind in Kind::ALL {
@@ -483,10 +488,10 @@ impl Manager {
                 self.push_log(kind, format!("已启动，PID {pid}"));
                 let log = self.rt[kind.idx()].log.clone();
                 if let Some(out) = child.stdout.take() {
-                    spawn_reader(out, log.clone(), "out");
+                    spawn_reader(out, log.clone(), "out", kind.name());
                 }
                 if let Some(err) = child.stderr.take() {
-                    spawn_reader(err, log.clone(), "err");
+                    spawn_reader(err, log.clone(), "err", kind.name());
                 }
                 let status = self.rt[kind.idx()].status.clone();
                 let name = kind.name();
@@ -497,7 +502,9 @@ impl Manager {
                         let mut g = status.lock().unwrap_or_else(|e| e.into_inner());
                         *g = Status::Exited(code);
                         drop(g);
-                        log_line(&log, format!("{name} 已退出（code {:?}）", code));
+                        let msg = format!("{name} 已退出（code {:?}）", code);
+                        log_global(&name, &msg);
+                        log_line(&log, msg);
                     })
                     .ok();
                 Ok(())
@@ -541,7 +548,9 @@ impl Manager {
                     let name = kind.name();
                     std::thread::spawn(move || {
                         let code = child.wait().ok().and_then(|s| s.code());
-                        log_line(&log, format!("{name} taskkill 返回 {:?}", code));
+                        let msg = format!("{name} taskkill 返回 {:?}", code);
+                        log_global(&name, &msg);
+                        log_line(&log, msg);
                         if let Ok(mut g) = status.lock()
                             && matches!(*g, Status::Stopping | Status::Running(_))
                         {
@@ -568,7 +577,9 @@ impl Manager {
     }
 
     fn push_log(&self, kind: Kind, line: impl Into<String>) {
-        log_line(&self.rt[kind.idx()].log, line.into());
+        let line = line.into();
+        log_global(kind.name(), &line);
+        log_line(&self.rt[kind.idx()].log, line);
     }
 }
 
@@ -723,6 +734,7 @@ fn spawn_reader<R: Read + Send + 'static>(
     stream: R,
     log: Arc<Mutex<VecDeque<String>>>,
     tag: &'static str,
+    source: &'static str,
 ) {
     std::thread::Builder::new()
         .name(format!("svc-log-{tag}"))
@@ -731,11 +743,18 @@ fn spawn_reader<R: Read + Send + 'static>(
             for line in reader.lines().map_while(Result::ok) {
                 let line = line.trim_end();
                 if !line.is_empty() {
-                    log_line(&log, format!("[{tag}] {line}"));
+                    let msg = format!("[{tag}] {line}");
+                    log_global(source, &msg);
+                    log_line(&log, msg);
                 }
             }
         })
         .ok();
+}
+
+/// 服务输出同时进全局「日志」环，设置页/监控页不再各留一份。
+fn log_global(tag: &str, line: &str) {
+    crate::logs::log(format!("[{}] [{}] {}", chrono_like_now(), tag, line));
 }
 
 fn log_line(log: &Arc<Mutex<VecDeque<String>>>, line: String) {

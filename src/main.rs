@@ -1,7 +1,7 @@
 //! RustQQ 主界面。
-//! 布局：左侧导航 + 消息 / 事件流 / 插件 / 连接 / 设置五个页面。
+//! 布局：左侧导航 + 消息 / 日志 / 插件 / 连接 / 设置五个页面。
 //! 消息与事件来自 OneBot v11 WebSocket 或 QQ 桥接（见 ws / transport 模块），
-//! 插件栏目挂在消息与事件流水线上（见 plugins 模块）。
+//! 插件栏目挂在消息与日志流水线上（见 plugins 模块）。
 
 // 窗口程序：双击运行不弹 cmd 黑框
 #![windows_subsystem = "windows"]
@@ -60,7 +60,7 @@ pub(crate) struct JobResult {
 
 // ---------------- 页面 ----------------
 
-/// 消息 / 事件流各留最近这么多条，防止长跑内存无限涨。
+/// 消息 / 日志各留最近这么多条，防止长跑内存无限涨。
 pub(crate) const MESSAGE_CAP: usize = 2000;
 pub(crate) const EVENT_CAP: usize = 2000;
 /// 每个会话保留的对话轮数（一轮 = 问 + 答）。0 等于退回单轮
@@ -372,7 +372,7 @@ pub(crate) fn card_style(theme: cpui::Theme) -> Style {
         .shadow(12, 2, theme.shadow)
 }
 
-/// 截断到 n 个字（用于事件流里的长文本）。
+/// 截断到 n 个字（用于日志里的长文本）。
 pub(crate) fn clip(s: &str, n: usize) -> String {
     let mut out: String = s.chars().take(n).collect();
     if s.chars().count() > n {
@@ -481,7 +481,8 @@ pub(crate) struct Event {
     time: String,
     kind: String,
     detail: String,
-    /// 出现时刻（用于滑入动效，按时间推进）
+    /// 出现时刻；日志页改成终端流水后不再做逐行动效，字段留给以后按时间高亮。
+    #[allow(dead_code)]
     born: std::time::Instant,
 }
 
@@ -724,6 +725,8 @@ pub(crate) struct OpenQq {    page: Page,
     last_beat: Option<std::time::Instant>,
     /// 已经起了"每 3 秒唤醒一帧"的心跳线程
     tick_waker_started: bool,
+    /// 日志页专属的 1 秒唤醒线程（进程输出不一定经过 UI 事件，3 秒太慢）
+    log_waker_started: bool,
     /// 测试发送白名单：开启后只允许发往白名单里的 QQ / 群，其余出站（消息与动作）全部拦下
     test_only: bool,
     /// 白名单允许的私聊 QQ（逗号分隔）
@@ -767,6 +770,10 @@ pub(crate) struct OpenQq {    page: Page,
     // 滚动与插件
     msg_scroll: ChatScroll,
     ev_scroll: ChatScroll,
+    /// 日志页搜索词（大小写不敏感）
+    log_filter: String,
+    /// 日志页吸底：新日志到达时跟到底部
+    log_follow: bool,
     /// 人格页整页滚动（自绘，支持与提示词输入框滚动衔接）
     persona_scroll: ChatScroll,
     /// 外观页整页滚动（与人格页同一套缓动，手感统一）
@@ -780,7 +787,7 @@ pub(crate) struct OpenQq {    page: Page,
     /// 上一帧提示词视口测量（用于滚轮在输入框/整页之间的衔接）
     prompt_info: Option<ScrollInfo>,
     /// 滚动条指示开始显示的帧（淡入用），每个滚动区一个槽位：
-    /// 0 消息 / 1 事件 / 2 人格 / 3 外观 / 4 设置 / 5 插件
+    /// 0 消息 / 1 日志 / 2 人格 / 3 外观 / 4 设置 / 5 插件
     thumb_since: [Option<std::time::Instant>; 6],
     /// 「回到底部」按钮开始显示的时刻（滑入 + 淡入用）
     jump_since: Option<std::time::Instant>,
@@ -915,7 +922,8 @@ impl OpenQq {
             llm_base: "https://api.openai.com/v1".into(),
             llm_key: String::new(),
             llm_model: "gpt-4o-mini".into(),
-            ev_scroll: ChatScroll::new(false),
+            ev_scroll: ChatScroll::new(true),
+            log_follow: true,
             messages: vec![
                 Msg { from: "系统".into(), time: "--:--".into(), text: "欢迎使用 RustQQ。在「设置」里填入 OneBot v11 正向 WebSocket 地址并连接，真实消息会显示在这里。".into(), images: vec![], mine: false, sess: None, born: std::time::Instant::now() },
             ],
@@ -1769,7 +1777,7 @@ impl OpenQq {
 
     /// 事件入列（最新在前）：超上限裁掉最旧的。
     pub(crate) fn push_event(&mut self, e: Event) {
-        // 顺手进「工作台 → 监控 → 日志」的环形缓冲，看最近发生了什么
+        // 统一进「日志」页的内存环；self.events 只留一份给内部状态 / 测试。
         logs::log(format!("[{}] {}  {}", e.time, e.kind, e.detail));
         self.events.insert(0, e);
         if self.events.len() > EVENT_CAP {
@@ -1820,7 +1828,7 @@ impl OpenQq {
     }
 
     /// 段数组 → bridge 的 `send_msg` 请求。图片描述符生成失败会随请求一起返回，
-    /// 由调用方决定什么时候进事件流（构造本身不碰事件流，才能在传输层里按需构造）。
+    /// 由调用方决定什么时候进日志（构造本身不碰日志，才能在传输层里按需构造）。
     pub(crate) fn send_request(
         mtype: &'static str,
         id: i64,
@@ -2030,7 +2038,7 @@ impl App for OpenQq {
             ui.column().w(200).h_fill().p(8).gap(2).bg(side_bg).children(|ui| {
                 ui.sidebar_label("RustQQ");
                 ui.sidebar_item(&mut self.page, Page::Messages, "消息").icon(IconName::MessageSquare);
-                ui.sidebar_item(&mut self.page, Page::Events, "事件流").icon(IconName::Zap);
+                ui.sidebar_item(&mut self.page, Page::Events, "日志").icon(IconName::Terminal);
                 ui.sidebar_item(&mut self.page, Page::Plugins, "插件").icon(IconName::Braces);
                 ui.sidebar_item(&mut self.page, Page::Persona, "人格").icon(IconName::User);
                 ui.sidebar_item(&mut self.page, Page::Look, "外观").icon(IconName::Palette);
@@ -2045,7 +2053,7 @@ impl App for OpenQq {
                 ui.row().w_fill().px(16).py(10).gap(10).children(|ui| {
                     let title = match self.page {
                         Page::Messages => "消息",
-                        Page::Events => "事件流",
+                        Page::Events => "日志",
                         Page::Plugins => "插件",
                         Page::Persona => "人格",
                         Page::Look => "外观",
@@ -2378,7 +2386,7 @@ fn main() -> Result<(), cpui::Error> {
     }
     // 测试入口：RUSTQQ_PAGE 指定启动页面（messages / events / plugins / …）
     match util::env_str("PAGE").as_deref() {
-        Some("events") => app.page = Page::Events,
+        Some("events") | Some("logs") => app.page = Page::Events,
         Some("plugins") => app.page = Page::Plugins,
         Some("persona") => app.page = Page::Persona,
         Some("look") => app.page = Page::Look,

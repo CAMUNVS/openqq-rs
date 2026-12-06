@@ -55,7 +55,7 @@ powershell -File packaging\build-release.ps1 -Version 0.2.7
 
 ## 特性
 
-- 八页界面：消息 / 事件流 / 插件 / 人格 / 外观 / 连接 / 工作台 / 设置
+- 八页界面：消息 / 日志 / 插件 / 人格 / 外观 / 连接 / 工作台 / 设置
 - **内置协议端（0.2.6）**：NapCat 4.18.41 与 SnowLuma 2.4.2 随安装包分发；设置页只选「原生 / 外置 / 直连」，外置再点 NapCat 或 SnowLuma 切换。exe、参数、工作目录、WebUI 端口、OneBot 反向 WS 全部由 RustQQ 自动生成，不需要装 Node，也不需要在 AstrBot 里手填地址
 - **AstrBot 反向 WS**：外置模式自动把协议端接到 `ws://127.0.0.1:6199/ws`，AstrBot 只负责回复；切换协议端会先停另一个，避免同一个 QQ 双回
 - 工作台（0.2.4.1 测试版，0.2.4.3 收口，0.2.5 布局对齐）：本地信息台、日志 / 进程监控、全局启动器（`Ctrl+K` / `Ctrl+Alt+Space`）、字幕 / 波形编辑器（SRT 读写、WAV / MP3 波形、MCI 播放）
@@ -126,7 +126,7 @@ node tools\mock-llm.cjs       # OpenAI 兼容 mock，http://127.0.0.1:18081/v1
 ```
 
 起 mock 后，在设置页把 WS 地址填 `ws://127.0.0.1:18080` 连接，发消息会在 1s 后收到「收到：…」；
-大模型链路填 Base `http://127.0.0.1:18081/v1`、Key 随意，事件流里能看到 `llm.request` → `llm.reply`。
+大模型链路填 Base `http://127.0.0.1:18081/v1`、Key 随意，日志里能看到 `llm.request` → `llm.reply`。
 `tools/test-*.ps1` 是 GUI 自动化模板（点击 / 滚动 / 截图 / 读帧率探针），路径按脚本自身位置推导。
 
 ## 已知限制
@@ -137,7 +137,7 @@ node tools\mock-llm.cjs       # OpenAI 兼容 mock，http://127.0.0.1:18081/v1
 - 时间显示固定按北京时间（UTC+8）
 - 入群欢迎目前仅 OneBot WS 通道触发，QQ 桥接未映射入群事件
 - QQ 热附着依赖上游注入层快照；QQ 大版本升级可能使 hook 失效（当前验证版本 9.9.38-54985）
-- 事件流 / 消息各留最近 2000 条
+- 日志 / 消息各留最近 2000 条
 
 ## FAQ
 

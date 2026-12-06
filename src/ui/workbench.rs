@@ -1,7 +1,7 @@
-//! 工作台：本地信息台 / 日志与进程监控 / 启动器 / 字幕波形。
+//! 工作台：本地信息台 / 进程监控 / 启动器 / 字幕波形。
 //!
 //! 四个工具放在同一页的标签里，侧栏只占一项；启动器另外有 Ctrl+K 与全局热键，
-//! 不切页也能呼出。
+//! 不切页也能呼出。日志统一在侧栏「日志」页。
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -10,7 +10,6 @@ use cpui::{Color, Font, IconName, Key, Painter, Rect, Shortcut, Sizing, Style, T
 
 use crate::audio;
 use crate::launcher;
-use crate::logs;
 use crate::subtitle;
 use crate::sysmon::{self, human_bytes, human_rate, Snapshot};
 use crate::workbench::{PerfPane, Tab};
@@ -133,60 +132,7 @@ impl OpenQq {
     fn wb_monitor(&mut self, ui: &mut Ui<'_>) {
         let mon = self.monitor();
         let s = mon.snapshot();
-        match self.wb.mon_tab {
-            0 => self.wb_process_page(ui, &s),
-            _ => self.wb_logs(ui),
-        }
-    }
-
-    fn wb_logs(&mut self, ui: &mut Ui<'_>) {
-        ui.row().w_fill().gap(8).pb(8).children(|ui| {
-            ui.text("应用日志").text_size(18).font_medium();
-            ui.spacer();
-            ui.text_input(&mut self.wb.log_filter)
-                .placeholder("搜索日志")
-                .w(220);
-            self.monitor_toggle(ui);
-            if ui.button("清空").small().ghost().clicked() {
-                logs::clear();
-            }
-        });
-        ui.text("最近 400 条，保存在内存里").text_sm().muted();
-        let lines = logs::tail(300);
-        let q = self.wb.log_filter.trim().to_lowercase();
-        let shown: Vec<&String> = lines
-            .iter()
-            .filter(|line| q.is_empty() || line.to_lowercase().contains(&q))
-            .collect();
-        if !lines.is_empty() {
-            ui.text(format!("{} / {} 条", shown.len(), lines.len()))
-                .text_sm()
-                .muted();
-        }
-        if shown.is_empty() {
-            ui.text(if lines.is_empty() {
-                "暂无日志：连接、收发和事件变化会记录在这里。"
-            } else {
-                "没有匹配的日志。"
-            })
-            .muted();
-        }
-        ui.scroll().w_fill().h_fill().children(|ui| {
-            for line in shown.iter().rev() {
-                ui.text(*line).text_sm().muted();
-            }
-        });
-    }
-
-    fn monitor_toggle(&mut self, ui: &mut Ui<'_>) {
-        for (label, tab) in [("进程", 0u8), ("日志", 1u8)] {
-            let on = self.wb.mon_tab == tab;
-            let mut b = ui.button(label).small();
-            b = if on { b.primary() } else { b.ghost() };
-            if b.clicked() {
-                self.wb.mon_tab = tab;
-            }
-        }
+        self.wb_process_page(ui, &s);
     }
 
     fn wb_process_page(&mut self, ui: &mut Ui<'_>, s: &Snapshot) {
@@ -246,7 +192,6 @@ impl OpenQq {
             {
                 copy_path = true;
             }
-            self.monitor_toggle(ui);
         });
         if refresh {
             ui.request_repaint();
@@ -462,7 +407,7 @@ impl OpenQq {
         let mut items: Vec<Item> = Vec::new();
         for (page, name) in [
             (Page::Messages, "消息"),
-            (Page::Events, "事件流"),
+            (Page::Events, "日志"),
             (Page::Plugins, "插件"),
             (Page::Persona, "人格"),
             (Page::Look, "外观"),

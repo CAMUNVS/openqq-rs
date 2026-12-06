@@ -29,7 +29,6 @@ impl OpenQq {
         let current_mode = self.svc.cfg.mode;
         let current_endpoint = self.svc.cfg.endpoint;
         let mode_text = self.mode_line();
-        let logs = self.svc.tail(40);
         let panel_url = match current_mode {
             crate::services::Mode::External => self.svc.cfg.svc(current_endpoint.kind()).webui.clone(),
             // 直连模式的 AstrBot 面板走下面的独立入口，避免两个按钮打开同一个地址。
@@ -50,7 +49,7 @@ impl OpenQq {
             },
             |ui| {
             ui.heading("运行模式");
-            ui.text("只选一种。路径、参数和启动命令会自动检测，结果显示在下面的日志里。")
+            ui.text("只选一种。路径、参数和启动命令会自动检测，结果写入「日志」页。")
                 .text_sm()
                 .muted();
             let theme = ui.theme();
@@ -121,10 +120,8 @@ impl OpenQq {
             ui.text(mode_text.as_str()).text_sm();
 
             ui.row().w_fill().gap(8).children(|ui| {
-                ui.text("运行日志").font_bold();
-                ui.text("自动检测、启动、连接、报错都在这里")
-                    .text_sm()
-                    .muted();
+                ui.text("服务控制").text_sm().muted();
+                ui.text("启动 / 连接 / 报错统一看「日志」页").text_sm().muted();
                 ui.spacer();
                 if !panel_url.is_empty()
                     && ui
@@ -147,19 +144,6 @@ impl OpenQq {
                 }
                 if ui.button("重新检测").small().ghost().clicked() {
                     redetect = true;
-                }
-            });
-            ui.card().w_fill().p(10).children(|ui| {
-                if logs.is_empty() {
-                    ui.text("还没有日志。选择模式后会自动检测并记录。")
-                        .text_sm()
-                        .muted();
-                } else {
-                    ui.scroll().w_fill().h(150.0).children(|ui| {
-                        for line in logs.iter().rev() {
-                            ui.text(line).text_sm().muted();
-                        }
-                    });
                 }
             });
             ui.separator();
@@ -266,7 +250,7 @@ impl OpenQq {
                 }
             });
             ui.text(
-                "开启后：其他会话的回复、禁言 / 撤回等动作、定时说说都不会发出，只在事件流记一条拦截。",
+                "开启后：其他会话的回复、禁言 / 撤回等动作、定时说说都不会发出，只在日志记一条拦截。",
             )
             .text_sm()
             .muted();
@@ -334,7 +318,7 @@ impl OpenQq {
         }
         if redetect {
             self.autodetect_services();
-            self.status = "已重新检测服务；结果见运行日志".into();
+            self.status = "已重新检测服务；结果见「日志」页".into();
         }
         if login_qzone {
             self.start_qzone_login();

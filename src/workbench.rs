@@ -54,11 +54,7 @@ pub(crate) struct Workbench {
     pub info_last: Option<PerfPane>,
     /// 1 秒唤醒线程是否已起（监控页刷新用，不靠 60fps 空转）
     pub waker_started: bool,
-    /// 监控子页：0 进程 / 1 日志
-    pub mon_tab: u8,
     pub proc_filter: String,
-    /// 日志页过滤：按行内文本搜索
-    pub log_filter: String,
     pub proc_sel: Option<usize>,
     /// 信息台当前选中的组件（任务管理器「性能」页的左侧列表）
     pub info_pane: PerfPane,
