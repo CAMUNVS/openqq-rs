@@ -1,11 +1,11 @@
 # 上游 OpenQQ 原项目 Rust 重写交接
 
-> 状态：交接基线（边界已定，规划 + 现状盘点）  
+> 状态：R2 已完成，当前运行与交接细节见 [HANDOVER-R2.md](HANDOVER-R2.md)  
 > 最后更新：2026-12-06  
 > 适用仓库：`CAMUNVS/openqq-rs`  
 > 上游：`feijx3/OpenQQ`（AGPL-3.0-or-later）  
-> 建议分支：`upstream-parity`（不要直接在 `native-clean` 或 0.3 主线上做）  
-> 相关文档：[HANDOVER.md](HANDOVER.md)、[HANDOVER-0.4.md](HANDOVER-0.4.md)、[docs/qqbridge-protocol.md](docs/qqbridge-protocol.md)、[docs/onebot-parity.md](docs/onebot-parity.md)
+> 当前分支：`upstream-parity`（不要直接在 `native-clean` 或 0.3 主线上做）  
+> 相关文档：[HANDOVER-R2.md](HANDOVER-R2.md)、[HANDOVER.md](HANDOVER.md)、[HANDOVER-0.4.md](HANDOVER-0.4.md)、[docs/qqbridge-protocol.md](docs/qqbridge-protocol.md)、[docs/onebot-parity.md](docs/onebot-parity.md)
 
 ## 0. 一句话
 
