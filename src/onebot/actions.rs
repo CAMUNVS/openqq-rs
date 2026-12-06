@@ -45,6 +45,34 @@ pub async fn dispatch(st: &State, action: &str, params: &Value) -> Value {
             Ok(gid) => call(st, "get_group_member_list", json!({ "group_id": gid })).await,
             Err(e) => fail(e.code, e.message),
         },
+        "get_group_info" => match want_id(params, "group_id") {
+            Ok(gid) => {
+                call(
+                    st,
+                    "get_group_info",
+                    json!({
+                        "group_id": gid,
+                        "no_cache": params.get("no_cache").map(truthy).unwrap_or(false),
+                    }),
+                )
+                .await
+            }
+            Err(e) => fail(e.code, e.message),
+        },
+        "get_stranger_info" => match want_id(params, "user_id") {
+            Ok(uid) => {
+                call(
+                    st,
+                    "get_stranger_info",
+                    json!({
+                        "user_id": uid,
+                        "no_cache": params.get("no_cache").map(truthy).unwrap_or(false),
+                    }),
+                )
+                .await
+            }
+            Err(e) => fail(e.code, e.message),
+        },
         "get_group_member_info" => {
             match (want_id(params, "group_id"), want_id(params, "user_id")) {
                 (Ok(gid), Ok(uid)) => {
@@ -106,6 +134,95 @@ pub async fn dispatch(st: &State, action: &str, params: &Value) -> Value {
             }
             (Err(e), _) | (_, Err(e)) => fail(e.code, e.message),
         },
+        "set_group_leave" => match want_id(params, "group_id") {
+            Ok(gid) => {
+                call(
+                    st,
+                    "set_group_leave",
+                    json!({
+                        "group_id": gid,
+                        "is_dismiss": params.get("is_dismiss").map(truthy).unwrap_or(false),
+                    }),
+                )
+                .await
+            }
+            Err(e) => fail(e.code, e.message),
+        },
+        "set_group_name" => match (want_id(params, "group_id"), want_text(params, "group_name", false)) {
+            (Ok(gid), Ok(name)) => {
+                call(st, "set_group_name", json!({ "group_id": gid, "group_name": name })).await
+            }
+            (Err(e), _) | (_, Err(e)) => fail(e.code, e.message),
+        },
+        "set_group_card" => {
+            match (want_id(params, "group_id"), want_id(params, "user_id"), want_text(params, "card", true)) {
+                (Ok(gid), Ok(uid), Ok(card)) => {
+                    call(
+                        st,
+                        "set_group_card",
+                        json!({ "group_id": gid, "user_id": uid, "card": card }),
+                    )
+                    .await
+                }
+                (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => fail(e.code, e.message),
+            }
+        }
+        "set_group_admin" => match (want_id(params, "group_id"), want_id(params, "user_id")) {
+            (Ok(gid), Ok(uid)) => {
+                call(
+                    st,
+                    "set_group_admin",
+                    json!({
+                        "group_id": gid,
+                        "user_id": uid,
+                        "enable": params.get("enable").map(truthy).unwrap_or(true),
+                    }),
+                )
+                .await
+            }
+            (Err(e), _) | (_, Err(e)) => fail(e.code, e.message),
+        },
+        "set_group_add_request" => match want_text(params, "flag", false) {
+            Ok(flag) => {
+                call(
+                    st,
+                    "set_group_add_request",
+                    json!({
+                        "flag": flag,
+                        "approve": params.get("approve").map(truthy).unwrap_or(true),
+                        "reason": params.get("reason").and_then(Value::as_str).unwrap_or(""),
+                    }),
+                )
+                .await
+            }
+            Err(e) => fail(e.code, e.message),
+        },
+        "set_friend_add_request" => match want_text(params, "flag", false) {
+            Ok(flag) => {
+                call(
+                    st,
+                    "set_friend_add_request",
+                    json!({
+                        "flag": flag,
+                        "approve": params.get("approve").map(truthy).unwrap_or(true),
+                        "remark": params.get("remark").and_then(Value::as_str).unwrap_or(""),
+                    }),
+                )
+                .await
+            }
+            Err(e) => fail(e.code, e.message),
+        },
+        "send_like" => match want_id(params, "user_id") {
+            Ok(uid) => {
+                let times = params.get("times").and_then(loose_i64).unwrap_or(1);
+                if !(1..=20).contains(&times) {
+                    return fail(1400, "times 必须在 1..20");
+                }
+                call(st, "send_like", json!({ "user_id": uid, "times": times })).await
+            }
+            Err(e) => fail(e.code, e.message),
+        },
+        "set_msg_emoji_like" => emoji_like(st, params).await,
         other => fail(1404, format!("不支持的 action：{other}")),
     }
 }
@@ -292,6 +409,54 @@ async fn delete_msg(st: &State, params: &Value) -> Value {
         );
     }
     call(st, "delete_msg", Value::Object(p)).await
+}
+
+/// 群消息表情回应：整数 id → 原始 id + 会话上下文。
+async fn emoji_like(st: &State, params: &Value) -> Value {
+    let Some(id) = params.get("message_id").and_then(loose_i64) else {
+        return fail(1400, "set_msg_emoji_like 缺 message_id");
+    };
+    let Some(raw) = st.resolve_msg_id(id) else {
+        return fail(1404, format!("未知 message_id：{id}"));
+    };
+    let Some((mtype, peer)) = st.msg_ref(id) else {
+        return fail(1404, "这条消息没有会话上下文，不能加表情回应");
+    };
+    if mtype != "group" {
+        return fail(1400, "只有群消息可以添加表情回应");
+    }
+    let emoji = match params.get("emoji_id") {
+        Some(Value::Number(n)) => n.to_string(),
+        Some(Value::String(s)) => s.clone(),
+        _ => return fail(1400, "set_msg_emoji_like 缺 emoji_id"),
+    };
+    call(
+        st,
+        "set_msg_emoji_like",
+        json!({
+            "message_id": raw.clone(),
+            "openqq_ref": {
+                "chatType": 2,
+                "peerUid": peer.to_string(),
+                "msgId": raw,
+            },
+            "emoji_id": emoji,
+            "set": params.get("set").map(truthy).unwrap_or(true),
+        }),
+    )
+    .await
+}
+
+fn want_text(params: &Value, key: &str, allow_empty: bool) -> Result<String, ActionError> {
+    let s = params
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| ActionError::bad(format!("缺 {key}（或不是字符串）")))?;
+    if !allow_empty && s.trim().is_empty() {
+        return Err(ActionError::bad(format!("{key} 不能为空")));
+    }
+    Ok(s)
 }
 
 fn want_id(params: &Value, key: &str) -> Result<i64, ActionError> {
@@ -734,5 +899,65 @@ mod tests {
         let resp = dispatch(&st, "set_group_ban", &json!({"group_id": 1})).await;
         assert_eq!(resp["retcode"], 1400);
         assert!(resp["message"].as_str().unwrap().contains("user_id"));
+    }
+
+    #[tokio::test]
+    async fn 群名片_群名_入群申请都透传() {
+        let st = State::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        st.attach_outbox(tx);
+        std::thread::spawn(move || {
+            let out = rx.recv().unwrap();
+            assert_eq!(out.request["action"], "set_group_card");
+            assert_eq!(out.request["params"]["group_id"], 1);
+            assert_eq!(out.request["params"]["user_id"], 42);
+            assert_eq!(out.request["params"]["card"], "新名片");
+            out.reply.send(json!({"status":"ok","retcode":0,"data":null})).unwrap();
+            let out = rx.recv().unwrap();
+            assert_eq!(out.request["action"], "set_group_name");
+            assert_eq!(out.request["params"]["group_name"], "新群名");
+            out.reply.send(json!({"status":"ok","retcode":0,"data":null})).unwrap();
+            let out = rx.recv().unwrap();
+            assert_eq!(out.request["action"], "set_group_add_request");
+            assert_eq!(out.request["params"]["flag"], "g:1:2:3");
+            assert_eq!(out.request["params"]["approve"], false);
+            out.reply.send(json!({"status":"ok","retcode":0,"data":null})).unwrap();
+        });
+        let r = dispatch(&st, "set_group_card", &json!({"group_id": 1, "user_id": 42, "card": "新名片"})).await;
+        assert_eq!(r["retcode"], 0);
+        let r = dispatch(&st, "set_group_name", &json!({"group_id": 1, "group_name": "新群名"})).await;
+        assert_eq!(r["retcode"], 0);
+        let r = dispatch(
+            &st,
+            "set_group_add_request",
+            &json!({"flag": "g:1:2:3", "approve": false}),
+        )
+        .await;
+        assert_eq!(r["retcode"], 0);
+    }
+
+    #[tokio::test]
+    async fn 表情回应把整数id还原成openqq_ref() {
+        let st = State::default();
+        let id = st.intern_msg_id("777");
+        st.remember_ref(id, "group", 20000002);
+        let (tx, rx) = std::sync::mpsc::channel();
+        st.attach_outbox(tx);
+        std::thread::spawn(move || {
+            let out = rx.recv().unwrap();
+            assert_eq!(out.request["action"], "set_msg_emoji_like");
+            assert_eq!(out.request["params"]["message_id"], "777");
+            assert_eq!(out.request["params"]["openqq_ref"]["chatType"], 2);
+            assert_eq!(out.request["params"]["openqq_ref"]["peerUid"], "20000002");
+            assert_eq!(out.request["params"]["emoji_id"], "128512");
+            out.reply.send(json!({"status":"ok","retcode":0,"data":null})).unwrap();
+        });
+        let r = dispatch(
+            &st,
+            "set_msg_emoji_like",
+            &json!({"message_id": id, "emoji_id": 128512}),
+        )
+        .await;
+        assert_eq!(r["retcode"], 0);
     }
 }
