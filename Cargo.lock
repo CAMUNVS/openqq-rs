@@ -1919,27 +1919,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
-name = "openqq-rs"
-version = "0.2.4"
-dependencies = [
- "ab_glyph",
- "base64",
- "cpui",
- "futures-util",
- "hound",
- "image",
- "minimp3",
- "rusqlite",
- "serde",
- "serde_json",
- "sysinfo",
- "tokio",
- "tokio-tungstenite",
- "ureq",
- "windows-sys 0.59.0",
-]
-
-[[package]]
 name = "orbclient"
 version = "0.3.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2339,6 +2318,27 @@ dependencies = [
  "ring",
  "rustls-pki-types",
  "untrusted",
+]
+
+[[package]]
+name = "rustqq"
+version = "0.2.4"
+dependencies = [
+ "ab_glyph",
+ "base64",
+ "cpui",
+ "futures-util",
+ "hound",
+ "image",
+ "minimp3",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "tokio",
+ "tokio-tungstenite",
+ "ureq",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

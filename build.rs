@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const COMPANY: &str = "CAMUNVS";
-const PRODUCT: &str = "OpenQQ-rs";
+const PRODUCT: &str = "RustQQ";
 
 fn main() {
     println!("cargo:rerun-if-changed=app.rc");
@@ -21,11 +21,14 @@ fn main() {
 
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     // Cargo 的 package.version 只认三段 semver，测试版 0.2.4.1 进不去；
-    // 出包脚本用 OPENQQ_VERSION 单独注入四段版本，exe 属性页和安装器保持一致。
-    let version = std::env::var("OPENQQ_VERSION")
+    // 出包脚本用 RUSTQQ_VERSION 单独注入四段版本，exe 属性页和安装器保持一致。
+    // 旧 OPENQQ_VERSION 仍兼容，免得旧出包脚本突然不认版本。
+    let version = std::env::var("RUSTQQ_VERSION")
         .ok()
         .filter(|v| !v.trim().is_empty())
+        .or_else(|| std::env::var("OPENQQ_VERSION").ok().filter(|v| !v.trim().is_empty()))
         .unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".into()));
+    println!("cargo:rerun-if-env-changed=RUSTQQ_VERSION");
     println!("cargo:rerun-if-env-changed=OPENQQ_VERSION");
 
     let rc_exe = find_rc();
@@ -66,13 +69,14 @@ fn main() {
     // 上游快照目录不再参与构建；没构建过 native 就跳过——
     // 「没有 native 也能编译、能启动并给出提示」正是 M1 的验收条件。
     // 找产物目录别数层级：cargo 版本间 build/ 下层级布局会变，
-    // 认「放着 openqq-rs.exe 或名字等于 PROFILE 的那个祖先目录」才稳。
+    // 认「放着 rustqq.exe（旧构建可能是 openqq-rs.exe）或名字等于 PROFILE 的那个祖先目录」才稳。
     let src = Path::new("native");
     let profile = std::env::var("PROFILE").unwrap_or_default();
     let target_dir = out
         .ancestors()
         .find(|a| {
-            a.join("openqq-rs.exe").exists()
+            a.join("rustqq.exe").exists()
+                || a.join("openqq-rs.exe").exists()
                 || a.file_name().and_then(|n| n.to_str()) == Some(profile.as_str())
         });
     if let Some(profile_dir) = target_dir {
@@ -162,12 +166,12 @@ BEGIN
             VALUE "CompanyName", "{COMPANY}"
             VALUE "FileDescription", "{PRODUCT}"
             VALUE "FileVersion", "{version}"
-            VALUE "InternalName", "openqq-rs"
+            VALUE "InternalName", "rustqq"
             VALUE "LegalCopyright", "AGPL-3.0-or-later. QQ NT injection layer (c) feijx3/OpenQQ contributors."
-            VALUE "OriginalFilename", "openqq-rs.exe"
+            VALUE "OriginalFilename", "rustqq.exe"
             VALUE "ProductName", "{PRODUCT}"
             VALUE "ProductVersion", "{version}"
-            VALUE "Comments", "非官方 Rust 重写，与上游无隶属关系"
+            VALUE "Comments", "RustQQ：独立维护的 QQ 桌面客户端；注入层为上游快照衍生"
         END
     END
     BLOCK "VarFileInfo"

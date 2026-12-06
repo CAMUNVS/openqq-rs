@@ -1,8 +1,23 @@
 //! 公共小工具：字符安全截断、时间格式化、运行期路径定位、原子写盘。
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::OnceLock;
+
+/// 读产品环境变量：优先 `RUSTQQ_*`，回退旧的 `OPENQQ_*`。
+/// 改名后旧启动脚本、计划任务和测试脚本不用立刻重写，配置也不会突然丢。
+pub fn env_str(key: &str) -> Option<String> {
+    std::env::var(format!("RUSTQQ_{key}"))
+        .ok()
+        .or_else(|| std::env::var(format!("OPENQQ_{key}")).ok())
+}
+
+/// 同 [`env_str`]，用于路径等非 UTF-8 安全的值。
+pub fn env_os(key: &str) -> Option<OsString> {
+    std::env::var_os(format!("RUSTQQ_{key}"))
+        .or_else(|| std::env::var_os(format!("OPENQQ_{key}")))
+}
 
 /// 按字符截断，超长补省略号。
 /// 绝不能用 `String::truncate`——那是字节级截断，切在半个汉字上会直接 panic。
@@ -36,11 +51,11 @@ pub fn open_url(url: &str) {
     }
 }
 
-/// 程序所在目录：发布版取 exe 所在目录，可用 `OPENQQ_HOME` 覆盖。
+/// 程序所在目录：发布版取 exe 所在目录，可用 `RUSTQQ_HOME`（兼容旧 `OPENQQ_HOME`）覆盖。
 /// 不要退回 `env!("CARGO_MANIFEST_DIR")`：那是编译期源码路径，烧进 exe
 /// 换台机器就失效（还把开发者目录泄露出去）。
 pub fn app_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("OPENQQ_HOME") {
+    if let Some(dir) = env_str("HOME") {
         if !dir.trim().is_empty() {
             return PathBuf::from(dir);
         }
@@ -57,14 +72,14 @@ pub fn qzone_cookie_path() -> PathBuf {
 }
 
 /// 注入器资源定位（`qqbridge-launch.exe` / `qqbridge-hook.dll` / `hook/hook.js`）：
-/// 优先 `OPENQQ_NATIVE_DIR`，其次 exe 旁 `native/`。
+/// 优先 `RUSTQQ_NATIVE_DIR`（兼容旧 `OPENQQ_NATIVE_DIR`），其次 exe 旁 `native/`。
 ///
 /// 0.4 起 native 是自有实现（见 HANDOVER-0.4.md），上游 `third_party/openqq-native`
 /// 不再进构建和安装包，也就不再作为候选目录——分支上没构建 native 时这里直接
 /// 返回可读的错误，界面照常启动，只提示「还没构建 native」。
 pub fn native_paths() -> Result<(String, String, String), String> {
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(dir) = std::env::var("OPENQQ_NATIVE_DIR") {
+    if let Some(dir) = env_str("NATIVE_DIR") {
         if !dir.trim().is_empty() {
             candidates.push(PathBuf::from(dir));
         }
@@ -99,7 +114,7 @@ pub fn native_paths() -> Result<(String, String, String), String> {
     Err(format!(
         "找不到注入器资源（新布局 bin/qqbridge-launch.exe、bin/qqbridge-hook.dll、hook/hook.js；\
          旧布局 bin/openqq-launch.exe、bin/openqq-bootstrap.dll、session.cjs）。\
-         找过：{}。先在 native/ 里按 HANDOVER-0.4.md §3 构建，或用 OPENQQ_NATIVE_DIR 指到有资源的目录。",
+         找过：{}。先在 native/ 里按 HANDOVER-0.4.md §3 构建，或用 RUSTQQ_NATIVE_DIR 指到有资源的目录。",
         tried.join("、")
     ))
 }

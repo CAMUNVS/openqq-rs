@@ -729,7 +729,7 @@ mod tests {
 
     #[test]
     fn image_plan_gets_openqq_media() {
-        let path = std::env::temp_dir().join(format!("openqq-media-{}.png", std::process::id()));
+        let path = std::env::temp_dir().join(format!("rustqq-media-{}.png", std::process::id()));
         let img = image::RgbaImage::from_pixel(3, 2, image::Rgba([1, 2, 3, 255]));
         image::DynamicImage::ImageRgba8(img)
             .save_with_format(&path, image::ImageFormat::Png)

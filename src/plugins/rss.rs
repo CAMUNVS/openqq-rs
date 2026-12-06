@@ -116,7 +116,7 @@ fn flog(msg: &str) {
 
 fn http(url: &str) -> Result<String, String> {
     let resp = ureq::get(url)
-        .set("User-Agent", "OpenQQ-rs/0.2 (RSS reader)")
+        .set("User-Agent", "RustQQ/0.2 (RSS reader)")
         .set("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml, */*")
         // 不让服务器压缩：省得自己解 gzip
         .set("Accept-Encoding", "identity")

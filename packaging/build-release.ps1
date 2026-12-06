@@ -14,6 +14,8 @@ Set-Location $root
 
 # 安装器里的版本号（界面、VERSIONINFO、注册表 DisplayVersion）都跟着这个走，
 # 否则 installer 自己的 crate 版本永远停在 0.x，属性面板和实际发布版对不上。
+$env:RUSTQQ_VERSION = $Version
+# 旧脚本仍读 OPENQQ_VERSION，保留一份兼容值
 $env:OPENQQ_VERSION = $Version
 
 # ---- 环境：把 rc.exe 拉进 PATH，否则 exe 会静默没有图标 ----
@@ -75,7 +77,7 @@ $dist = Join-Path $root "dist"
 $pkg = Join-Path $dist "pkg"
 if (Test-Path $pkg) { Remove-Item -Recurse -Force $pkg }
 New-Item -ItemType Directory -Path $pkg -Force | Out-Null
-Copy-Item "target\release\openqq-rs.exe" $pkg
+Copy-Item "target\release\rustqq.exe" $pkg
 Copy-Item "qzone-login\target\release\qzone-login.exe" $pkg
 # native 只在构建过的时候带上：0.4 M1 起 native 是自有实现，分支上没构建就没有，
 # 这种包照样能出（挂接 QQ 时会提示缺 native），不能因为缺目录直接打包失败。
@@ -106,11 +108,11 @@ if (Test-Path (Join-Path $pkg "third_party")) {
 # 卸载器还没编出来就只能退化成「复制安装器自身」那个 8MB 的大块头。
 Write-Host "[4/6] 编译卸载器"
 Push-Location "packaging\installer"
-& $cargo build --release --bin openqq-rs-uninstaller
+& $cargo build --release --bin rustqq-uninstaller
 $code = $LASTEXITCODE
 if ($code -eq 0) {
     Write-Host "[5/6] 编译安装器（嵌入载荷与卸载器）"
-    & $cargo build --release --bin openqq-rs-setup
+    & $cargo build --release --bin rustqq-setup
     $code = $LASTEXITCODE
 }
 Pop-Location
@@ -118,19 +120,19 @@ if ($code -ne 0) { throw "安装器编译失败" }
 
 # ---- 4. 出包 ----
 Write-Host "[6/6] 打 zip + 收安装包 + 校验和"
-$stage = Join-Path $dist "OpenQQ-rs-$Version-win64"
+$stage = Join-Path $dist "RustQQ-$Version-win64"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 Copy-Item "$pkg\*" $stage -Recurse
-Compress-Archive -Path $stage -DestinationPath (Join-Path $dist "OpenQQ-rs-$Version-win64-portable.zip") -CompressionLevel Optimal -Force
-Copy-Item "packaging\installer\target\release\openqq-rs-setup.exe" (Join-Path $dist "OpenQQ-rs-Setup-$Version.exe") -Force
+Compress-Archive -Path $stage -DestinationPath (Join-Path $dist "RustQQ-$Version-win64-portable.zip") -CompressionLevel Optimal -Force
+Copy-Item "packaging\installer\target\release\rustqq-setup.exe" (Join-Path $dist "RustQQ-Setup-$Version.exe") -Force
 
 # 校验和：只算当前版本的两个资产，别把 dist 里旧版本一起写进发布文件。
 # 不依赖 Get-FileHash（VsDevCmd 会改 PSModulePath，模块可能加载不到）
 $sha = [System.Security.Cryptography.SHA256]::Create()
 $assets = @(
-    (Join-Path $dist "OpenQQ-rs-$Version-win64-portable.zip"),
-    (Join-Path $dist "OpenQQ-rs-Setup-$Version.exe")
+    (Join-Path $dist "RustQQ-$Version-win64-portable.zip"),
+    (Join-Path $dist "RustQQ-Setup-$Version.exe")
 )
 $lines = foreach ($f in $assets) {
     if (-not (Test-Path $f)) { throw "缺少产物：$f" }

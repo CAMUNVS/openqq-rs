@@ -12,15 +12,17 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const COMPANY: &str = "CAMUNVS";
-const PRODUCT: &str = "OpenQQ-rs";
+const PRODUCT: &str = "RustQQ";
 
 fn main() {
     let crate_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    let version = std::env::var("OPENQQ_VERSION")
+    let version = std::env::var("RUSTQQ_VERSION")
         .ok()
         .filter(|v| !v.trim().is_empty())
+        .or_else(|| std::env::var("OPENQQ_VERSION").ok().filter(|v| !v.trim().is_empty()))
         .unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".into()));
+    println!("cargo:rerun-if-env-changed=RUSTQQ_VERSION");
     println!("cargo:rerun-if-env-changed=OPENQQ_VERSION");
 
     let ico = crate_dir.join("../../assets/app.ico");
@@ -37,8 +39,8 @@ fn main() {
     }
 
     let jobs = [
-        ("setup", "OpenQQ-rs 安装程序", "OpenQQ-rs-Setup.exe", "openqq-rs-setup"),
-        ("uninstall", "OpenQQ-rs 卸载程序", "uninstall.exe", "openqq-rs-uninstaller"),
+        ("setup", "RustQQ 安装程序", "RustQQ-Setup.exe", "rustqq-setup"),
+        ("uninstall", "RustQQ 卸载程序", "uninstall.exe", "rustqq-uninstaller"),
     ];
     for (stem, desc, orig, bin) in jobs {
         let rc_file = out.join(format!("{stem}.rc"));
@@ -101,7 +103,7 @@ fn main() {
         .and_then(Path::parent)
         .map(Path::to_path_buf)
         .unwrap_or_default();
-    let uninstaller = profile_dir.join("openqq-rs-uninstaller.exe");
+    let uninstaller = profile_dir.join("rustqq-uninstaller.exe");
 
     if uninstaller.is_file() {
         let _ = writeln!(
@@ -120,7 +122,7 @@ fn main() {
         println!("cargo:rerun-if-changed={}", uninstaller.display());
         println!(
             "cargo:warning=没找到 {}，卸载器将回退为复制安装器自身。\
-             要生成精简卸载器，先执行 cargo build --release --bin openqq-rs-uninstaller",
+             要生成精简卸载器，先执行 cargo build --release --bin rustqq-uninstaller",
             uninstaller.display()
         );
     }

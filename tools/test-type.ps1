@@ -1,12 +1,12 @@
 $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
-Get-Process openqq-rs -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process rustqq -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 500
 Remove-Item frames.log -ErrorAction SilentlyContinue
 Remove-Item cpui-trace.log -ErrorAction SilentlyContinue
-$env:OPENQQ_WS_URL = "ws://127.0.0.1:18080"; $env:OPENQQ_PAGE = "settings"; $env:OPENQQ_FPS = "1"; $env:OPENQQ_TRACE = "1"
-$p = Start-Process target\debug\openqq-rs.exe -PassThru
+$env:RUSTQQ_WS_URL = "ws://127.0.0.1:18080"; $env:RUSTQQ_PAGE = "settings"; $env:RUSTQQ_FPS = "1"; $env:RUSTQQ_TRACE = "1"
+$p = Start-Process target\debug\rustqq.exe -PassThru
 Start-Sleep 3
 
 Add-Type -AssemblyName System.Drawing,System.Windows.Forms

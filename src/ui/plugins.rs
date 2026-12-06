@@ -140,8 +140,8 @@ impl OpenQq {
                                                             ui.show_file_dialog(
                                                                 "import-plugin",
                                                                 FileDialog::open_file()
-                                                                    .title("选择 OpenQQ 插件文件")
-                                                                    .filter("OpenQQ 插件", &["json"]),
+                                                                    .title("选择 RustQQ 插件文件")
+                                                                    .filter("RustQQ 插件", &["json"]),
                                                             );
                                                         }
                                                     });

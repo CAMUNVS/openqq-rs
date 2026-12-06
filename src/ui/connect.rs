@@ -38,8 +38,8 @@ impl OpenQq {
                 } else {
                     ui.badge("未启动");
                 }
-                let addr = std::env::var("OPENQQ_ONEBOT_ADDR")
-                    .unwrap_or_else(|_| "127.0.0.1:6700".into());
+                let addr = crate::util::env_str("ONEBOT_ADDR")
+                    .unwrap_or_else(|| "127.0.0.1:6700".into());
                 ui.text(format!("地址：{addr}；HTTP 与 WS 共用一个端口"))
                     .text_sm()
                     .muted();

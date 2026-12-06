@@ -29,7 +29,7 @@ pub fn start_menu_dir() -> Option<PathBuf> {
     known_folder(&FOLDERID_Programs)
 }
 
-/// 默认安装位置：`%LOCALAPPDATA%\Programs\OpenQQ-rs`
+/// 默认安装位置：`%LOCALAPPDATA%\Programs\RustQQ`
 ///
 /// 装在这里而不是 Program Files，是因为程序把 settings.json 写在 exe 旁边：
 /// 系统目录对普通进程只读，UAC 虚拟化会让「保存设置」看起来成功、重启就丢。

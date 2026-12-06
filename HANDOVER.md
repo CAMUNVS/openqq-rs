@@ -1,4 +1,4 @@
-# OpenQQ-rs 交接文档
+# RustQQ 交接文档
 
 > 一个用 Rust 重写的 QQ 机器人桌面客户端。替代上游 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ) 的 WebUI：
 > 上游是 Node + 浏览器页面，这一版是**纯原生单进程**——C++ 注入 QQ NT → 命名管道 → Rust 宿主 → CPU 光栅界面直接画在窗口里。
@@ -11,7 +11,7 @@
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│ openqq-rs.exe  (Rust, 单进程主程序)                              │
+│ rustqq.exe  (Rust, 单进程主程序)                              │
 │                                                                 │
 │  ┌──────────────┐   ┌──────────────┐   ┌──────────────────────┐ │
 │  │ 界面 cpui     │   │ 插件流水线    │   │ 大模型 llm.rs        │ │
@@ -79,7 +79,7 @@
 cmd /c "`"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat`" -arch=amd64 -host_arch=amd64 >nul 2>&1 && cd /d <项目根> && `"%USERPROFILE%\.cargo\bin\cargo.exe`" build"
 ```
 
-产物：`target\debug\openqq-rs.exe`。**整个 `target\debug` 目录拷到任意位置都能跑**——build.rs 会把注入器资源拷到产物旁 `native\`，运行期按「exe 旁」解析，不烧编译期路径。
+产物：`target\debug\rustqq.exe`。**整个 `target\debug` 目录拷到任意位置都能跑**——build.rs 会把注入器资源拷到产物旁 `native\`，运行期按「exe 旁」解析，不烧编译期路径。
 
 ### 3.2 debug 配置（重要）
 
@@ -104,7 +104,7 @@ opt-level = 3
 powershell -File packaging\build-release.ps1 -Version 0.1.0
 ```
 
-产出在 `dist/`：`OpenQQ-rs-<v>-win64-portable.zip`（≈3.3MB）、`OpenQQ-rs-Setup-<v>.exe`（≈12.4MB）、`SHA256SUMS.txt`。
+产出在 `dist/`：`RustQQ-<v>-win64-portable.zip`（≈3.3MB）、`RustQQ-Setup-<v>.exe`（≈12.4MB）、`SHA256SUMS.txt`。
 
 **安装器为什么自己写**（`packaging/installer/`）：机器上没有 Inno Setup / NSIS；更关键的是
 本程序把配置写在 exe 旁，装到 `Program Files` 会被 UAC 虚拟化，用户改设置永远存不上。
@@ -125,7 +125,7 @@ powershell -File packaging\build-release.ps1 -Version 0.1.0
 要点：
 
 - 载荷用 `build.rs` 生成 `include_bytes!` 表嵌进 exe，单文件、无需解压器
-- **构建顺序不能反**：先 `--bin openqq-rs-uninstaller`，再 `--bin openqq-rs-setup` ——
+- **构建顺序不能反**：先 `--bin rustqq-uninstaller`，再 `--bin rustqq-setup` ——
   安装器在构建期把卸载器 exe 嵌进去；没编出来就退化成「复制安装器自身」
 - `build.rs` 自己去找 Windows SDK 的 `rc.exe`（v0.1.0 直接依赖 PATH，没开 VS DevShell 时
   静默失败，发布出去的包没有图标也没有版本信息）

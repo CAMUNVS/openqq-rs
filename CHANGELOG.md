@@ -1,5 +1,24 @@
 # 更新日志
 
+## 未发布 — RustQQ 改名迁移
+
+产品名从 **OpenQQ-rs** 改为 **RustQQ**。这一版只动品牌、包名和默认路径，不改变桥接协议；旧配置和旧启动脚本继续可用。
+
+### 品牌与包
+- Cargo 包 / 可执行文件：`openqq-rs` / `openqq-rs.exe` → `rustqq` / `rustqq.exe`
+- 安装器与卸载器：`rustqq-setup` / `rustqq-uninstaller`；产物改为 `RustQQ-Setup-*.exe` 与 `RustQQ-*-win64-portable.zip`
+- 默认安装目录、控制面板卸载项、快捷方式、窗口标题、托盘与安装器文案统一为 RustQQ
+- 版本注入改用 `RUSTQQ_VERSION`，仍兼容旧 `OPENQQ_VERSION`
+
+### 兼容
+- 环境变量优先读 `RUSTQQ_*`，回退旧 `OPENQQ_*`（`HOME` / `NATIVE_DIR` / `ONEBOT_ADDR` / `ONEBOT_TOKEN` / 页面与调试开关）
+- 旧 `settings.json`、`plugins.json`、`data/` 不需要迁移；把 exe 换名后仍按原目录读取
+- 桥接协议字段 `openqq_media` / `openqq_ref` 和旧注入器文件名保留，原因是它们跟 QQ 内 hook 的 v1 帧格式绑定，不能只改宿主侧
+
+### 边界
+- 这只完成品牌层改名；`third_party/openqq-native` 仍是上游注入层快照，AGPL 署名与来源说明继续保留
+- 真正去掉 OpenQQ 依赖仍要看 0.4 的自有 launcher / bootstrap，不在本次改名范围
+
 ## 0.4.0-alpha — 未发布（`native-clean` 分支）
 
 0.4 的第一块：把 QQ 注入层从上游快照里摘出来，先让构建链和安装包跟 `third_party/openqq-native` 脱钩。这一版**没有 native**，挂接 QQ 会明确提示缺资源；OneBot 通道不受影响，界面、插件照常用。

@@ -2,7 +2,7 @@
 
 ## 与上游的关系（请先读这段）
 
-OpenQQ-rs 是 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ) 的**非官方** Rust 重实现，
+RustQQ（原名 OpenQQ-rs）是 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ) 的**非官方** Rust 重实现，
 由第三方开发者维护，与上游作者**没有隶属、合作或背书关系**。
 
 继承自上游的部分是 `third_party/openqq-native/`（QQ NT 注入层，14 个文件原样拷贝，
@@ -30,7 +30,7 @@ OpenQQ-rs 是 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ) 的**非官方**
 - 修改（Apache-2.0 §4(b) 要求声明）：
   - cpui-render/src/present/soft.rs：新增 `wait_vblank()` 帧节奏锁定（16.667ms 时间格对齐
     + `timeBeginPeriod(1)`），修正无锁帧绘制对 60Hz 屏持续错拍导致的微卡顿
-  - cpui/src/lib.rs、cpui-render/src/lib.rs：新增 `trace_log()` 插桩日志（`OPENQQ_TRACE=1` 启用）
+  - cpui/src/lib.rs、cpui-render/src/lib.rs：新增 `trace_log()` 插桩日志（`RUSTQQ_TRACE=1` 启用）
   - cpui/src/context.rs、cpui/src/app/runner.rs：draw/pass/present 分阶段计时插桩
   - 两个 crate 的 Cargo.toml：改用本地 path 依赖
 

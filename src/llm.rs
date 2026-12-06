@@ -277,7 +277,7 @@ mod tests {
 
     #[test]
     fn 图片能转成data_uri并缩放() {
-        let path = std::env::temp_dir().join("openqq_llm_vision_test.png");
+        let path = std::env::temp_dir().join("rustqq_llm_vision_test.png");
         let big = image::RgbImage::from_fn(2000, 1000, |x, y| image::Rgb([
             (x % 256) as u8,
             (y % 256) as u8,

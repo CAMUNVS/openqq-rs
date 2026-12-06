@@ -158,7 +158,7 @@ pub fn media_desc_source(src: &str) -> Result<Value, String> {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let path = std::env::temp_dir().join(format!(
-        "openqq-media-{}-{nonce}.{}",
+        "rustqq-media-{}-{nonce}.{}",
         std::process::id(),
         info.format
     ));
@@ -177,7 +177,7 @@ fn load_font() -> Option<FontArc> {
     static FONT: OnceLock<Option<FontArc>> = OnceLock::new();
     FONT.get_or_init(|| {
         let mut candidates: Vec<std::path::PathBuf> = Vec::new();
-        if let Ok(p) = std::env::var("OPENQQ_FONT") {
+        if let Some(p) = crate::util::env_str("FONT") {
             if !p.trim().is_empty() {
                 candidates.push(std::path::PathBuf::from(p));
             }

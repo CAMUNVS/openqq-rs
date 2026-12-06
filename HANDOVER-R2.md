@@ -1,4 +1,4 @@
-# OpenQQ-rs R2 交接
+# RustQQ R2 交接
 
 > 交接时间：2026-12-06  
 > 代码基线：`upstream-parity` @ `08e1ada`（本文档单独提交）  
@@ -23,13 +23,13 @@
 | 主仓库 | `C:\Users\TestUser\DoubaoWork\chats\2026-12-02\new-chat\openqq-rs` |
 | 主工作树分支 | `native-clean`（不要在这里做 R2 改动） |
 | R2 工作树 | `C:\Users\TestUser\DoubaoWork\chats\2026-12-02\new-chat\openqq-rs-parity` |
-| R2 分支 | `upstream-parity` |
+| R2 分支 | `upstream-parity`（改名实验分支 `rustqq-rename`） |
 | 稳定构建 target | `...\openqq-rs-parity\target` |
-| 稳定二进制 | `...\openqq-rs-parity\target\debug\openqq-rs.exe` |
+| 稳定二进制 | `...\openqq-rs-parity\target\debug\rustqq.exe` |
 | 测试运行目录 | `...\openqq-rs-parity\run-home`（未跟踪，含 settings / native / data / logs） |
 | 保活脚本 | `...\openqq-rs-parity\run-home\keep-alive.cmd` |
 | 计划任务 | `OpenQQRSParity`（交接时 State=Running） |
-| 已安装版本 | `C:\Users\TestUser\AppData\Local\Programs\OpenQQ-rs`，0.2.4.3，**不含 R2 改动** |
+| 已安装版本 | `C:\Users\TestUser\AppData\Local\Programs\OpenQQ-rs`，0.2.4.3，**不含 R2 改动**；新包默认装到 `Programs\RustQQ` |
 
 两个工作树共用同一个 Git 仓库，但构建目录必须分开。不要在 `openqq-rs\target` 里构建 parity 代码，否则会被主工作树的构建覆盖。
 
@@ -41,7 +41,7 @@
 QQ NT（Electron）
   └─ bootstrap.dll + hook.js          ← 进程内注入层，保留，不改
         ↕ 命名管道 / qqbridge 帧
-openqq-rs.exe（Rust 单进程）
+rustqq.exe（Rust 单进程）
   ├─ transport::qqbridge              ← 帧解析、事件转换、出站下发
   ├─ onebot 服务端                    ← HTTP + 正向 WS，同端口 6700
   ├─ cpui 原生 UI                     ← messages / events / connections / logs / settings
@@ -61,8 +61,8 @@ openqq-rs.exe（Rust 单进程）
 
 ### 3.1 连接与协议
 
-- `OPENQQ_ONEBOT_ADDR` 默认 `127.0.0.1:6700`，HTTP 和正向 WebSocket 共用同一监听端口。
-- Token 只从 `OPENQQ_ONEBOT_TOKEN` 读取；校验支持 `Authorization: Bearer/Token`、`token` 头、`access_token` query。没配 token 时只允许回环地址，非回环直接拒绝监听。
+- `RUSTQQ_ONEBOT_ADDR` 默认 `127.0.0.1:6700`，HTTP 和正向 WebSocket 共用同一监听端口。
+- Token 只从 `RUSTQQ_ONEBOT_TOKEN` 读取；校验支持 `Authorization: Bearer/Token`、`token` 头、`access_token` query。没配 token 时只允许回环地址，非回环直接拒绝监听。
 - WS 连上即发 `meta_event.lifecycle`（`sub_type=connect`），之后 30 秒一次 `meta_event.heartbeat`。
 - HTTP POST 支持标准 `{"action","params","echo"}`，也兼容把参数直接放 JSON 顶层（`/send_group_msg` 常见写法）。
 - 未接 QQ 桥时，查询类 action 返回 `retcode 100`；未知 action 返回 `retcode 1404` + 人话原因。
@@ -147,11 +147,11 @@ cargo build --manifest-path "$repo\Cargo.toml"
 测试环境变量：
 
 ```powershell
-$env:OPENQQ_HOME = "$repo\run-home"
-$env:OPENQQ_NATIVE_DIR = "$repo\run-home\native"
-$env:OPENQQ_ONEBOT_ADDR = '127.0.0.1:6700'
-$env:OPENQQ_PAGE = 'settings'
-& "$repo\target\debug\openqq-rs.exe"
+$env:RUSTQQ_HOME = "$repo\run-home"
+$env:RUSTQQ_NATIVE_DIR = "$repo\run-home\native"
+$env:RUSTQQ_ONEBOT_ADDR = '127.0.0.1:6700'
+$env:RUSTQQ_PAGE = 'settings'
+& "$repo\target\debug\rustqq.exe"
 ```
 
 前台直接启动只适合短测；**关闭启动它的 shell/工具会话会把 app 一起带走**。常驻请用计划任务：

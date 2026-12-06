@@ -2,7 +2,7 @@
 
 > 状态：草案（M1 定稿，M2 起按本文实现）
 > 最后更新：2026-12-04
-> 适用：`openqq-rs.exe` ↔ `qqbridge-hook.dll`（注入 QQ 进程内的 hook）
+> 适用：`rustqq.exe` ↔ `qqbridge-hook.dll`（注入 QQ 进程内的 hook）
 > 上位文档：`HANDOVER-0.4.md` §4
 
 ## 0. 一句话
@@ -13,7 +13,7 @@
 
 - 通道：Windows 命名管道。名字由 Rust 侧生成：`\\.\pipe\qqbridge-<32 hex>`，16 字节系统随机数。
   - **改名要在 M2 两侧同时做**：M1 的 Rust 仍是 `openqq-` 前缀，上游 hook 也认这个；只改一边会连不上。
-- 方向：`openqq-rs.exe` 是管道**服务端**（先 create，再拉起注入器），QQ 进程内的 hook 是客户端。
+- 方向：`rustqq.exe` 是管道**服务端**（先 create，再拉起注入器），QQ 进程内的 hook 是客户端。
 - 编码：UTF-8，`\n` 分隔，**不允许**帧内裸换行（JSON 字符串里的换行必须转义）。
 - 单帧上限 **1 MiB**。超限的一律断开并记录一条 `stage=framing` 错误，不尝试截断或跳过。
 - 无心跳帧：管道断开由读写错误感知；30 秒内没连入视为注入失败。

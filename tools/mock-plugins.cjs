@@ -1,4 +1,4 @@
-// 插件流水线 mock：向 openqq-rs 推送一串命令消息，打印机器人回的 send_msg 内容。
+// 插件流水线 mock：向 rustqq 推送一串命令消息，打印机器人回的 send_msg 内容。
 // 用法：node tools\mock-plugins.cjs   （监听 ws://127.0.0.1:18080，配合 mock-llm.cjs 18081 测 /翻译）
 let WebSocketServer;
 try {

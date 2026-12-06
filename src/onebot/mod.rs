@@ -7,6 +7,7 @@
 //! lifecycle / heartbeat、事件广播口。action 语义与事件转换在 R2 接。
 
 use crate::logs;
+use crate::util;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -397,22 +398,22 @@ pub(crate) fn probe_nickname() {
 }
 
 /// 启动 OneBot v11 服务：默认监听 `127.0.0.1:6700`，外部 bot 可直接连。
-/// `OPENQQ_ONEBOT_ADDR` 可改地址 / 端口，设为 `off` / `none` / `0` 关闭。
-/// token 走 `OPENQQ_ONEBOT_TOKEN`；没配就只监听回环、不校验。
+/// `RUSTQQ_ONEBOT_ADDR`（兼容旧 `OPENQQ_ONEBOT_ADDR`）可改地址 / 端口，设为 `off` / `none` / `0` 关闭。
+/// token 走 `RUSTQQ_ONEBOT_TOKEN`（兼容旧名）；没配就只监听回环、不校验。
 pub fn start_from_env() -> Option<Arc<State>> {
-    let raw = std::env::var("OPENQQ_ONEBOT_ADDR").unwrap_or_else(|_| "127.0.0.1:6700".to_string());
+    let raw = util::env_str("ONEBOT_ADDR").unwrap_or_else(|| "127.0.0.1:6700".to_string());
     let raw = raw.trim().to_string();
     if raw.is_empty() || matches!(raw.to_ascii_lowercase().as_str(), "off" | "none" | "0") {
-        logs::log("onebot: 已关闭（OPENQQ_ONEBOT_ADDR）");
+        logs::log("onebot: 已关闭（RUSTQQ_ONEBOT_ADDR）");
         return None;
     }
     let Some(cfg) = parse_addr(&raw) else {
-        logs::log(format!("onebot: OPENQQ_ONEBOT_ADDR 格式不对：{raw}"));
+        logs::log(format!("onebot: RUSTQQ_ONEBOT_ADDR 格式不对：{raw}"));
         return None;
     };
     if cfg.host != "127.0.0.1" && cfg.host != "localhost" && cfg.host != "::1" && cfg.token.is_empty() {
         logs::log(format!(
-            "onebot: {} 不是回环地址且没配 OPENQQ_ONEBOT_TOKEN，拒绝监听",
+            "onebot: {} 不是回环地址且没配 RUSTQQ_ONEBOT_TOKEN，拒绝监听",
             cfg.host
         ));
         return None;
@@ -494,7 +495,7 @@ fn parse_addr(raw: &str) -> Option<Config> {
     Some(Config {
         host: if host.eq_ignore_ascii_case("localhost") { "127.0.0.1".into() } else { host.to_string() },
         port,
-        token: std::env::var("OPENQQ_ONEBOT_TOKEN").unwrap_or_default(),
+        token: util::env_str("ONEBOT_TOKEN").unwrap_or_default(),
     })
 }
 
@@ -688,7 +689,7 @@ async fn dispatch_action(st: &State, action: &str, params: &Value) -> Value {
     match action {
         "" | "get_status" => ok(st.status()),
         "get_version_info" => ok(json!({
-            "app_name": "openqq-rs",
+            "app_name": "rustqq",
             "app_version": env!("CARGO_PKG_VERSION"),
             "protocol_version": PROTOCOL_VERSION,
         })),
@@ -983,7 +984,7 @@ mod tests {
         let (addr, _) = boot("").await;
         let (_, v) = call(addr, get("/get_version_info")).await;
         assert_eq!(v["data"]["protocol_version"], "v11");
-        assert_eq!(v["data"]["app_name"], "openqq-rs");
+        assert_eq!(v["data"]["app_name"], "rustqq");
     }
 
     #[tokio::test]

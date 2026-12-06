@@ -20,7 +20,7 @@ mod wallpaper;
 
 /// 卡顿排查插桩：`OPENQQ_TRACE=1` 时把慢帧阶段耗时写到 cpui-trace.log，平时零开销。
 pub(crate) fn trace_log(text: String) {
-    if std::env::var_os("OPENQQ_TRACE").is_none() {
+    if std::env::var_os("RUSTQQ_TRACE").is_none() && std::env::var_os("OPENQQ_TRACE").is_none() {
         return;
     }
     use std::io::Write;

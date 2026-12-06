@@ -2,7 +2,7 @@
 # 用法：powershell -File tools\ui-test.ps1
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$exe = Join-Path $root 'target\debug\openqq-rs.exe'
+$exe = Join-Path $root 'target\debug\rustqq.exe'
 $shot = {
     param($out)
     Add-Type -AssemblyName System.Windows.Forms,System.Drawing
@@ -32,8 +32,8 @@ if (-not $mock) { $mock = Get-Process node -ErrorAction SilentlyContinue | Selec
 Start-Sleep -Seconds 1
 
 # 2) 启动程序（消息页 + 自动连接 mock）
-$env:OPENQQ_WS_URL = 'ws://127.0.0.1:18080'
-$env:OPENQQ_PAGE = 'messages'
+$env:RUSTQQ_WS_URL = 'ws://127.0.0.1:18080'
+$env:RUSTQQ_PAGE = 'messages'
 $p = Start-Process -FilePath $exe -PassThru
 Start-Sleep -Seconds 16
 
@@ -58,7 +58,7 @@ Start-Sleep -Seconds 1
 # 6) 插件页截图（第二次启动）
 Stop-Process -Id $p.Id -Force
 Start-Sleep -Seconds 1
-$env:OPENQQ_PAGE = 'plugins'
+$env:RUSTQQ_PAGE = 'plugins'
 $p2 = Start-Process -FilePath $exe -PassThru
 Start-Sleep -Seconds 4
 & $shot "$root\shot-plugins.png"

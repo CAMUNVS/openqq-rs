@@ -1,4 +1,4 @@
-//! OpenQQ-rs 主界面。
+//! RustQQ 主界面。
 //! 布局：左侧导航 + 消息 / 事件流 / 插件 / 连接 / 设置五个页面。
 //! 消息与事件来自 OneBot v11 WebSocket 或 QQ 桥接（见 ws / transport 模块），
 //! 插件栏目挂在消息与事件流水线上（见 plugins 模块）。
@@ -78,7 +78,7 @@ pub(crate) enum Page {
 }
 
 impl Page {
-    /// 演示 / 自测用的下一页（OPENQQ_DEMO_CYCLE=1 时自动轮播）。
+    /// 演示 / 自测用的下一页（RUSTQQ_DEMO_CYCLE=1 时自动轮播）。
     pub(crate) fn next(self) -> Page {
         match self {
             Page::Messages => Page::Events,
@@ -172,7 +172,7 @@ pub(crate) const PRESET_DAFEIYU: &str = r#"1. 我是谁
 
 做自然的大肥鱼就好。"#;
 
-/// 配置文件路径：程序目录（exe 旁）的 settings.json，可用 OPENQQ_HOME 覆盖目录。
+/// 配置文件路径：程序目录（exe 旁）的 settings.json，可用 RUSTQQ_HOME 覆盖目录。
 /// 不要写死编译期源码路径——换台机器就失效，还会把开发者目录烙进 exe。
 pub(crate) fn settings_path() -> std::path::PathBuf {
     util::app_dir().join("settings.json")
@@ -487,11 +487,11 @@ impl Anim {
     }
 }
 
-/// 帧率探针：设环境变量 OPENQQ_FPS=1 时，每秒把实测帧率 / 最慢帧 / 慢帧数追加到 frames.log。
+/// 帧率探针：设环境变量 RUSTQQ_FPS=1 时，每秒把实测帧率 / 最慢帧 / 慢帧数追加到 frames.log。
 /// 平时只多一次 bool 判断，零开销；用于定位"一丝小卡顿"到底是哪来的。
 pub(crate) struct FpsProbe {
     on: bool,
-    /// OPENQQ_FPS=2：逐帧记间隔，看动画步距是否均匀
+    /// RUSTQQ_FPS=2：逐帧记间隔，看动画步距是否均匀
     verbose: bool,
     t: std::time::Instant,
     n: u32,
@@ -507,8 +507,8 @@ impl Default for FpsProbe {
     fn default() -> Self {
         FpsProbe {
             // debug 版默认开（省得每次都要设环境变量）；release 只在显式设置时开
-            on: std::env::var_os("OPENQQ_FPS").is_some() || cfg!(debug_assertions),
-            verbose: std::env::var("OPENQQ_FPS").as_deref() == Ok("2"),
+            on: util::env_os("FPS").is_some() || cfg!(debug_assertions),
+            verbose: util::env_str("FPS").as_deref() == Some("2"),
             t: std::time::Instant::now(),
             n: 0,
             last: None,
@@ -536,7 +536,7 @@ impl FpsProbe {
             if dt > 40.0 && self.verbose {
                 Self::log(format!(">> GAP {:>6.1}ms\n", dt));
             }
-            // OPENQQ_FPS=2 时逐帧记间隔，用于看动画步距是否均匀（卡顿感来源）
+            // RUSTQQ_FPS=2 时逐帧记间隔，用于看动画步距是否均匀（卡顿感来源）
             if self.verbose {
                 Self::log(format!(".{:>4.0}", dt));
             }
@@ -599,13 +599,13 @@ pub(crate) struct CmdEdit {
 pub(crate) struct OpenQq {    page: Page,
     /// 帧计数：驱动自绘动效（滑入 / 淡入 / 页面切换过渡）
     frame: u64,
-    /// 帧率探针（OPENQQ_FPS=1 时开启）
+    /// 帧率探针（RUSTQQ_FPS=1 时开启）
     fps: FpsProbe,
     /// 上一次渲染的页面，用于检测切页
     last_page: Option<Page>,
     /// 切页发生的帧号
     page_born: Option<std::time::Instant>,
-    /// 自测轮播的上次切页时刻（OPENQQ_DEMO_CYCLE）
+    /// 自测轮播的上次切页时刻（RUSTQQ_DEMO_CYCLE）
     demo_at: Option<std::time::Instant>,
     /// 自测轮播的唤醒线程是否已起（只起一次）
     demo_started: bool,
@@ -625,7 +625,7 @@ pub(crate) struct OpenQq {    page: Page,
     tx: Transport,
     /// UI 唤醒器：后台线程（含大模型请求）拿到结果后靠它触发重绘
     waker: Option<Waker>,
-    /// 启动时带了 OPENQQ_WS_URL，则在第一帧拿到 waker 后自动连接
+    /// 启动时带了 RUSTQQ_WS_URL，则在第一帧拿到 waker 后自动连接
     pending_connect: bool,
     /// OneBot 服务端的发送请求由它自己的后台泵抽干，不再依赖 UI 帧。
     // 大模型（人格提示词 → system prompt）
@@ -828,7 +828,7 @@ impl OpenQq {
             llm_model: "gpt-4o-mini".into(),
             ev_scroll: ChatScroll::new(false),
             messages: vec![
-                Msg { from: "系统".into(), time: "--:--".into(), text: "欢迎使用 OpenQQ-rs。在「设置」里填入 OneBot v11 正向 WebSocket 地址并连接，真实消息会显示在这里。".into(), images: vec![], mine: false, sess: None, born: std::time::Instant::now() },
+                Msg { from: "系统".into(), time: "--:--".into(), text: "欢迎使用 RustQQ。在「设置」里填入 OneBot v11 正向 WebSocket 地址并连接，真实消息会显示在这里。".into(), images: vec![], mine: false, sess: None, born: std::time::Instant::now() },
             ],
             events: vec![
                 Event { time: "--:--:--".into(), kind: "lifecycle".into(), detail: "界面就绪，等待连接".into(), born: std::time::Instant::now() },
@@ -1560,9 +1560,9 @@ impl App for OpenQq {
         self.fps.tick();
         // 外观（主题色 / 背景）先落地，本帧的控件就按新主题画
         self.apply_look(ui);
-        // 自测用：OPENQQ_DEMO_CYCLE=1 时每 700ms 自动翻一页，
+        // 自测用：RUSTQQ_DEMO_CYCLE=1 时每 700ms 自动翻一页，
         // 让过渡动画连续跑，方便不用鼠标也能量帧率（自动化测帧只认这个）。
-        if std::env::var_os("OPENQQ_DEMO_CYCLE").is_some() {
+        if util::env_os("DEMO_CYCLE").is_some() {
             let now = std::time::Instant::now();
             if self.demo_at.is_none_or(|t| now.duration_since(t).as_millis() >= 700) {
                 self.demo_at = Some(now);
@@ -1571,9 +1571,9 @@ impl App for OpenQq {
         }
         // 每帧记住唤醒器：大模型线程拿到回复后用它触发重绘
         self.waker = Some(ui.waker());
-        // 自测用：OPENQQ_DEMO_CYCLE=1 时另起线程每 16ms 唤醒一次，
+        // 自测用：RUSTQQ_DEMO_CYCLE=1 时另起线程每 16ms 唤醒一次，
         // 否则「靠帧驱动帧」会自我熄火（没有帧就没人调 ui()，切页也就停了）。
-        if std::env::var_os("OPENQQ_DEMO_CYCLE").is_some() && !self.demo_started {
+        if util::env_os("DEMO_CYCLE").is_some() && !self.demo_started {
             self.demo_started = true;
             let w = ui.waker();
             std::thread::spawn(move || {
@@ -1604,7 +1604,7 @@ impl App for OpenQq {
             // 侧边栏
             let side_bg = ui.theme().background.alpha(if self.look.has_wall() { 0.55 } else { 1.0 });
             ui.column().w(200).h_fill().p(8).gap(2).bg(side_bg).children(|ui| {
-                ui.sidebar_label("OpenQQ-rs");
+                ui.sidebar_label("RustQQ");
                 ui.sidebar_item(&mut self.page, Page::Messages, "消息").icon(IconName::MessageSquare);
                 ui.sidebar_item(&mut self.page, Page::Events, "事件流").icon(IconName::Zap);
                 ui.sidebar_item(&mut self.page, Page::Plugins, "插件").icon(IconName::Braces);
@@ -1885,7 +1885,7 @@ impl Drop for ExitLog {
 
 fn append_exit(msg: &str) {
     use std::io::Write;
-    let path = util::app_dir().join("openqq-exit.log");
+    let path = util::app_dir().join("rustqq-exit.log");
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(
             f,
@@ -1903,58 +1903,58 @@ fn main() -> Result<(), cpui::Error> {
     let _exit = ExitLog;
     std::panic::set_hook(Box::new(|info| append_exit(&format!("panic: {info}"))));
     let mut app = OpenQq::mock();
-    logs::log("[启动] OpenQQ-rs 开始运行");
+    logs::log("[启动] RustQQ 开始运行");
     if let Err(e) = load_settings(&mut app) {
         app.status = e;
     }
-    // 测试入口：设置 OPENQQ_WS_URL 时启动即自动连接
-    if let Ok(url) = std::env::var("OPENQQ_WS_URL") {
+    // 测试入口：设置 RUSTQQ_WS_URL 时启动即自动连接
+    if let Some(url) = util::env_str("WS_URL") {
         app.ws_url = url;
-        app.ws_token = std::env::var("OPENQQ_WS_TOKEN").unwrap_or_default();
+        app.ws_token = util::env_str("WS_TOKEN").unwrap_or_default();
         app.pending_connect = true;
     }
-    // 测试入口：设置 OPENQQ_ONEBOT_ADDR=127.0.0.1:6700 时起 OneBot v11 服务；
+    // 测试入口：设置 RUSTQQ_ONEBOT_ADDR=127.0.0.1:6700 时起 OneBot v11 服务；
     // 服务端自带独立发送泵，出站 action 不再依赖 UI 帧。
     if let Some(st) = onebot::start_from_env() {
         st.attach_transport(app.tx.clone());
     }
-    // 测试入口：OPENQQ_PAGE 指定启动页面（messages / events / plugins / …）
-    match std::env::var("OPENQQ_PAGE").as_deref() {
-        Ok("events") => app.page = Page::Events,
-        Ok("plugins") => app.page = Page::Plugins,
-        Ok("persona") => app.page = Page::Persona,
-        Ok("look") => app.page = Page::Look,
-        Ok("connections") => app.page = Page::Connections,
-        Ok("settings") => app.page = Page::Settings,
-        Ok("workbench") => app.page = Page::Workbench,
+    // 测试入口：RUSTQQ_PAGE 指定启动页面（messages / events / plugins / …）
+    match util::env_str("PAGE").as_deref() {
+        Some("events") => app.page = Page::Events,
+        Some("plugins") => app.page = Page::Plugins,
+        Some("persona") => app.page = Page::Persona,
+        Some("look") => app.page = Page::Look,
+        Some("connections") => app.page = Page::Connections,
+        Some("settings") => app.page = Page::Settings,
+        Some("workbench") => app.page = Page::Workbench,
         _ => {}
     }
     // 测试入口：工作台的四个标签（info / monitor / launcher / sub）
-    match std::env::var("OPENQQ_WB").as_deref() {
-        Ok("monitor") => app.wb.tab = workbench::Tab::Monitor,
-        Ok("launcher") => app.wb.tab = workbench::Tab::Launcher,
-        Ok("sub") => app.wb.tab = workbench::Tab::Sub,
+    match util::env_str("WB").as_deref() {
+        Some("monitor") => app.wb.tab = workbench::Tab::Monitor,
+        Some("launcher") => app.wb.tab = workbench::Tab::Launcher,
+        Some("sub") => app.wb.tab = workbench::Tab::Sub,
         _ => {}
     }
-    if std::env::var_os("OPENQQ_LAUNCHER").is_some() {
+    if util::env_os("LAUNCHER").is_some() {
         app.page = Page::Workbench;
         app.wb.open_launcher();
     }
     // 测试入口：直接载入字幕/音频样本
-    if let Some(p) = std::env::var_os("OPENQQ_SUB_SRT") {
+    if let Some(p) = util::env_os("SUB_SRT") {
         if let Ok(d) = subtitle::Doc::load(&std::path::PathBuf::from(p)) {
             app.wb.sub_cursor = d.cues.first().map(|c| c.start).unwrap_or(0.0);
             app.wb.sub_sel = if d.cues.is_empty() { None } else { Some(0) };
             app.wb.sub_doc = d;
         }
     }
-    if let Some(p) = std::env::var_os("OPENQQ_SUB_AUDIO") {
+    if let Some(p) = util::env_os("SUB_AUDIO") {
         let p = std::path::PathBuf::from(p);
         app.wb.sub_wave = subtitle::load_wave(&p).unwrap_or_default();
         app.wb.player = audio::Player::open(&p).ok();
     }
-    // 测试入口：OPENQQ_DEMO_SETTINGS=1 启动即打开第一个插件的设置弹窗（截图/回归用）
-    if std::env::var_os("OPENQQ_DEMO_SETTINGS").is_some() && !app.host.plugins.is_empty() {
+    // 测试入口：RUSTQQ_DEMO_SETTINGS=1 启动即打开第一个插件的设置弹窗（截图/回归用）
+    if util::env_os("DEMO_SETTINGS").is_some() && !app.host.plugins.is_empty() {
         app.page = Page::Plugins;
         app.plugin_sel = Some(0);
         app.load_scope(0);
@@ -1973,7 +1973,7 @@ fn main() -> Result<(), cpui::Error> {
         include_bytes!("../assets/icon-256.rgba").as_slice(),
     )
     .expect("icon rgba");
-    let options = Options::new("OpenQQ-rs").size(960, 640).icon(icon);
+    let options = Options::new("RustQQ").size(960, 640).icon(icon);
     cpui::run(options, app)
 }
 

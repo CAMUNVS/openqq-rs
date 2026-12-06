@@ -775,7 +775,7 @@ mod tests {
     /// 点「停用」后要落盘，重启再读回来还得是停用（否则每次启动全开）。
     #[test]
     fn 启用状态落盘再读回() {
-        let dir = std::env::temp_dir().join(format!("openqq-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rustqq-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("建临时目录");
         let path = dir.join("plugins.json");

@@ -689,7 +689,7 @@ async fn run(
             });
         }
 
-        let pipe = format!(r"\\.\pipe\openqq-{}", random_hex(16));
+        let pipe = format!(r"\\.\pipe\rustqq-{}", random_hex(16));
         let token = random_hex(32);
         let config = json!({ "pipe": pipe, "token": token });
         // 与上游 bootstrapInput 相同的注入入口脚本

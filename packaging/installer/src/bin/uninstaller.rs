@@ -1,4 +1,4 @@
-//! OpenQQ-rs 卸载程序。
+//! RustQQ 卸载程序。
 //!
 //! 独立的小程序（不带载荷），安装时由 setup 写到安装目录里。v0.1.0 的做法是把
 //! 整个安装包复制一份当卸载器 —— 于是 8.5MB 的卸载器躺在安装目录里，比程序本身
@@ -240,7 +240,7 @@ impl Uninstaller {
         ui_kit::card(ui, |ui| {
             ui.text(&self.error).text_color(theme.danger);
         });
-        ui_kit::caption(ui, "程序正在运行时无法删除自身文件，请先从托盘或任务管理器退出 OpenQQ-rs。");
+        ui_kit::caption(ui, "程序正在运行时无法删除自身文件，请先从托盘或任务管理器退出 RustQQ。");
 
         let mut back = false;
         let mut quit = false;

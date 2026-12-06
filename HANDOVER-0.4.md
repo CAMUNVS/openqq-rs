@@ -1,4 +1,4 @@
-# OpenQQ-rs 0.4 交接文档：native 独立
+# RustQQ 0.4 交接文档：native 独立
 
 > 状态：M1 已完成；M2 进行中（靶场通过，注入器未做）  
 > 最后更新：2026-12-04  
@@ -24,7 +24,7 @@
 当前 0.2.4.1 的链路：
 
 ```text
-openqq-rs.exe (Rust)
+rustqq.exe (Rust)
   ├─ OneBot v11 正向 WS
   └─ QQ 桥接
        ├─ openqq-launch.exe      C++ 注入器
@@ -55,7 +55,7 @@ openqq-rs.exe (Rust)
 ## 3. 目标架构
 
 ```text
-openqq-rs.exe
+rustqq.exe
   ├─ OneBot WS（保持不变）
   └─ qqbridge transport
        ├─ qqbridge-launch.exe     自有注入器

@@ -1,8 +1,8 @@
 [package]
-name = "openqq-rs-setup"
+name = "rustqq-setup"
 version = "0.1.1"
 edition = "2024"
-description = "OpenQQ-rs 安装 / 卸载程序"
+description = "RustQQ 安装 / 卸载程序"
 build = "build.rs"
 
 # 共享逻辑（安装步骤、快捷方式、路径解析）编成 lib，安装器与卸载器两个 bin 共用
@@ -11,13 +11,13 @@ name = "setup_core"
 path = "src/lib.rs"
 
 [[bin]]
-name = "openqq-rs-setup"
+name = "rustqq-setup"
 path = "src/bin/setup.rs"
 
 # 卸载器是独立的小程序：不带载荷。安装时由 setup 写出，装完只占几百 KB，
 # 而不是把整个安装包复制一份到安装目录（v0.1.0 那个 8.5MB 的 uninstall.exe）。
 [[bin]]
-name = "openqq-rs-uninstaller"
+name = "rustqq-uninstaller"
 path = "src/bin/uninstaller.rs"
 
 # 独立 workspace：不继承主工程配置，安装器要的是最小体积

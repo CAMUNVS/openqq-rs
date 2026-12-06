@@ -44,7 +44,7 @@ const DEFAULT_WORKFLOW: &str = r#"{
   },
   "9": {
     "class_type": "SaveImage",
-    "inputs": { "filename_prefix": "openqq", "images": ["8", 0] }
+    "inputs": { "filename_prefix": "rustqq", "images": ["8", 0] }
   }
 }"#;
 
@@ -221,7 +221,7 @@ fn gen_by_comfy(base: &str, workflow: &str, size: &str, prompt: &str) -> Result<
             }
         }
     }
-    let body = json!({ "prompt": wf, "client_id": "openqq-rs" }).to_string();
+    let body = json!({ "prompt": wf, "client_id": "rustqq" }).to_string();
     let v = post_json(&format!("{base}/prompt"), &[], &body, 30)?;
     let pid = v
         .get("prompt_id")

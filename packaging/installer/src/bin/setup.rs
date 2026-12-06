@@ -1,12 +1,12 @@
-//! OpenQQ-rs 安装程序（图形界面）。
+//! RustQQ 安装程序（图形界面）。
 //!
 //! 命令行兼容老用法（脚本、静默部署还在用）：
 //!
 //! ```text
-//! OpenQQ-rs-Setup.exe                      图形向导
-//! OpenQQ-rs-Setup.exe --silent --dir D:\App  静默安装
-//! OpenQQ-rs-Setup.exe --desktop              同时建桌面快捷方式
-//! OpenQQ-rs-Setup.exe --no-launch            装完不提示启动
+//! RustQQ-Setup.exe                      图形向导
+//! RustQQ-Setup.exe --silent --dir D:\App  静默安装
+//! RustQQ-Setup.exe --desktop              同时建桌面快捷方式
+//! RustQQ-Setup.exe --no-launch            装完不提示启动
 //! ```
 //!
 //! 界面用 cpui —— 和主程序同一套即时模式渲染器、同一份主题、同一套动效，
@@ -287,7 +287,7 @@ impl Setup {
             ui.checkbox(&mut self.start_menu, "创建开始菜单快捷方式");
             ui.checkbox(&mut self.desktop, "创建桌面快捷方式");
             ui.separator();
-            ui.checkbox(&mut self.auto_launch, "安装完成后启动 OpenQQ-rs");
+            ui.checkbox(&mut self.auto_launch, "安装完成后启动 RustQQ");
         });
 
         // 操作按钮跟着内容走（放在底部固定栏里点不到，见 ui_kit::actions 的注释）
@@ -374,7 +374,7 @@ impl Setup {
                     .text_color(theme.success);
             }
         });
-        ui_kit::caption(ui, "卸载：开始菜单右键，或在「应用和功能」里找 OpenQQ-rs。");
+        ui_kit::caption(ui, "卸载：开始菜单右键，或在「应用和功能」里找 RustQQ。");
 
         let mut launch = false;
         let mut finish = false;
@@ -383,7 +383,7 @@ impl Setup {
             if ui.button("打开安装目录").clicked() {
                 open_dir = true;
             }
-            if ui.button("启动 OpenQQ-rs").primary().clicked() {
+            if ui.button("启动 RustQQ").primary().clicked() {
                 launch = true;
             }
             if ui.button("完成").clicked() {

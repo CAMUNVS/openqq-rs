@@ -1,4 +1,4 @@
-// OneBot v11 mock 服务端：用于验证 openqq-rs 的 WebSocket 接入，不依赖真实 QQ。
+// OneBot v11 mock 服务端：用于验证 rustqq 的 WebSocket 接入，不依赖真实 QQ。
 // 用法：node tools\mock-onebot.cjs   （监听 ws://127.0.0.1:18080）
 let WebSocketServer;
 try {

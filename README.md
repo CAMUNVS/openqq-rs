@@ -1,11 +1,12 @@
-# OpenQQ-rs
+# RustQQ
 
 > **非官方重写（unofficial rewrite）**
 >
 > **此项目完全由AI生成，也就是说这是wish coding**
 > 
 > 本项目是 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ) 的 Rust 重实现，由第三方维护，
-> **与上游作者没有隶属、合作或背书关系**。名字里的 "OpenQQ" 仅用于说明来源。
+> **与上游作者没有隶属、合作或背书关系**。2026-12 起产品名改为 **RustQQ**（原名 OpenQQ-rs）；
+> 仓库地址暂沿用 `CAMUNVS/openqq-rs`，上游来源与兼容标识仍保留 OpenQQ 字样。
 >
 > 上游于 2026-11-30 清空了仓库源码；本项目的 `third_party/openqq-native/` 取自清空前的快照，
 > 本地改动（Cookie 读取、发说说、多会话容错等）逐条登记在
@@ -14,7 +15,7 @@
 > 因为包含上游 AGPL-3.0 代码，**整仓（含本项目新写的 Rust 代码）按 AGPL-3.0-or-later 发布**，
 > 著作权归属不因重写而转移。详见 [NOTICE](NOTICE)。
 
-用 Rust 重写的 QQ 机器人桌面客户端。替代上游 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ) 的 WebUI：
+RustQQ 是用 Rust 重写的 QQ 机器人桌面客户端，替代上游 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ) 的 WebUI：
 **原生单进程**——C++ 注入 QQ NT → 命名管道 → Rust 宿主（OneBot v11）→ CPU 光栅界面直接画在窗口里，
 不带浏览器、不带 Node 运行时（注入层脚本除外）。
 
@@ -24,17 +25,17 @@
 
 | 文件 | 适合 | 说明 |
 |---|---|---|
-| `OpenQQ-rs-Setup-x.y.z.exe` | 装完就用 | 图形向导，可自选安装位置（支持浏览文件夹）、可选开始菜单 / 桌面快捷方式；可在「应用和功能」里卸载 |
-| `OpenQQ-rs-x.y.z-win64-portable.zip` | 随身带 / 不想装 | 解压即用，配置写在 exe 旁边的 `settings.json` |
+| `RustQQ-Setup-x.y.z.exe` | 装完就用 | 图形向导，可自选安装位置（支持浏览文件夹）、可选开始菜单 / 桌面快捷方式；可在「应用和功能」里卸载 |
+| `RustQQ-x.y.z-win64-portable.zip` | 随身带 / 不想装 | 解压即用，配置写在 exe 旁边的 `settings.json` |
 
-安装版默认装到 `%LOCALAPPDATA%\Programs\OpenQQ-rs`，**刻意不装到 `Program Files`**：本程序把配置写在 exe 旁边，装到系统目录会因 UAC 文件虚拟化导致「保存设置失败」。安装器允许你自己改位置，但选到系统目录时会先给出提示。
+安装版默认装到 `%LOCALAPPDATA%\Programs\RustQQ`，**刻意不装到 `Program Files`**：本程序把配置写在 exe 旁边，装到系统目录会因 UAC 文件虚拟化导致「保存设置失败」。安装器允许你自己改位置，但选到系统目录时会先给出提示。
 
 安装包没有做代码签名，首次运行时 Windows 可能弹 SmartScreen 提示（选「更多信息 → 仍要运行」）。
 
 自己出包：
 
 ```powershell
-powershell -File packaging\build-release.ps1 -Version 0.2.3
+powershell -File packaging\build-release.ps1 -Version 0.2.4.3
 ```
 
 ## 它是什么 / 不是什么
@@ -68,7 +69,7 @@ powershell -File packaging\build-release.ps1 -Version 0.2.3
 cmd /c "`"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat`" -arch=amd64 -host_arch=amd64 >nul 2>&1 && cargo build"
 ```
 
-产物 `target\debug\openqq-rs.exe`，**整个 `target\debug` 目录拷到任意位置都能跑**
+产物 `target\debug\rustqq.exe`，**整个 `target\debug` 目录拷到任意位置都能跑**
 （配置写 exe 旁的 `settings.json` / `plugins.json`，注入器资源在 `native\`，构建时自动拷贝）。
 
 首次使用：复制 `settings.example.json` 为 `settings.json`，填入你的大模型 API Key。
@@ -122,11 +123,13 @@ node tools\mock-llm.cjs       # OpenAI 兼容 mock，http://127.0.0.1:18081/v1
 
 | 环境变量 | 作用 |
 |---|---|
-| `OPENQQ_FPS=1/2` | 帧率探针，写 `frames.log` |
-| `OPENQQ_TRACE=1` | cpui 分阶段计时，写 `cpui-trace.log` |
-| `OPENQQ_WS_URL` / `OPENQQ_WS_TOKEN` | 启动即自动连接 |
-| `OPENQQ_PAGE` | 启动页 |
-| `OPENQQ_HOME` / `OPENQQ_NATIVE_DIR` | 覆盖配置目录 / 注入器资源目录 |
+| `RUSTQQ_FPS=1/2` | 帧率探针，写 `frames.log` |
+| `RUSTQQ_TRACE=1` | cpui 分阶段计时，写 `cpui-trace.log` |
+| `RUSTQQ_WS_URL` / `RUSTQQ_WS_TOKEN` | 启动即自动连接 |
+| `RUSTQQ_PAGE` | 启动页 |
+| `RUSTQQ_HOME` / `RUSTQQ_NATIVE_DIR` | 覆盖配置目录 / 注入器资源目录 |
+
+旧名 `OPENQQ_*` 仍兼容：没设 `RUSTQQ_*` 时会自动回退，旧启动脚本和计划任务不用立刻改。
 
 `Cargo.toml` 里 `[profile.dev] opt-level = 2` **不要删**：cpui 是 CPU 光栅逐像素绘制，
 debug 不优化时每帧 30ms+，60Hz 帧节奏直接崩，观感是"动效掉帧"。

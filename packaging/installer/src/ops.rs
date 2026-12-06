@@ -17,7 +17,7 @@ pub const CONFIG_FILES: &[&str] = &["settings.json", "plugins.json"];
 
 /// 随包分发的文件。卸载只删这些 —— 用户自己放进来的东西一概不碰。
 pub const BUNDLED: &[&str] = &[
-    "openqq-rs.exe",
+    "rustqq.exe",
     "LICENSE",
     "NOTICE",
     "README.md",
@@ -58,7 +58,7 @@ pub fn check_dir(dir: &Path) -> Check {
         return Check::Deny("请填写安装位置".into());
     }
     if !dir.is_absolute() {
-        return Check::Deny("请填完整路径，例如 D:\\Apps\\OpenQQ-rs".into());
+        return Check::Deny("请填完整路径，例如 D:\\Apps\\RustQQ".into());
     }
     // 磁盘根目录：`D:\` 的 parent() 是 None。别用 components().count()，
     // `D:/` 带斜杠时会被算成 Prefix + RootDir 两段，漏判。
@@ -104,7 +104,7 @@ pub fn check_dir(dir: &Path) -> Check {
 
     // 目录里已经有别的东西、但不像本程序：给个提醒，不阻止
     if dir.is_dir() {
-        let ours = dir.join("openqq-rs.exe").exists() || dir.join("uninstall.exe").exists();
+        let ours = dir.join("rustqq.exe").exists() || dir.join("uninstall.exe").exists();
         let occupied = std::fs::read_dir(dir)
             .map(|rd| rd.flatten().any(|_| true))
             .unwrap_or(false);
@@ -130,7 +130,7 @@ pub fn install(
     progress(0.02, "创建安装目录…");
     std::fs::create_dir_all(dir).map_err(|e| format!("创建 {} 失败：{e}", dir.display()))?;
 
-    let exe = dir.join("openqq-rs.exe");
+    let exe = dir.join("rustqq.exe");
     if in_use(&exe) {
         return Err(format!("{APP} 正在运行，请先退出再安装（否则程序文件写不进去）。"));
     }
@@ -191,13 +191,13 @@ pub fn uninstall(
         return Err(format!("目录不存在：{}", dir.display()));
     }
     // 守卫：认不出是本程序的目录就停手，避免 --dir 传错删了别的东西
-    if !dir.join("openqq-rs.exe").exists() && !dir.join("uninstall.exe").exists() {
+    if !dir.join("rustqq.exe").exists() && !dir.join("uninstall.exe").exists() {
         return Err(format!(
             "{} 里没有 {APP} 的程序文件，看起来不是安装目录，已停止删除。",
             dir.display()
         ));
     }
-    if in_use(&dir.join("openqq-rs.exe")) {
+    if in_use(&dir.join("rustqq.exe")) {
         return Err(format!("{APP} 正在运行，请先退出再卸载。"));
     }
 
@@ -271,7 +271,7 @@ fn writable(dir: &Path) -> Result<(), String> {
     if !probe.is_dir() {
         return Err(format!("{} 是个文件，不是文件夹", probe.display()));
     }
-    let test = probe.join(format!(".openqq-write-test-{}", std::process::id()));
+    let test = probe.join(format!(".rustqq-write-test-{}", std::process::id()));
     match std::fs::File::create(&test) {
         Ok(_) => {
             let _ = std::fs::remove_file(&test);
