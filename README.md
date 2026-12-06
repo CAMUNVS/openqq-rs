@@ -27,7 +27,7 @@ RustQQ 是用 Rust 重写的 QQ 机器人桌面客户端，替代上游 [feijx3/
 
 最新版在 [Releases](https://github.com/CAMUNVS/rustqq/releases)：
 
-> 仓库主线已切到 `main` 的 RustQQ；GitHub 上旧的 `v0.2.4.3` Release 仍是改名前的 `OpenQQ-rs-*` 测试资产。下表是 RustQQ 主线包的命名，当前构建在本地 `dist/`，尚未上传新 Release。
+> RustQQ 0.2.4.3 测试包已发布在 [v0.2.4.3-rustqq](https://github.com/CAMUNVS/rustqq/releases/tag/v0.2.4.3-rustqq)；旧的 `v0.2.4.3` Release 仍是改名前的 `OpenQQ-rs-*` 资产，保留作历史。
 
 | 文件 | 适合 | 说明 |
 |---|---|---|
