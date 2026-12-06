@@ -79,7 +79,7 @@ if (Test-Path $pkg) { Remove-Item -Recurse -Force $pkg }
 New-Item -ItemType Directory -Path $pkg -Force | Out-Null
 Copy-Item "target\release\rustqq.exe" $pkg
 Copy-Item "qzone-login\target\release\qzone-login.exe" $pkg
-# native 由 build.rs 一并拷到 target\release\native：0.2.4.3 仍用上游预编译
+# native 由 build.rs 一并拷到 target\release\native：本版仍用上游预编译
 # 注入运行时作为过渡（launcher/bootstrap/session.cjs），不带 third_party 源码目录。
 if (Test-Path "target\release\native") {
     Copy-Item "target\release\native" $pkg -Recurse
@@ -92,7 +92,7 @@ Copy-Item "packaging\快速开始.txt" $pkg
 New-Item -ItemType Directory -Path (Join-Path $pkg "assets") -Force | Out-Null
 Copy-Item "assets\icon.svg" (Join-Path $pkg "assets\icon.svg")
 
-# ---- 2.5 门：0.2.4.3 仍使用上游预编译注入运行时作为过渡 ----
+# ---- 2.5 门：本版仍使用上游预编译注入运行时作为过渡 ----
 # 允许 native/ 下随包携带 openqq-launch.exe / openqq-bootstrap.dll / session.cjs；
 # 但禁止把 third_party/ 源码目录整体塞进载荷，源码对应关系见 NOTICE 与发布页源码包。
 if (Test-Path (Join-Path $pkg "third_party")) {

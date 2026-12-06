@@ -27,7 +27,7 @@ RustQQ 是用 Rust 重写的 QQ 机器人桌面客户端，替代上游 [feijx3/
 
 最新版在 [Releases](https://github.com/CAMUNVS/rustqq/releases)：
 
-> RustQQ 0.2.4.3 测试包已发布在 [v0.2.4.3-rustqq](https://github.com/CAMUNVS/rustqq/releases/tag/v0.2.4.3-rustqq)；旧的 `v0.2.4.3` Release 仍是改名前的 `OpenQQ-rs-*` 资产，保留作历史。
+> RustQQ 0.2.5 已发布在 [v0.2.5](https://github.com/CAMUNVS/rustqq/releases/tag/v0.2.5)。
 
 | 文件 | 适合 | 说明 |
 |---|---|---|
@@ -36,14 +36,14 @@ RustQQ 是用 Rust 重写的 QQ 机器人桌面客户端，替代上游 [feijx3/
 
 安装版默认装到 `%LOCALAPPDATA%\Programs\RustQQ`，**刻意不装到 `Program Files`**：本程序把配置写在 exe 旁边，装到系统目录会因 UAC 文件虚拟化导致「保存设置失败」。安装器允许你自己改位置，但选到系统目录时会先给出提示。
 
-> **注意**：安装包随带 0.2.4.3 热附着所需的上游注入运行时（`native/bin` 与 `native/` 下的 session 脚本）；`third_party/` 源码目录不进包，AGPL 署名见 `NOTICE`。
+> **注意**：安装包随带热附着所需的上游注入运行时（`native/bin` 与 `native/` 下的 session 脚本）；`third_party/` 源码目录不进包，AGPL 署名见 `NOTICE`。
 
 安装包没有做代码签名，首次运行时 Windows 可能弹 SmartScreen 提示（选「更多信息 → 仍要运行」）。
 
 自己出包：
 
 ```powershell
-powershell -File packaging\build-release.ps1 -Version 0.2.4.3
+powershell -File packaging\build-release.ps1 -Version 0.2.5
 ```
 
 ## 它是什么 / 不是什么
@@ -56,7 +56,7 @@ powershell -File packaging\build-release.ps1 -Version 0.2.4.3
 ## 特性
 
 - 八页界面：消息 / 事件流 / 插件 / 人格 / 外观 / 连接 / 工作台 / 设置
-- 工作台（0.2.4.1 测试版，0.2.4.3 收口）：本地信息台、日志 / 进程监控、全局启动器（`Ctrl+K` / `Ctrl+Alt+Space`）、字幕 / 波形编辑器（SRT 读写、WAV / MP3 波形、MCI 播放）
+- 工作台（0.2.4.1 测试版，0.2.4.3 收口，0.2.5 布局对齐）：本地信息台、日志 / 进程监控、全局启动器（`Ctrl+K` / `Ctrl+Alt+Space`）、字幕 / 波形编辑器（SRT 读写、WAV / MP3 波形、MCI 播放）
 - QQ 热附着（0.2.4.3）：QQ 已登录运行时也能接管；RustQQ 重启后常驻 hook 自动重连，不再要求退出 QQ 重来
 - OneBot v11 服务端（R2）：HTTP / 正向 WS 共用 `127.0.0.1:6700`，30 个 action，事件、图片、引用、@、群管、表情回应已接通
 - 外观（0.2.4，不是插件）：背景图（缩放 / 模糊 / 强度，带毛玻璃透出）、主题色 10 预设 + 自定义 hex、明暗与五种底色系、圆角 / 字号，改完即时生效，一键恢复默认
