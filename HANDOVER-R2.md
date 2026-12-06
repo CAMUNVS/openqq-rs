@@ -1,7 +1,7 @@
 # RustQQ R2 交接
 
 > 交接时间：2026-12-06  
-> 代码基线：`upstream-parity` @ `08e1ada`（本文档单独提交）  
+> 代码基线：`upstream-parity` @ `77d554b`（含 RustQQ 改名）  
 > 当前状态：R2 收尾完成；除“版本合并”和 native 快照物理上没有的接口外，无已知待做项  
 > 适用对象：下一位接手维护、发版或继续补 native 的人
 
@@ -23,7 +23,7 @@
 | 主仓库 | `C:\Users\TestUser\DoubaoWork\chats\2026-12-02\new-chat\openqq-rs` |
 | 主工作树分支 | `native-clean`（不要在这里做 R2 改动） |
 | R2 工作树 | `C:\Users\TestUser\DoubaoWork\chats\2026-12-02\new-chat\openqq-rs-parity` |
-| R2 分支 | `upstream-parity`（改名实验分支 `rustqq-rename`） |
+| R2 分支 | `upstream-parity`（已含 RustQQ 改名；`rustqq-rename` 同指向） |
 | 稳定构建 target | `...\openqq-rs-parity\target` |
 | 稳定二进制 | `...\openqq-rs-parity\target\debug\rustqq.exe` |
 | 测试运行目录 | `...\openqq-rs-parity\run-home`（未跟踪，含 settings / native / data / logs） |
