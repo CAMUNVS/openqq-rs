@@ -73,6 +73,55 @@ pub async fn dispatch(st: &State, action: &str, params: &Value) -> Value {
             }
             Err(e) => fail(e.code, e.message),
         },
+        "get_msg" => match params.get("message_id").and_then(loose_i64) {
+            Some(id) => {
+                let Some(raw) = st.resolve_msg_id(id) else {
+                    return fail(1404, format!("未知 message_id：{id}"));
+                };
+                let Some((mtype, peer)) = st.msg_ref(id) else {
+                    return fail(1404, "这条消息没有会话上下文，不能回查");
+                };
+                call(
+                    st,
+                    "get_msg",
+                    json!({
+                        "openqq_ref": {
+                            "chatType": if mtype == "group" { 2 } else { 1 },
+                            "peerUid": peer.to_string(),
+                            "msgId": raw,
+                        },
+                    }),
+                )
+                .await
+            }
+            None => fail(1400, "get_msg 缺 message_id"),
+        },
+        "get_forward_msg" => match forward_ref(st, params) {
+            Ok(reference) => call(st, "get_forward_msg", json!({ "openqq_ref": reference })).await,
+            Err(e) => fail(e.code, e.message),
+        },
+        "get_image" => {
+            let file = params
+                .get("file")
+                .or_else(|| params.get("file_id"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            match file {
+                Some(f) => call(st, "get_image", json!({ "file": f })).await,
+                None => fail(1400, "get_image 需要 file 或 file_id"),
+            }
+        }
+        // 这两个是能力探测：QQ 桥接本身支持图片 / 语音段，回 yes 让客户端继续。
+        "can_send_image" => ok(json!({ "yes": true })),
+        "can_send_record" => ok(json!({ "yes": true })),
+        "set_input_status" => match (want_id(params, "user_id"), params.get("event_type").and_then(loose_i64)) {
+            (Ok(uid), Some(t)) if (0..=0x7fffffff).contains(&t) => {
+                call(st, "set_input_status", json!({ "user_id": uid, "event_type": t })).await
+            }
+            (Err(e), _) => fail(e.code, e.message),
+            _ => fail(1400, "set_input_status 需要非负 int32 的 event_type"),
+        },
         "get_group_member_info" => {
             match (want_id(params, "group_id"), want_id(params, "user_id")) {
                 (Ok(gid), Ok(uid)) => {
@@ -457,6 +506,29 @@ fn want_text(params: &Value, key: &str, allow_empty: bool) -> Result<String, Act
         return Err(ActionError::bad(format!("{key} 不能为空")));
     }
     Ok(s)
+}
+
+/// 合并转发回查：优先用扩展字段 `openqq_ref`，否则按事件里 forward 段的 id 查缓存。
+fn forward_ref(st: &State, params: &Value) -> Result<Value, ActionError> {
+    if let Some(reference) = params.get("openqq_ref").filter(|v| v.is_object()) {
+        return Ok(reference.clone());
+    }
+    let id = params
+        .get("id")
+        .or_else(|| params.get("message_id"))
+        .map(|v| v.to_string().trim_matches('"').to_string())
+        .filter(|s| !s.is_empty() && s != "0");
+    match id.and_then(|id| st.forward_ref(&id)) {
+        Some(reference) => Ok(reference),
+        None => Err(ActionError {
+            code: 1404,
+            message: "合并转发 id 无效或已过期（仅支持本次运行期间收到的消息）".into(),
+        }),
+    }
+}
+
+fn ok(data: Value) -> Value {
+    json!({ "status": "ok", "retcode": 0, "data": data })
 }
 
 fn want_id(params: &Value, key: &str) -> Result<i64, ActionError> {
@@ -959,5 +1031,41 @@ mod tests {
         )
         .await;
         assert_eq!(r["retcode"], 0);
+    }
+
+    #[tokio::test]
+    async fn get_msg_和_get_forward_msg还原原生引用() {
+        let st = State::default();
+        let id = st.intern_msg_id("666");
+        st.remember_ref(id, "group", 20000002);
+        st.remember_forward(
+            "666",
+            json!({"chatType":2,"peerUid":"20000002","root":"555","parent":"666"}),
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        st.attach_outbox(tx);
+        std::thread::spawn(move || {
+            let out = rx.recv().unwrap();
+            assert_eq!(out.request["action"], "get_msg");
+            assert_eq!(out.request["params"]["openqq_ref"]["msgId"], "666");
+            out.reply.send(json!({"status":"ok","retcode":0,"data":{"message_id":"666","raw_message":"hi"}})).unwrap();
+            let out = rx.recv().unwrap();
+            assert_eq!(out.request["action"], "get_forward_msg");
+            assert_eq!(out.request["params"]["openqq_ref"]["root"], "555");
+            assert_eq!(out.request["params"]["openqq_ref"]["parent"], "666");
+            out.reply.send(json!({"status":"ok","retcode":0,"data":{"messages":[]}})).unwrap();
+        });
+        let r = dispatch(&st, "get_msg", &json!({"message_id": id})).await;
+        assert_eq!(r["retcode"], 0);
+        let r = dispatch(&st, "get_forward_msg", &json!({"id": "666"})).await;
+        assert_eq!(r["retcode"], 0);
+    }
+
+    #[tokio::test]
+    async fn can_send_image_直接回_yes() {
+        let st = State::default();
+        let r = dispatch(&st, "can_send_image", &json!({})).await;
+        assert_eq!(r["retcode"], 0);
+        assert_eq!(r["data"]["yes"], true);
     }
 }

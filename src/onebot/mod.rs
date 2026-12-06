@@ -143,6 +143,8 @@ pub struct State {
     dry_seq: AtomicU64,
     /// 消息 id 的会话上下文：撤回想走桥接时要 chatType / peerUid
     refs: Mutex<std::collections::HashMap<i64, (&'static str, i64)>>,
+    /// 合并转发的原生引用：事件里的 forward 段带 openqq_ref，get_forward_msg 要原样回给 QQ
+    forward_refs: Mutex<std::collections::HashMap<String, Value>>,
     /// 宿主接上后的发送通道；None 时发送类动作保持 dry-run（纯测试模式）
     outbox: std::sync::Mutex<Option<std::sync::mpsc::Sender<Outbound>>>,
     /// 独立发送泵用的出站通道视图：与宿主的 `Transport` 共享槽位，
@@ -162,6 +164,7 @@ impl Default for State {
             ids: Mutex::new(IdMap::new()),
             dry_seq: AtomicU64::new(0),
             refs: Mutex::new(std::collections::HashMap::new()),
+            forward_refs: Mutex::new(std::collections::HashMap::new()),
             outbox: std::sync::Mutex::new(None),
             transport: Mutex::new(None),
             seen: Mutex::new(SeenKeys::default()),
@@ -234,6 +237,23 @@ impl State {
 
     pub fn msg_ref(&self, id: i64) -> Option<(&'static str, i64)> {
         self.refs.lock().ok().and_then(|m| m.get(&id).copied())
+    }
+
+    /// 合并转发：事件段里的 id 是父消息 msgId，get_forward_msg 需要完整原生引用。
+    pub fn remember_forward(&self, id: &str, reference: Value) {
+        if id.is_empty() || !reference.is_object() {
+            return;
+        }
+        if let Ok(mut m) = self.forward_refs.lock() {
+            if m.len() > 2048 {
+                m.clear();
+            }
+            m.insert(id.to_string(), reference);
+        }
+    }
+
+    pub fn forward_ref(&self, id: &str) -> Option<Value> {
+        self.forward_refs.lock().ok().and_then(|m| m.get(id).cloned())
     }
 
     /// dry-run 的假 message_id：进同一张映射表，但原始 id 带 `dry:` 前缀，

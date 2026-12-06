@@ -228,7 +228,19 @@ fn elements_info(elements: &Value, self_uin: i64) -> (String, Vec<String>, Vec<i
             }
             10 => out.push_str("[卡片]"),
             11 => out.push_str("[表情]"),
-            16 => out.push_str("[转发]"),
+            16 => {
+                out.push_str("[转发]");
+                // events.cjs 把合并转发的原生引用挂在 multiForwardMsgElement.openqq：
+                // get_forward_msg 要靠它（chatType / peerUid / root / parent）回查。
+                if let Some(r) = el
+                    .get("multiForwardMsgElement")
+                    .and_then(|f| f.get("openqq"))
+                    .and_then(|o| o.get("parent"))
+                {
+                    out.push(' ');
+                    out.push_str(&r.to_string().trim_matches('"'));
+                }
+            }
             _ => out.push_str("[消息]"),
         }
     }
@@ -347,7 +359,24 @@ fn elements_to_segments(elements: &Value, self_uin: i64) -> Option<Value> {
                 }
             }
             10 => segs.push(Segment::text("[卡片]")),
-            16 => segs.push(Segment::text("[转发]")),
+            16 => {
+                let reference = el.get("multiForwardMsgElement").and_then(|f| f.get("openqq"));
+                match reference {
+                    Some(r) => {
+                        let id = r
+                            .get("parent")
+                            .map(|v| v.to_string().trim_matches('"').to_string())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| "0".into());
+                        segs.push(
+                            Segment::new("forward")
+                                .with("id", id)
+                                .with("openqq_ref", r.clone()),
+                        );
+                    }
+                    None => segs.push(Segment::text("[转发]")),
+                }
+            }
             _ => segs.push(Segment::text("[消息]")),
         }
     }
@@ -480,6 +509,14 @@ fn convert(frame: &Value) -> Option<UiEvent> {
                     obj.insert("openqq_key".into(), json!(key));
                 }
                 obj.insert("post_type".into(), json!(kind));
+                // 原生帧里的群号 / QQ 号有时是字符串；OneBot 客户端普遍按整数解析。
+                for key in ["self_id", "time", "group_id", "user_id", "operator_id", "target_id", "message_id", "duration"] {
+                    if obj.get(key).and_then(Value::as_str).is_some() {
+                        if let Some(n) = loose_i64(obj.get(key)) {
+                            obj.insert(key.into(), json!(n));
+                        }
+                    }
+                }
             }
             Some(UiEvent::Raw(ev))
         }
@@ -552,6 +589,21 @@ fn publish_direct(ev: &UiEvent) {
             let mid = ob.intern_msg_id(msg_id);
             if mid > 0 {
                 ob.remember_ref(mid, message_type, *id);
+            }
+            // 合并转发段带原生引用；OneBot 的 get_forward_msg 只拿 id，
+            // 这里把 id → 原生引用存起来，出站时再还原。
+            if let Some(segs) = raw.as_array() {
+                for seg in segs {
+                    if seg.get("type").and_then(Value::as_str) != Some("forward") {
+                        continue;
+                    }
+                    let Some(data) = seg.get("data") else { continue };
+                    let id = data.get("id").map(|v| v.to_string().trim_matches('"').to_string());
+                    let r = data.get("openqq_ref");
+                    if let (Some(id), Some(r)) = (id.filter(|s| !s.is_empty()), r) {
+                        ob.remember_forward(&id, r.clone());
+                    }
+                }
             }
             if ob.account_id() == 0 && *self_id > 0 {
                 ob.set_account(*self_id, String::new());
@@ -1026,6 +1078,37 @@ mod tests {
             }
         }
         assert!(image && at && reply, "真实帧应同时解析出 image/at/reply");
+    }
+
+    #[test]
+    fn convert_notice_群号字符串转整数() {
+        let frame = json!({"type":"notice","self":{"uin":"999"},"time":"1796520000",
+            "key":"recall:1","event":{"notice_type":"group_recall","group_id":"20000002","user_id":"10000001","operator_id":"30000003"}});
+        let ev = convert(&frame).unwrap();
+        let UiEvent::Raw(raw) = ev else { panic!("不是 Raw 事件") };
+        assert_eq!(raw["post_type"], "notice");
+        assert_eq!(raw["self_id"].as_i64(), Some(999));
+        assert_eq!(raw["group_id"].as_i64(), Some(20000002));
+        assert_eq!(raw["user_id"].as_i64(), Some(10000001));
+        assert_eq!(raw["operator_id"].as_i64(), Some(30000003));
+        assert_eq!(raw["openqq_key"], "recall:1");
+    }
+
+    #[test]
+    fn convert_合并转发带openqq_ref() {
+        let frame = json!({"type":"message","self":{"uin":"999"},"message":{
+            "chatType":2,"peerUin":"20000002","senderUin":"30000003","senderUid":"30000003",
+            "sendNickName":"添猫","msgId":"666","msgTime":"1796520000",
+            "elements":[{"elementType":16,"multiForwardMsgElement":{"openqq":{
+                "chatType":2,"peerUid":"20000002","root":"555","parent":"666"
+            }}}]
+        }});
+        let ev = convert(&frame).unwrap();
+        let UiEvent::Message { raw, .. } = ev else { panic!("不是消息事件") };
+        assert_eq!(raw[0]["type"], "forward");
+        assert_eq!(raw[0]["data"]["id"], "666");
+        assert_eq!(raw[0]["data"]["openqq_ref"]["root"], "555");
+        assert_eq!(raw[0]["data"]["openqq_ref"]["parent"], "666");
     }
 
     #[test]
