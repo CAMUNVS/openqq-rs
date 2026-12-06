@@ -32,6 +32,8 @@ pub const BUNDLED: &[&str] = &[
 
 /// QQ 注入层目录
 pub const NATIVE_DIR: &str = "native";
+/// README 图标等随包资源目录
+pub const ASSETS_DIR: &str = "assets";
 
 /// 目录可用性判断
 pub enum Check {
@@ -219,6 +221,7 @@ pub fn uninstall(
         let _ = std::fs::remove_file(dir.join(name));
     }
     let _ = std::fs::remove_dir_all(dir.join(NATIVE_DIR));
+    let _ = std::fs::remove_dir_all(dir.join(ASSETS_DIR));
 
     progress(0.7, "清理配置文件…");
     if !keep_config {

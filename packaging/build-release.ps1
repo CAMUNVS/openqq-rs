@@ -88,6 +88,9 @@ if (Test-Path "target\release\native") {
 }
 Copy-Item "settings.example.json", "README.md", "LICENSE", "NOTICE" $pkg
 Copy-Item "packaging\快速开始.txt" $pkg
+# README 顶部的品牌图标：保留仓库里的原图标，随包一起带上。
+New-Item -ItemType Directory -Path (Join-Path $pkg "assets") -Force | Out-Null
+Copy-Item "assets\icon.svg" (Join-Path $pkg "assets\icon.svg")
 
 # ---- 2.5 门：0.2.4.3 仍使用上游预编译注入运行时作为过渡 ----
 # 允许 native/ 下随包携带 openqq-launch.exe / openqq-bootstrap.dll / session.cjs；
