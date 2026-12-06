@@ -18,6 +18,7 @@ pub const CONFIG_FILES: &[&str] = &["settings.json", "plugins.json"];
 /// 随包分发的文件。卸载只删这些 —— 用户自己放进来的东西一概不碰。
 pub const BUNDLED: &[&str] = &[
     "rustqq.exe",
+    "qzone-login.exe",
     "LICENSE",
     "NOTICE",
     "README.md",
