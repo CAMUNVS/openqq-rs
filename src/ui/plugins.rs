@@ -115,34 +115,33 @@ impl OpenQq {
                                             for &i in row {
                                                 if i >= real {
                                                     // 「添加插件」入口：选文件导入声明式插件
-                                                    let card = ui
-                                                        .container(card_style(theme).h(170).p(12).gap(6))
+                                                    ui.container(card_style(theme).h(170).p(12).gap(6))
                                                         .hover(move |s| {
                                                             s.border(1, theme.border_strong)
                                                                 .bg(theme.surface.mix(theme.foreground, 0.04))
                                                         })
                                                         .active(move |s| s.bg(theme.accent.alpha(0.10)))
                                                         .children(|ui| {
-                                                        ui.text("＋ 添加插件").font_bold();
-                                                        ui.text("选一个插件文件导入（.json）")
-                                                            .text_sm()
-                                                            .muted()
-                                                            .truncate();
-                                                        ui.spacer();
-                                                        ui.text("声明式插件：命令 / 关键词 + 回复，不用写代码。")
-                                                            .text_sm()
-                                                            .muted()
-                                                            .truncate();
-                                                        ui.spacer();
-                                                        if ui.button("选择插件文件").clicked() {
-                                                            ui.show_file_dialog(
-                                                                "import-plugin",
-                                                                FileDialog::open_file()
-                                                                    .title("选择 RustQQ 插件文件")
-                                                                    .filter("RustQQ 插件", &["json"]),
-                                                            );
-                                                        }
-                                                    });
+                                                            ui.text("＋ 添加插件").font_bold();
+                                                            ui.text("选一个插件文件导入（.json）")
+                                                                .text_sm()
+                                                                .muted()
+                                                                .truncate();
+                                                            ui.spacer();
+                                                            ui.text("声明式插件：命令 / 关键词 + 回复，不用写代码。")
+                                                                .text_sm()
+                                                                .muted()
+                                                                .truncate();
+                                                            ui.spacer();
+                                                            if ui.button("选择插件文件").clicked() {
+                                                                ui.show_file_dialog(
+                                                                    "import-plugin",
+                                                                    FileDialog::open_file()
+                                                                        .title("选择 RustQQ 插件文件")
+                                                                        .filter("RustQQ 插件", &["json"]),
+                                                                );
+                                                            }
+                                                        });
                                                     continue;
                                                 }
                                                 let p = &self.host.plugins[i];
