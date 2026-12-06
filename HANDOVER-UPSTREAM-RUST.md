@@ -361,7 +361,7 @@ openqq-rs/
 6. ~~接 `transport` 真发~~ **已接且已脱离 UI 帧**：OneBot → outbox → `onebot-outbox` 独立泵 → 桥接 / WS，`data.message_id` 回传并映射成整数 id；窗口最小化也照常收发。下一步在真 QQ 上录 20 条真实帧做 replay fixture。
 7. ~~再扩 action~~ **已补 P0**：`delete_msg`、群 / 好友列表、群成员、禁言 / 全员禁言 / 踢人（后几项透传上游，桥接 v1 协议已列）。
 8. 下一步：补 notice / request 事件（入群、撤回、戳一戳），再做真机录帧回填「待实测」；不要先做 Blockly 编辑器。
-9. **2026-12-06 真机复验遗留**：`挂接 QQ` → QQ 登录 `test_user` 后，`openqq-rs.exe` 进程会退出（不是 panic；stderr 为空、Application 日志无崩溃事件；桥接录制只到 777B 的 hello）。OneBot 6700 随进程关闭。已排除端口复用与 outbox 阻塞；下一步先给 `main` 加文件日志 / 退出原因埋点，再复现。
+9. **2026-12-06 真机复验结论**：`挂接 QQ` → `test_user` 登录后 app 本身不退出；此前多次「登录后消失」是启动壳（前台 PowerShell / explorer `start`）回收子进程，不是 panic（stderr 为空、Application 日志无崩溃、exit log 无记录）。真机测试脚本必须用**后台父进程保活**启动 app。已在保活下完成最小化收发、notice 去重、端口重启复验。
 
 ---
 
@@ -397,9 +397,11 @@ openqq-rs/
 
 **2026-12-06 实测记录**：
 - 已通：挂接拉起 QQ → `test_user` 登录 → `get_login_info` 10000001；`get_group_list` / `get_friend_list` / `get_group_member_list`；文本群发 / 私聊；`delete_msg`；`notice.group_recall`；群管被 QQ 拒绝时错误码正确透传。
-- 已修：图片 / @ / 引用消息段；notice 4 帧重复；入站事件桥接线程直推；6700 TIME_WAIT 重绑；出站 action 独立泵。
-- 待复验：窗口最小化收图 / @ / 引用、最小化发消息、同一 notice 只 1 帧、重启后 6700 稳定。
-- 遗留：登录完成后 app 进程退出，见 7.2 第 9 条。
+- 已修：图片 / @ / 引用消息段；notice 4 帧重复；入站事件桥接线程直推；6700 TIME_WAIT 重绑；出站 action 独立泵；HTTP `POST /send_group_msg` 顶层参数。
+- 最小化实测：窗口最小化后 `send_group_msg` 返回 `retcode 0`、`message_id 1`；`delete_msg` 返回 0；bridge 原始帧录到 3 条同 key recall，OneBot WS 只收到 **1 条** `notice.group_recall`。
+- 重启实测：停旧进程后新进程立即监听 6700（`Get-NetTCPConnection` OwnedProcess = 新 PID）。
+- 待复验：入站图片 / @ / 引用（本轮只有单元 fixture，没有第二个账号发真消息）；`image` 段出站仍报「没有经过处理，或描述无效」。
+- 备注：app 需由常驻父进程保活；前台启动壳退出会带走子进程。
 
 ---
 

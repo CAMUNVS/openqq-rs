@@ -574,12 +574,22 @@ async fn dispatch(st: &State, req: &Request) -> Value {
     let action = from_body.unwrap_or_else(|| req.path.trim_matches('/').to_string());
     let key = action.split('/').next().unwrap_or("");
 
-    // 参数三种来源：body.params > query string > 空
+    // 参数三种来源：body.params > 顶层参数（POST /send_group_msg 的常见写法）> query string > 空
     let mut params = parsed
         .as_ref()
         .and_then(|v| v.get("params"))
         .cloned()
         .unwrap_or(Value::Null);
+    if params.is_null() {
+        if let Some(obj) = parsed.as_ref().and_then(Value::as_object) {
+            let mut top = obj.clone();
+            top.remove("action");
+            top.remove("echo");
+            if !top.is_empty() {
+                params = Value::Object(top);
+            }
+        }
+    }
     if params.is_null() && !req.query.is_empty() {
         params = query_params(&req.query);
     }
@@ -915,6 +925,21 @@ mod tests {
         assert_eq!(code, 200);
         assert_eq!(v["retcode"], 0);
         assert_eq!(v["echo"], "abc");
+    }
+
+    #[tokio::test]
+    async fn post_action_path_with_top_level_params() {
+        // 常见客户端写法：POST /send_group_msg，参数直接放 JSON 顶层
+        let (addr, _) = boot("").await;
+        let body = r#"{"group_id":20000002,"message":"hi"}"#;
+        let raw = format!(
+            "POST /send_group_msg HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let (code, v) = call(addr, raw).await;
+        assert_eq!(code, 200);
+        assert_eq!(v["retcode"], 0);
+        assert_eq!(v["data"]["dry_run"], true);
     }
 
     #[tokio::test]

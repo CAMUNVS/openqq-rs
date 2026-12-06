@@ -1873,7 +1873,35 @@ pub(crate) fn cmd_section(ui: &mut Ui<'_>, cmds: &mut [CmdEdit]) -> bool {
     changed
 }
 
+/// 退出原因落盘：真机上 app 会在 QQ 登录后无声消失，控制台没有 stderr。
+/// 这个守卫至少能区分「main 正常返回 / 窗口关闭」和「进程被杀 / 崩溃」。
+struct ExitLog;
+
+impl Drop for ExitLog {
+    fn drop(&mut self) {
+        append_exit("main 返回（窗口关闭或 UI 循环结束）");
+    }
+}
+
+fn append_exit(msg: &str) {
+    use std::io::Write;
+    let path = util::app_dir().join("openqq-exit.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(
+            f,
+            "{} {}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
+            msg
+        );
+    }
+}
+
 fn main() -> Result<(), cpui::Error> {
+    let _exit = ExitLog;
+    std::panic::set_hook(Box::new(|info| append_exit(&format!("panic: {info}"))));
     let mut app = OpenQq::mock();
     logs::log("[启动] OpenQQ-rs 开始运行");
     if let Err(e) = load_settings(&mut app) {
