@@ -64,7 +64,7 @@ impl OpenQq {
                     .muted();
             }
             ui.spacer();
-            ui.text("Home / End · 上翻暂停").text_sm().muted();
+            ui.text("Home / End").text_sm().muted();
         });
 
         let mut panel = Style::column()
