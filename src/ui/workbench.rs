@@ -280,16 +280,34 @@ impl OpenQq {
                 if ui.button("清空").small().ghost().clicked() {
                     logs::clear();
                 }
+                ui.text_input(&mut self.wb.log_filter)
+                    .placeholder("搜索日志")
+                    .w(220);
                 ui.spacer();
                 ui.text(" ").text_size(1).w(16);
             });
             let lines = logs::tail(300);
-            if lines.is_empty() {
-                ui.text("暂无日志：连接、收发和事件变化会记录在这里。").muted();
+            let q = self.wb.log_filter.trim().to_lowercase();
+            let shown: Vec<&String> = lines
+                .iter()
+                .filter(|line| q.is_empty() || line.to_lowercase().contains(&q))
+                .collect();
+            if !lines.is_empty() {
+                ui.text(format!("{} / {} 条", shown.len(), lines.len()))
+                    .text_sm()
+                    .muted();
+            }
+            if shown.is_empty() {
+                ui.text(if lines.is_empty() {
+                    "暂无日志：连接、收发和事件变化会记录在这里。"
+                } else {
+                    "没有匹配的日志。"
+                })
+                .muted();
             }
             ui.scroll().h_fill().children(|ui| {
-                for line in lines.iter().rev() {
-                    ui.text(line).text_sm().muted();
+                for line in shown.iter().rev() {
+                    ui.text(*line).text_sm().muted();
                 }
             });
         }

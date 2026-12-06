@@ -45,17 +45,17 @@ P0 = R2 必须过契约测试；P1 = R2 收尾；P2 = R3 之后。
 | `set_group_special_title` | P2 | ❌ | 无 |
 | `set_group_add_request` | P1 | 🟢 | 透传；`flag` 必须来自入群申请事件 |
 | `set_friend_add_request` | P1 | 🟢 | 透传；`flag` 必须来自好友申请事件 |
-| `get_msg` | P1 | ❌ | 依赖消息 id 映射 |
-| `get_forward_msg` | P1 | ❌ | 无 |
-| `send_group_forward_msg` | P1 | ❌ | 无 |
+| `get_msg` | P1 | 🟢 | 整数 id → `openqq_ref` 回查；真机返回完整消息 |
+| `get_forward_msg` | P1 | 🟢 | 事件 forward 段带 `openqq_ref`，按 id 缓存；只支持本次运行收到的转发 |
+| `send_group_forward_msg` | P1 | ❌ | native 无对应 action |
 | `send_private_forward_msg` | P2 | ❌ | 无 |
 | `get_friend_msg_history` | P2 | ❌ | 无 |
 | `get_group_msg_history` | P2 | ❌ | 无 |
-| `can_send_image` | P1 | ❌ | 无 |
-| `can_send_record` | P1 | ❌ | 无 |
-| `get_image` | P1 | ❌ | `imgtool.rs` 只能算本地处理 |
-| `get_record` | P2 | ❌ | `audio.rs` 只做本地转换 |
-| `upload_group_file` | P1 | ❌ | 无 |
+| `can_send_image` | P1 | ✅ | 能力探测直接回 `yes:true` |
+| `can_send_record` | P1 | ✅ | 同上 |
+| `get_image` | P1 | 🟢 | 按 `file` / `file_id` 查 native 媒体缓存；真机按本地路径成功 |
+| `get_record` | P2 | ❌ | 无 |
+| `upload_group_file` | P1 | ❌ | native 无群文件接口 |
 | `upload_private_file` | P2 | ❌ | 无 |
 | `send_like` | P1 | 🟢 | 已进 OneBot dispatch：`user_id` + `times`（1..20），透传 native |
 | `send_poke` | P1 | ❌ | 待实测上游是否支持 |
@@ -83,23 +83,23 @@ P0 = R2 必须过契约测试；P1 = R2 收尾；P2 = R3 之后。
 | `message.private` | ✅ | `onebot/event.rs` 生成；WS 通道保留原始段，桥接退化为单个 text 段 |
 | `message.group` | ✅ | 同上 |
 | `message_sent.private` / `.group` | ✅ | `self_id == user_id` 时发 `message_sent`，防外部 bot 自触发 |
-| `notice.group_upload` | 🟡 | WS 透传；桥接未转 |
-| `notice.group_admin` | 🟡 | 同上 |
-| `notice.group_decrease`（退群 / 被踢） | 🟡 | 同上 |
-| `notice.group_increase`（入群 / 邀请） | 🟡 | 同上 |
-| `notice.group_ban` | 🟡 | 同上 |
-| `notice.group_recall` | 🟡 | 同上 |
-| `notice.friend_recall` | 🟡 | 同上 |
-| `notice.friend_add` | 🟡 | 同上 |
-| `notice.notify.poke` | 🟡 | WS 透传；桥接未转，待实测 |
-| `notice.notify.honor` | 🟡 | 同上 |
+| `notice.group_upload` | ✅ | native 产出后由桥接摊平透传 |
+| `notice.group_admin` | ✅ | 同上 |
+| `notice.group_decrease`（退群 / 被踢） | ✅ | 同上；被踢时 `sub_type=kick_me` |
+| `notice.group_increase`（入群 / 邀请） | ✅ | 同上 |
+| `notice.group_ban` | ✅ | 同上；`ban` / `lift_ban` |
+| `notice.group_recall` | ✅ | 真机已验证：撤回后 WS 收到 1 条，群号/操作者为整数 |
+| `notice.friend_recall` | ✅ | 同上 |
+| `notice.friend_add` | ✅ | 同上 |
+| `notice.notify.poke` | ✅ | 灰条 message 里的 `poke` 转成 `notify/poke`；待真机戳一下 |
+| `notice.notify.honor` | 🟡 | native 以灰条 / 系统消息透传，未单独归类 |
 | `notice.notify.lucky_king` | 🟡 | 同上 |
-| `request.friend` | 🟡 | WS 透传；桥接未转 |
-| `request.group`（加群 / 邀请） | 🟡 | 同上 |
+| `request.friend` | ✅ | native 产出后透传，`flag` 可直接回 `set_friend_add_request` |
+| `request.group`（加群 / 邀请） | ✅ | 同上，`flag` 可直接回 `set_group_add_request` |
 | `meta_event.lifecycle` | ✅ | WS 连上即发 `sub_type=connect`，带 `self_id` |
 | `meta_event.heartbeat` | ✅ | 30 秒一次，带 `status` |
 
-结论：消息、meta 已通，登录账号能从 `session_ready` / lifecycle 接上；WS 通道的 notice / request 已原样透传。桥接通道还没转通知与请求，走注入时外部 bot 仍看不到群成员变动。
+结论：消息、meta 已通，登录账号能从 `session_ready` / lifecycle 接上；WS 与桥接的 notice / request 都已摊平透传，群号 / QQ 号统一转整数。桥接侧还补了戳一戳（`notify/poke`），其余灰条 / 系统消息按 native 的 `notice_type` 原样透传。
 
 ## 3. 页面
 
@@ -111,7 +111,7 @@ P0 = R2 必须过契约测试；P1 = R2 收尾；P2 = R3 之后。
 | `settings` | `src/ui/settings.rs` | 🟡 | 字段未逐项对齐 |
 | `account` | `src/ui/connect.rs` / `settings.rs` | 🟡 | 账号信息不完整 |
 | `overview` | `src/ui/workbench.rs` | 🟡 | 信息台可替代，未对齐指标 |
-| `logs` | `src/ui/workbench.rs` | 🟡 | 无过滤 / 搜索 |
+| `logs` | `src/ui/workbench.rs` | ✅ | 支持关键词过滤与条数统计 |
 | `ai` | `src/ui/persona.rs` | 🟡 | 只有人格提示词 |
 | `image` | `src/ui/plugins.rs` + `plugins/draw.rs` | 🟡 | 未统一成页面 |
 | `login` / `setup` | `qzone-login` + `packaging/installer` | 🟡 | 首次配置向导未对齐 |

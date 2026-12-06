@@ -38,6 +38,8 @@ pub(crate) struct Workbench {
     /// 监控子页：0 进程 / 1 日志
     pub mon_tab: u8,
     pub proc_filter: String,
+    /// 日志页过滤：按行内文本搜索
+    pub log_filter: String,
     pub proc_sel: Option<usize>,
 
     // ---- 启动器 ----
