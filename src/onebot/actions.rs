@@ -113,7 +113,7 @@ pub async fn dispatch(st: &State, action: &str, params: &Value) -> Value {
 /// 发送类：校验 → 真发，成功时把 QQ 原始 id 映射成本进程整数 id，
 /// 并记住会话上下文（撤回时桥接要 chatType / peerUid）。
 async fn send(st: &State, action: &str, params: &Value) -> Value {
-    let plan = match plan_send(action, params) {
+    let mut plan = match plan_send(action, params) {
         Ok(p) => p,
         Err(e) => return fail(e.code, e.message),
     };
@@ -122,6 +122,15 @@ async fn send(st: &State, action: &str, params: &Value) -> Value {
         return dry_run(st, &plan);
     };
 
+    // QQ 桥接的 image 段必须先变成 openqq_media 描述符（hook 侧要按它上传）；
+    // reply 段要把本进程整数 id 还原成 QQ 原始 id + 会话上下文。
+    // WS 通道由 Node 侧自己处理，不在这里做文件 IO。
+    if st.chan() == crate::transport::Chan::QqBridge {
+        if let Err(e) = attach_image_media(&mut plan).and_then(|_| attach_reply_refs(st, &mut plan)) {
+            return fail(e.code, e.message);
+        }
+    }
+
     let out = normalize(st, roundtrip(outbox, plan.action, plan.params.clone(), 8).await);
     if out.get("retcode").and_then(Value::as_i64) == Some(0) {
         if let Some(id) = out.pointer("/data/message_id").and_then(Value::as_i64) {
@@ -129,6 +138,74 @@ async fn send(st: &State, action: &str, params: &Value) -> Value {
         }
     }
     out
+}
+
+/// 给 image 段补 `openqq_media`：路径、文件名、字节数、宽高、格式一次探明。
+/// 已有描述符（调用方自己准备的）原样保留；失败直接 1400，别发出去等 hook 报错。
+fn attach_image_media(plan: &mut SendPlan) -> Result<(), ActionError> {
+    for seg in &mut plan.segments {
+        if seg.kind != "image" || seg.data.contains_key("openqq_media") {
+            continue;
+        }
+        let raw = seg
+            .get("file")
+            .ok_or_else(|| ActionError::bad("image 段缺 data.file"))?;
+        let path = local_path(raw);
+        let desc = crate::imgtool::media_desc(&path).map_err(|e| {
+            ActionError::bad(format!("image 段的文件没有经过处理，或描述无效（{e}）"))
+        })?;
+        seg.data.insert("openqq_media".into(), desc);
+    }
+    plan.params["message"] = segment::to_array(&plan.segments);
+    Ok(())
+}
+
+/// OneBot 客户端常写 `file:///C:/x.jpg`；桥接只认本地路径，先剥掉 file 协议。
+fn local_path(raw: &str) -> String {
+    let s = raw.strip_prefix("file://").unwrap_or(raw);
+    if s.len() > 3 && s.as_bytes()[0] == b'/' && s.as_bytes()[2] == b':' {
+        s[1..].to_string()
+    } else {
+        s.to_string()
+    }
+}
+
+/// `reply` 段在 OneBot 里只带 `id`，hook 要的是 `openqq_ref`：
+/// 用本进程的 id 映射回 QQ msgId，再补上引用消息所在会话。
+fn attach_reply_refs(st: &State, plan: &mut SendPlan) -> Result<(), ActionError> {
+    let mut touched = false;
+    for seg in &mut plan.segments {
+        if seg.kind != "reply" || seg.data.contains_key("openqq_ref") {
+            continue;
+        }
+        let id = seg
+            .data
+            .get("id")
+            .and_then(loose_i64)
+            .ok_or_else(|| ActionError::bad("reply 段缺 data.id"))?;
+        let raw = st
+            .resolve_msg_id(id)
+            .ok_or_else(|| ActionError { code: 1404, message: format!("reply 引用的消息已过期：{id}") })?;
+        if raw.starts_with("dry:") {
+            return Err(ActionError::bad("dry-run 的 message_id 不能作为引用"));
+        }
+        let (mtype, peer) = st
+            .msg_ref(id)
+            .ok_or_else(|| ActionError { code: 1404, message: format!("reply 缺少会话上下文：{id}") })?;
+        seg.data.insert(
+            "openqq_ref".into(),
+            json!({
+                "chatType": if mtype == "group" { 2 } else { 1 },
+                "peerUid": peer.to_string(),
+                "msgId": raw,
+            }),
+        );
+        touched = true;
+    }
+    if touched {
+        plan.params["message"] = segment::to_array(&plan.segments);
+    }
+    Ok(())
 }
 
 /// 只转发、不改造的动作（查询 / 群管理）：回包原样透传。
@@ -380,6 +457,75 @@ mod tests {
     fn empty_message_rejected() {
         assert!(plan_send("send_group_msg", &json!({"group_id": 1, "message": []})).is_err());
         assert!(plan_send("send_group_msg", &json!({"group_id": 1, "message": ""})).is_err());
+    }
+
+    #[test]
+    fn image_plan_gets_openqq_media() {
+        let path = std::env::temp_dir().join(format!("openqq-media-{}.png", std::process::id()));
+        let img = image::RgbaImage::from_pixel(3, 2, image::Rgba([1, 2, 3, 255]));
+        image::DynamicImage::ImageRgba8(img)
+            .save_with_format(&path, image::ImageFormat::Png)
+            .unwrap();
+        let params = json!({
+            "group_id": 1,
+            "message": [{"type": "image", "data": {"file": path.to_string_lossy()}}]
+        });
+        let mut plan = plan_send("send_group_msg", &params).unwrap();
+        attach_image_media(&mut plan).unwrap();
+        let media = &plan.params["message"][0]["data"]["openqq_media"];
+        assert_eq!(media["kind"], "image");
+        assert_eq!(media["width"], 3);
+        assert_eq!(media["height"], 2);
+        assert_eq!(media["format"], "png");
+        assert!(media["size"].as_u64().unwrap() > 0);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn image_missing_file_is_1400() {
+        let params = json!({
+            "group_id": 1,
+            "message": [{"type": "image", "data": {"file": "C:\\definitely-missing-openqq.jpg"}}]
+        });
+        let mut plan = plan_send("send_group_msg", &params).unwrap();
+        let e = attach_image_media(&mut plan).unwrap_err();
+        assert_eq!(e.code, 1400);
+        assert!(e.message.contains("没有经过处理"));
+    }
+
+    #[test]
+    fn file_scheme_normalized() {
+        assert_eq!(local_path("file:///C:/a/b.jpg"), "C:/a/b.jpg");
+        assert_eq!(local_path("C:\\a\\b.jpg"), "C:\\a\\b.jpg");
+    }
+
+    #[test]
+    fn reply_plan_gets_openqq_ref() {
+        let st = State::default();
+        let id = st.intern_msg_id("7790238058998214647");
+        st.remember_ref(id, "group", 20000002);
+        let params = json!({
+            "group_id": 20000002,
+            "message": [{"type": "reply", "data": {"id": id}}, {"type": "text", "data": {"text": "收到"}}]
+        });
+        let mut plan = plan_send("send_group_msg", &params).unwrap();
+        attach_reply_refs(&st, &mut plan).unwrap();
+        let r = &plan.params["message"][0]["data"]["openqq_ref"];
+        assert_eq!(r["chatType"], 2);
+        assert_eq!(r["peerUid"], "20000002");
+        assert_eq!(r["msgId"], "7790238058998214647");
+    }
+
+    #[test]
+    fn reply_unknown_id_is_1404() {
+        let st = State::default();
+        let params = json!({
+            "group_id": 1,
+            "message": [{"type": "reply", "data": {"id": 999}}]
+        });
+        let mut plan = plan_send("send_group_msg", &params).unwrap();
+        let e = attach_reply_refs(&st, &mut plan).unwrap_err();
+        assert_eq!(e.code, 1404);
     }
 
     #[test]

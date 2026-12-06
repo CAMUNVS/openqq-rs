@@ -995,6 +995,37 @@ mod tests {
     }
 
     #[test]
+    fn convert_真实帧_图片_at_引用() {
+        let fixture = include_str!("../../tests/fixtures/bridge-inbound.jsonl");
+        let (mut image, mut at, mut reply) = (false, false, false);
+        for line in fixture.lines() {
+            let frame: Value = serde_json::from_str(line).unwrap();
+            let Some(UiEvent::Message { raw, .. }) = convert(&frame) else {
+                continue;
+            };
+            for seg in raw.as_array().unwrap() {
+                match seg["type"].as_str().unwrap_or("") {
+                    "image" => {
+                        let file = seg["data"]["file"].as_str().unwrap_or("");
+                        assert!(file.ends_with(".jpg"), "图片路径应保留：{file}");
+                        image = true;
+                    }
+                    "at" => {
+                        assert_eq!(seg["data"]["qq"], "10000001");
+                        at = true;
+                    }
+                    "reply" => {
+                        assert_eq!(seg["data"]["id"], "7715995352242658990");
+                        reply = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert!(image && at && reply, "真实帧应同时解析出 image/at/reply");
+    }
+
+    #[test]
     fn convert_中文事件帧截断不panic() {
         let frame = json!({"type":"notice.group_increase","time":"1700000000",
             "group_id":"20002","user_id":"10001",

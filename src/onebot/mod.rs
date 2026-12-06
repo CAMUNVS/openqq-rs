@@ -267,6 +267,13 @@ impl State {
         self.transport.lock().ok().and_then(|s| s.clone())
     }
 
+    /// 当前有效通道：桥接优先，其次 WS。发送层用它决定要不要补图片描述符。
+    pub(crate) fn chan(&self) -> crate::transport::Chan {
+        self.transport()
+            .map(|t| t.chan())
+            .unwrap_or(crate::transport::Chan::None)
+    }
+
     fn self_id(&self) -> i64 {
         self.login().0
     }

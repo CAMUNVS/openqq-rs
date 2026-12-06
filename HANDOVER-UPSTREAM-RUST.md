@@ -399,8 +399,10 @@ openqq-rs/
 - 已通：挂接拉起 QQ → `test_user` 登录 → `get_login_info` 10000001；`get_group_list` / `get_friend_list` / `get_group_member_list`；文本群发 / 私聊；`delete_msg`；`notice.group_recall`；群管被 QQ 拒绝时错误码正确透传。
 - 已修：图片 / @ / 引用消息段；notice 4 帧重复；入站事件桥接线程直推；6700 TIME_WAIT 重绑；出站 action 独立泵；HTTP `POST /send_group_msg` 顶层参数。
 - 最小化实测：窗口最小化后 `send_group_msg` 返回 `retcode 0`、`message_id 1`；`delete_msg` 返回 0；bridge 原始帧录到 3 条同 key recall，OneBot WS 只收到 **1 条** `notice.group_recall`。
+- 图片实测：`image` 段补 `openqq_media`（kind/path/name/size/width/height/format）后，`send_group_msg` 返回 `retcode 0`、`msgId 7790240024758115276`；`reply` 段补 `openqq_ref` 后发送成功，`at` 段发送成功，三条测试消息均已撤回。
+- 入站段实测：用历史真实桥接帧（`tests/fixtures/bridge-inbound.jsonl`）跑 `convert`，图片路径、@ uid、引用 msgId 都正确产出；`cargo test` 163 passed。
 - 重启实测：停旧进程后新进程立即监听 6700（`Get-NetTCPConnection` OwnedProcess = 新 PID）。
-- 待复验：入站图片 / @ / 引用（本轮只有单元 fixture，没有第二个账号发真消息）；`image` 段出站仍报「没有经过处理，或描述无效」。
+- 待复验：入站图片 / @ / 引用还没有第二个账号发真消息；`get_login_info` 昵称仍空。
 - 备注：app 需由常驻父进程保活；前台启动壳退出会带走子进程。
 
 ---
