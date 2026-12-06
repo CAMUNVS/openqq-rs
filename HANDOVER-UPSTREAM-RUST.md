@@ -406,7 +406,8 @@ openqq-rs/
 - 新增动作真机：`get_group_info` 返回 `测试群A` 13/200；`get_stranger_info` 返回 `测试用户`；`set_msg_emoji_like` 给测试消息加表情回应返回 0；`can_send_image` 回 `yes`；`get_msg` 把整数 id 还原成 `openqq_ref` 并返回完整消息；`get_image` 按本地路径返回 5842 字节。`get_forward_msg` 用单元测试覆盖，真机还没造出合并转发；`set_group_card` / `set_group_name` / `set_group_add_request` 只做请求形状单测。
 - 通知：真机发图后撤回，WS 记录到 `message_sent` 与 `notice.group_recall`（群号/操作者均为整数）；桥接的 notice / request 已摊平透传，戳一戳转 `notify/poke` 由单测覆盖。
 - 昵称：`session_ready` 不带昵称，登录后自动查一次 `get_group_member_info` 回填；真机 `get_login_info` 已返回 `test_user`。
-- 重启实测：停旧进程后新进程立即监听 6700（`Get-NetTCPConnection` OwnedProcess = 新 PID）。测试实例现在由计划任务 `OpenQQRSParity` 保活，避免工具会话回收父进程时把 app 一起带走。
+- 重启实测：停旧进程后新进程立即监听 6700（`Get-NetTCPConnection` OwnedProcess = 新 PID）。测试实例现在由 Windows 计划任务 `OpenQQRSParity` 运行 `run-home/keep-alive.cmd` 保活，避免工具会话回收父进程时把 app 一起带走。
+- UI 收尾：连接页显示 OneBot HTTP/WS 服务端地址与监听状态；工作台日志页支持关键词过滤和条数统计。
 - 待复验：入站图片 / @ / 引用还没有第二个账号发真消息；`notice.notify.poke` 还没真机戳一下。
 - 备注：app 需由常驻父进程保活；前台启动壳退出会带走子进程。
 
