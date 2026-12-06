@@ -358,9 +358,10 @@ openqq-rs/
 3. 在 `src/onebot/` 起最小 HTTP 服务，只实现 `get_status`、`get_version_info`、`get_login_info`。
 4. 把 `src/ws.rs` 的帧解析抽成 `message::Event`，让服务端和客户端共用。
 5. ~~实现 `send_private_msg` / `send_group_msg` 的 dry-run~~ **已完成**：参数校验 + 消息段 + 回执，无通道时自动 dry-run。
-6. ~~接 `transport` 真发~~ **已接**：OneBot → outbox → UI 线程 → 桥接 / WS，`data.message_id` 回传并映射成整数 id；下一步在真 QQ 上录 20 条真实帧做 replay fixture。
+6. ~~接 `transport` 真发~~ **已接且已脱离 UI 帧**：OneBot → outbox → `onebot-outbox` 独立泵 → 桥接 / WS，`data.message_id` 回传并映射成整数 id；窗口最小化也照常收发。下一步在真 QQ 上录 20 条真实帧做 replay fixture。
 7. ~~再扩 action~~ **已补 P0**：`delete_msg`、群 / 好友列表、群成员、禁言 / 全员禁言 / 踢人（后几项透传上游，桥接 v1 协议已列）。
 8. 下一步：补 notice / request 事件（入群、撤回、戳一戳），再做真机录帧回填「待实测」；不要先做 Blockly 编辑器。
+9. **2026-12-06 真机复验遗留**：`挂接 QQ` → QQ 登录 `test_user` 后，`openqq-rs.exe` 进程会退出（不是 panic；stderr 为空、Application 日志无崩溃事件；桥接录制只到 777B 的 hello）。OneBot 6700 随进程关闭。已排除端口复用与 outbox 阻塞；下一步先给 `main` 加文件日志 / 退出原因埋点，再复现。
 
 ---
 
@@ -393,6 +394,12 @@ openqq-rs/
 - 文本、图片、@、撤回、禁言、踢人、群/好友列表、合并转发。
 - 连续 100 条；7 天挂机；QQ 重启后手动重挂。
 - QQ 未安装、版本不匹配、QQ 已运行、注入被拒。
+
+**2026-12-06 实测记录**：
+- 已通：挂接拉起 QQ → `test_user` 登录 → `get_login_info` 10000001；`get_group_list` / `get_friend_list` / `get_group_member_list`；文本群发 / 私聊；`delete_msg`；`notice.group_recall`；群管被 QQ 拒绝时错误码正确透传。
+- 已修：图片 / @ / 引用消息段；notice 4 帧重复；入站事件桥接线程直推；6700 TIME_WAIT 重绑；出站 action 独立泵。
+- 待复验：窗口最小化收图 / @ / 引用、最小化发消息、同一 notice 只 1 帧、重启后 6700 稳定。
+- 遗留：登录完成后 app 进程退出，见 7.2 第 9 条。
 
 ---
 
