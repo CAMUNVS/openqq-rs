@@ -152,6 +152,49 @@ impl OpenQq {
                 ui.text("• 首次登录密码只在首次启动时生效，登录后请立即修改。")
                     .text_sm();
             });
+
+            ui.heading("Tips");
+            ui.card().w_fill().p(14).gap(6).children(|ui| {
+                ui.text("AstrBot / 协议端").font_bold();
+                ui.text("• 6199 是 AstrBot 的反向 WS 端口；6700 是 RustQQ 的 OneBot 服务端口，填混会一直连不上。")
+                    .text_sm();
+                ui.text("• AstrBot 新建 aiocqhttp：host 0.0.0.0，port 6199，Token 两边一致；都留空也可以。直连模式填 ws://127.0.0.1:6199/ws。")
+                    .text_sm();
+                ui.text("• 外置模式让 NapCat / SnowLuma 去连 AstrBot 的 6199，RustQQ 不要再填 6199；两种模式不要同时开。")
+                    .text_sm();
+                ui.text("• NapCat 用 WebUI token 登录；SnowLuma 首次密码首次启动生成；AstrBot 初始密码只在第一次启动生效。")
+                    .text_sm();
+                ui.separator();
+                ui.text("官方机器人告警").font_bold();
+                ui.text("• group_openid 不是 AppID、也不是群号；官方没有“列出机器人已加入群”的接口，只能在群里 @ 一次机器人，从群事件里拿。")
+                    .text_sm();
+                ui.text("• 0.2.8 起填好 AppID + ClientSecret 就先连 Gateway；group_openid 为空时收到群事件会自动填入并落盘。多个群取最后触发的群，可手改。")
+                    .text_sm();
+                ui.text("• 只填 AppID + ClientSecret 时显示“等 group_openid”是正常的；去目标群 @ 一次机器人即可，不用重启。")
+                    .text_sm();
+                ui.text("• 日志出现 TLS support not compiled in 是构建没带 TLS；0.2.8 已启用 rustls，不需要改配置。")
+                    .text_sm();
+                ui.separator();
+                ui.text("主动消息权限").font_bold();
+                ui.text("• 机器人是管理员、接收全部消息，都不等于允许主动发言；allow_proactive_msg 仍是 false。")
+                    .text_sm();
+                ui.text("• 必须由群主在手机 QQ 的群成员列表点机器人，打开「机器人主动在群聊内发言」；不是开放平台的「机器人权限设置」。")
+                    .text_sm();
+                ui.text("• 报 40034105「主动消息失败, 无权限」就是这个开关没开；不是机器人离线，也不是 Token 错。")
+                    .text_sm();
+                ui.text("• 5 分钟内有群消息可走被动回复，不占主动额度；没有被动窗口才走主动消息，每群每月最多 4 条。")
+                    .text_sm();
+                ui.text("• “发送测试”在被动窗口内也会走被动；想验证主动通道，先重启清空被动窗口，再触发告警。")
+                    .text_sm();
+                ui.text("• 官方 FAQ：https://bot.qq.com/wiki/bot_FAQ/")
+                    .text_sm();
+                ui.separator();
+                ui.text("其他").font_bold();
+                ui.text("• ClientSecret 用 Windows DPAPI 加密保存在本机；换机器或换 Windows 用户后要重新填，不能直接复制配置。")
+                    .text_sm();
+                ui.text("• 官方告警目前只发群消息；没有群事件就拿不到 group_openid，不能凭空填。")
+                    .text_sm();
+            });
             },
         );
         self.scroll_thumb(ui, &page_info, 16.0, 6);

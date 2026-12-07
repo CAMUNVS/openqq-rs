@@ -32,6 +32,9 @@
 - 新增进程内健康快照 `src/health.rs`：主循环心跳、模式、QQ 就绪、账号、通道、链路健康与详情
 - 测试入口支持 `RUSTQQ_DEMO_SETTINGS=qq-official-alert` / `qq-idle-fallback` 直接打开对应插件设置
 
+### 关于页
+- 新增「Tips」：汇总 AstrBot / NapCat / SnowLuma 连接参数、group_openid 获取、Gateway TLS、主动消息权限与额度等实测踩坑点
+
 ### 构建
 - `cargo test`：208 passed，1 ignored（真机 UIA 冒烟 `uia_smoke_real_qq` 手动跑）
 - 真机验收：QQ 最小化状态下自动恢复，读到 8 个会话、当前聊天 5 条消息
