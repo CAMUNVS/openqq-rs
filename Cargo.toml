@@ -2,7 +2,7 @@
 name = "rustqq"
 # Cargo 只认三段 semver；发布脚本仍用 RUSTQQ_VERSION 注入完整版本号
 # （主程序 VERSIONINFO 和安装器都读它；旧 OPENQQ_VERSION 兼容）。
-version = "0.2.9"
+version = "0.2.10"
 edition = "2024"
 
 [dependencies]
@@ -11,7 +11,7 @@ futures-util = "0.3.34"
 serde_json = "1.0.154"
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "net", "sync", "io-util"] }
-tokio-tungstenite = "0.30.0"
+tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }
 # 大模型调用：阻塞式 HTTPS（rustls），在独立线程里跑，不占 UI 线程
 ureq = { version = "2.12", features = ["tls", "json"] }
 # OneBot 图片段可能是 base64:// 或 data URI，解码后再交给桥接

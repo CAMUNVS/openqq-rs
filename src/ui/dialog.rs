@@ -55,8 +55,6 @@ impl OpenQq {
                                 .text_sm()
                                 .muted();
                             ui.spacer();
-                            let on = self.host.plugins[i].enabled();
-                            ui.badge(if on { "已启用" } else { "已停用" });
                         }
                         None => {
                             ui.text("选一个插件").font_bold();

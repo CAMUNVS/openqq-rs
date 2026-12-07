@@ -1,5 +1,22 @@
 # 更新日志
 
+## 0.2.10 — 2026-12-07（RustQQ）
+
+本版修复官方机器人告警“永远拿不到群 openid”的连接死循环。
+
+### 官方机器人告警
+- 原来 Gateway 连接要求 `AppID + ClientSecret + group_openid` 全齐；没有群 openid 就不连接，也就收不到 `GROUP_ADD_ROBOT` / `GROUP_AT_MESSAGE_CREATE`，群 openid 永远拿不到
+- 现在只要 `AppID + ClientSecret` 有效就先连 Gateway 收群事件；`group_openid` 只作为发送目标，不再阻塞接收
+- 补上 `tokio-tungstenite` 的 `rustls-tls-webpki-roots` feature；0.2.8 / 0.2.9 的 Gateway 实际一直报 `TLS support not compiled in`，从未真正连上，本版修复
+- 状态文案拆开：凭证缺失显示“还差 AppID / ClientSecret”；凭证齐全但群为空显示“官方通道在线；还差 group_openid”
+- 群事件到达后仍按 0.2.9 的逻辑记录并落盘，重启后可在设置页“填入最近群”
+- 设置页补提醒：告警时一般没有 5 分钟被动窗口，群主必须在群设置里打开「机器人主动在群聊内发言」
+- 测试发送成功 / 失败会写入日志页，不再被监控状态覆盖
+- 单测补 `has_credentials()`：只有凭证也能连网关
+
+### 构建
+- `cargo test`：207 passed，1 ignored
+
 ## 0.2.9 — 2026-12-07（RustQQ）
 
 本版是官方机器人告警的可用性修复：把“最近群 openid”从内存改为落盘，并让空列表时也能看到获取步骤。

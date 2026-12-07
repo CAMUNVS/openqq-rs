@@ -36,10 +36,14 @@ pub struct AlertConfig {
 }
 
 impl AlertConfig {
+    /// 够不够连 Gateway：只差凭证也能先连上收群事件，不能因为没群 openid 就永远收不到群。
+    pub fn has_credentials(&self) -> bool {
+        !self.app_id.trim().is_empty() && !self.secret.trim().is_empty()
+    }
+
+    /// 够不够发消息：必须知道发到哪个群。
     pub fn ready(&self) -> bool {
-        !self.app_id.trim().is_empty()
-            && !self.secret.trim().is_empty()
-            && !self.group_openid.trim().is_empty()
+        self.has_credentials() && !self.group_openid.trim().is_empty()
     }
 
     /// 只用于判断 Gateway 是否需要重连；不写日志。
@@ -293,11 +297,15 @@ pub fn spawn_test(shared: Arc<Shared>) {
                 Ok(kind) => {
                     let note = format!("测试消息已发送（{kind}）");
                     shared.note(note.clone());
+                    crate::logs::log(format!("[官方告警] {note}"));
                     if let Ok(mut u) = shared.ui.write() {
                         u.last_sent = format!("{} · {}", now_hm(), note);
                     }
                 }
-                Err(e) => shared.note(format!("测试发送失败：{e}")),
+                Err(e) => {
+                    shared.note(format!("测试发送失败：{e}"));
+                    crate::logs::log(format!("[官方告警] 测试发送失败：{e}"));
+                }
             }
         })
         .ok();
@@ -324,8 +332,23 @@ fn monitor_loop(shared: Arc<Shared>, stop: Arc<AtomicBool>) {
             return;
         }
         let cfg = shared.cfg();
-        if !cfg.enabled || !cfg.ready() {
-            shared.note(if !cfg.enabled { "已停用" } else { "待配置 AppID / ClientSecret / group_openid" });
+        if !cfg.enabled {
+            shared.note("已停用");
+            sleep_stop(&stop, Duration::from_secs(5));
+            continue;
+        }
+        if !cfg.has_credentials() {
+            shared.note("待配置 AppID / ClientSecret");
+            sleep_stop(&stop, Duration::from_secs(5));
+            continue;
+        }
+        if cfg.group_openid.trim().is_empty() {
+            let online = shared.gateway.read().map(|g| g.online).unwrap_or(false);
+            shared.note(if online {
+                "官方通道在线，等 group_openid：群里 @ 一次机器人"
+            } else {
+                "官方通道重连中，等 group_openid"
+            });
             sleep_stop(&stop, Duration::from_secs(5));
             continue;
         }
@@ -472,7 +495,7 @@ fn gateway_loop(shared: Arc<Shared>, stop: Arc<AtomicBool>) {
             return;
         }
         let cfg = shared.cfg();
-        if !cfg.enabled || !cfg.ready() {
+        if !cfg.enabled || !cfg.has_credentials() {
             shared.mark_gateway(false, "待配置", "");
             sleep_stop(&stop, Duration::from_secs(3));
             continue;
@@ -921,8 +944,11 @@ mod tests {
     fn 官方配置缺一不可() {
         let mut c = AlertConfig::default();
         assert!(!c.ready());
+        assert!(!c.has_credentials());
         c.app_id = "1".into();
         c.secret = "s".into();
+        // 只有凭证也够连 Gateway 收群事件，拿来 group_openid
+        assert!(c.has_credentials());
         assert!(!c.ready());
         c.group_openid = "g".into();
         assert!(c.ready());

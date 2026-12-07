@@ -144,6 +144,11 @@ impl OfficialAlert {
             && !self.cfg.s("group_openid").trim().is_empty()
     }
 
+    /// 只要凭证够，官方 Gateway 就先连上；群 openid 只影响发送，不影响收群事件。
+    fn has_credentials(&self) -> bool {
+        !self.cfg.s("app_id").trim().is_empty() && !self.cfg.s("client_secret").trim().is_empty()
+    }
+
     fn ensure_started(&mut self) {
         self.sync();
         if !self.enabled {
@@ -159,8 +164,14 @@ impl OfficialAlert {
         let ui = self.shared.ui();
         if !self.enabled {
             self.note = "已停用".into();
-        } else if !self.ready() {
-            self.note = "还差 AppID / ClientSecret / group_openid".into();
+        } else if !self.has_credentials() {
+            self.note = "还差 AppID / ClientSecret".into();
+        } else if self.cfg.s("group_openid").trim().is_empty() {
+            self.note = if ui.gateway_online {
+                "官方通道在线；还差 group_openid：群里 @ 一次机器人，再点「填入最近群」".into()
+            } else {
+                "官方通道重连中；拿到 group_openid 后才能发送".into()
+            };
         } else if ui.gateway_online {
             self.note = "官方通道在线，监控中".into();
         } else {
@@ -182,7 +193,7 @@ impl Plugin for OfficialAlert {
     }
 
     fn version(&self) -> &'static str {
-        "0.2.9"
+        "0.2.10"
     }
 
     fn desc(&self) -> &'static str {
@@ -241,6 +252,9 @@ impl Plugin for OfficialAlert {
             .text_sm()
             .muted();
         ui.text("边界：RustQQ 自身崩溃 / 被强杀 / 整机断网或断电时，进程内监控也发不出消息。")
+            .text_sm()
+            .muted();
+        ui.text("发群前先确认：群主已在群设置打开「机器人主动在群聊内发言」；否则告警时没有被动窗口，消息发不出去。")
             .text_sm()
             .muted();
 
@@ -433,8 +447,15 @@ impl Plugin for OfficialAlert {
         if !self.enabled {
             return "已停用".into();
         }
-        if !self.ready() {
+        if !self.has_credentials() {
             return "待配置".into();
+        }
+        if self.cfg.s("group_openid").trim().is_empty() {
+            return if self.shared.ui().gateway_online {
+                "待填群 openid · 通道在线".into()
+            } else {
+                "待填群 openid".into()
+            };
         }
         if self.shared.ui().gateway_online {
             "监控中 · 官方通道在线".into()
