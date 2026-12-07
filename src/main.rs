@@ -925,7 +925,7 @@ impl OpenQq {
             ev_scroll: ChatScroll::new(true),
             log_follow: true,
             messages: vec![
-                Msg { from: "系统".into(), time: "--:--".into(), text: "欢迎使用 RustQQ。在「设置」里填入 OneBot v11 正向 WebSocket 地址并连接，真实消息会显示在这里。".into(), images: vec![], mine: false, sess: None, born: std::time::Instant::now() },
+                Msg { from: "系统".into(), time: "--:--".into(), text: "RustQQ 消息区已就绪，连接 QQ 或 OneBot 后真实消息会显示在这里。".into(), images: vec![], mine: false, sess: None, born: std::time::Instant::now() },
             ],
             events: vec![
                 Event { time: "--:--:--".into(), kind: "lifecycle".into(), detail: "界面就绪，等待连接".into(), born: std::time::Instant::now() },
@@ -1208,6 +1208,8 @@ impl OpenQq {
                         if let Some(ob) = onebot::state() {
                             ob.set_account(user_id, nickname.clone());
                             ob.set_online(true);
+                            // 热附着只带 self_id，不带昵称；登录后补一次资料。
+                            onebot::probe_nickname();
                         }
                         let ab = astrbot::state();
                         ab.set_account(user_id, nickname.clone());

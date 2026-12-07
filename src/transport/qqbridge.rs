@@ -951,12 +951,16 @@ fn live_agent_pid(path: &std::path::Path) -> Option<u32> {
     let pid = v.get("pid")?.as_u64()? as u32;
     use std::os::windows::process::CommandExt;
     let out = std::process::Command::new("tasklist")
-        .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+        .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
         .creation_flags(0x0800_0000)
         .output()
         .ok()?;
     let s = String::from_utf8_lossy(&out.stdout);
-    s.contains(&pid.to_string()).then_some(pid)
+    let line = s.lines().find(|l| !l.trim().is_empty())?;
+    // CSV 第一列是映像名。PID 被 RuntimeBroker 等系统进程复用时，只匹配
+    // PID 会把它们误认成常驻 hook；至少要求进程名仍是 QQ.exe。
+    let image = line.split(',').next()?.trim().trim_matches('"');
+    image.eq_ignore_ascii_case("QQ.exe").then_some(pid)
 }
 
 /// 热附着主循环：固定管道 + 常驻 hook。
@@ -1090,6 +1094,14 @@ async fn run_hot(
         note.send(UiEvent::Status(format!("QQ {version} 检查通过，正在注入常驻 hook…")));
         if !spawn_launcher(&note, &mut child, &mut stdin, &mut log_rx) { return; }
         launched = true;
+        if !auto_restart {
+            // 运行中的 QQ 首次注入不一定能拿到 session hook；不强制杀 QQ，
+            // 但把下一步说清楚，避免用户对着“等待会话就绪”干等。
+            note.send(UiEvent::Status(
+                "已注入运行中的 QQ；若迟迟没有「QQ 会话就绪」，请重启 QQ 或勾选「启动时自动接管 QQ」"
+                    .into(),
+            ));
+        }
     } else {
         note.send(UiEvent::Status(format!(
             "检测到常驻 hook（pid {}），等待 RustQQ 重连…",
@@ -1117,7 +1129,37 @@ async fn run_hot(
         first_pipe = false;
 
         let wait = if launched { 45 } else { 600 };
-        let client = match tokio::time::timeout(Duration::from_secs(wait), server.connect()).await {
+        let client = {
+            // 等待 hook 连接时也要能响应「停止桥接」；否则旧 run_hot
+            // 会占着命名管道等到 600 秒超时，新的挂接必然抢不到实例。
+            let connect = tokio::time::timeout(Duration::from_secs(wait), server.connect());
+            tokio::pin!(connect);
+            loop {
+                tokio::select! {
+                    res = &mut connect => break res,
+                    cmd = cmd_rx.recv() => {
+                        match cmd {
+                            Some(BridgeCmd::Shutdown) | None => {
+                                note.send(UiEvent::Status("桥接已停止".into()));
+                                break 'conn;
+                            }
+                            Some(BridgeCmd::Action { data, .. }) => {
+                                // 还没连上 QQ，动作无法执行；给等待方一个明确失败。
+                                let resp = json!({
+                                    "status": "failed",
+                                    "retcode": 1403,
+                                    "message": "QQ 桥接尚未连接",
+                                });
+                                if let Some(tx) = data {
+                                    let _ = tx.send(resp);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        let client = match client {
             Ok(Ok(())) => server,
             Ok(Err(e)) => {
                 note.send(UiEvent::Status(format!("管道等待失败: {e}")));
@@ -1126,9 +1168,16 @@ async fn run_hot(
             Err(_) if launched => {
                 // 注入器只起一次。QQ 可能停在登录窗口，不能反复 taskkill；
                 // 保持管道监听，用户登录后 session hook 会自己连上来。
-                note.send(UiEvent::Status(
-                    "QQ 已启动，等待登录固定账号（登录后自动接管）…".into(),
-                ));
+                if auto_restart {
+                    note.send(UiEvent::Status(
+                        "QQ 已启动，等待登录固定账号（登录后自动接管）…".into(),
+                    ));
+                } else {
+                    note.send(UiEvent::Status(
+                        "等待 QQ 会话 hook 接入；若一直没有「QQ 会话就绪」，请重启 QQ 或勾选「启动时自动接管 QQ」"
+                            .into(),
+                    ));
+                }
                 launched = false;
                 continue;
             }
@@ -1180,6 +1229,11 @@ async fn run_hot(
                             let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
                             if kind == "session_ready" {
                                 let sid = loose_i64(v.get("self_id")).unwrap_or(0);
+                                let nickname = v
+                                    .get("nickname")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string();
                                 match target_account {
                                     Some(t) if sid != 0 && sid != t => {
                                         note.send(UiEvent::Status(format!(
@@ -1187,6 +1241,16 @@ async fn run_hot(
                                         )));
                                     }
                                     _ => {
+                                        // 热附着路径也必须把账号交给宿主：OneBot 的
+                                        // self_id / get_login_info 和直连 AstrBot 都依赖它。
+                                        // 只发 Event/Status 会让登录后一直显示离线，直到
+                                        // 第一条消息事件补上账号。
+                                        if sid > 0 {
+                                            note.send(UiEvent::Account {
+                                                user_id: sid,
+                                                nickname,
+                                            });
+                                        }
                                         note.send(UiEvent::Event {
                                             time: "--:--:--".into(),
                                             kind: "session_ready".into(),

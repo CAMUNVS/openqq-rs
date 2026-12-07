@@ -112,8 +112,14 @@ impl OpenQq {
             }
         }
         let mut animating = false;
+        let has_real = self.messages.iter().any(|m| m.sess.is_some());
         let (_r, info) = self.msg_scroll.show(ui, auto, 10.0, |ui| {
-            for m in self.messages.iter().filter(|m| m.sess.is_none() || m.sess == eff) {
+            for m in self.messages.iter().filter(|m| {
+                let visible = m.sess.is_none() || m.sess == eff;
+                let startup_tip = m.from == "系统"
+                    && m.text.starts_with("RustQQ 消息区已就绪");
+                visible && !(has_real && startup_tip)
+            }) {
                 // 新消息滑入：从下方 14px 上浮到位，时长固定 0.26s（约 16 级）
                 let t = appear_t(m.born, APPEAR_SEC);
                 if t < 1.0 {

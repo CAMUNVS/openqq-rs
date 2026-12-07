@@ -19,8 +19,16 @@
 - 设置页「服务控制」和启动器页显示 AstrBot / SnowLuma 首次登录说明
 - 打开 AstrBot / SnowLuma 面板改为后台线程执行，避免启动器窗口卡住
 
+### 实号稳定性修复（2026-12-07）
+- 热附着 `session_ready` 补发 `UiEvent::Account`，原生 / 直连冷启动后 OneBot 立即 `online`，不再等首条消息
+- `agent.json` 的 PID 存活检查改为校验进程映像名，PID 被系统进程复用时不再误判 hook 存活
+- 「挂接 QQ」增加防重入；停止桥接可中断等待中的命名管道循环，避免并发 `run_hot` 抢管道
+- 发送回包记录原生 `peerUid`，`get_msg` 取刚发送的私聊消息不再 1404
+- 登录后通过 `get_stranger_info` 补昵称，失败再回退群成员资料；`get_login_info.nickname` 正常返回
+- 消息页启动提示改为中性文案，出现真实消息后不再显示；`get_friend_list` 过滤本号
+
 ### 构建
-- `cargo test`：194 passed
+- `cargo test`：196 passed
 - 无 Windows SDK 时用 `llvm-rc` 嵌入图标，避免生成无图标 exe
 
 ## 0.2.6 — 2026-12-06（RustQQ）

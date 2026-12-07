@@ -144,6 +144,9 @@ pub struct State {
     dry_seq: AtomicU64,
     /// 消息 id 的会话上下文：撤回想走桥接时要 chatType / peerUid
     refs: Mutex<std::collections::HashMap<i64, (&'static str, i64)>>,
+    /// 私聊消息的原生 peerUid（如 `u_xxx`）。只存数字 QQ 号时，
+    /// 桥接的 `get_msg` 会拿 uin 当 peerUid，查不到 QQ 本地记录。
+    peer_uids: Mutex<std::collections::HashMap<i64, String>>,
     /// 合并转发的原生引用：事件里的 forward 段带 openqq_ref，get_forward_msg 要原样回给 QQ
     forward_refs: Mutex<std::collections::HashMap<String, Value>>,
     /// 宿主接上后的发送通道；None 时发送类动作保持 dry-run（纯测试模式）
@@ -165,6 +168,7 @@ impl Default for State {
             ids: Mutex::new(IdMap::new()),
             dry_seq: AtomicU64::new(0),
             refs: Mutex::new(std::collections::HashMap::new()),
+            peer_uids: Mutex::new(std::collections::HashMap::new()),
             forward_refs: Mutex::new(std::collections::HashMap::new()),
             outbox: std::sync::Mutex::new(None),
             transport: Mutex::new(None),
@@ -259,6 +263,23 @@ impl State {
 
     pub fn msg_ref(&self, id: i64) -> Option<(&'static str, i64)> {
         self.refs.lock().ok().and_then(|m| m.get(&id).copied())
+    }
+
+    /// 记下私聊消息的原生 peerUid（发送回包里带 `data.message.peerUid`）。
+    pub fn remember_peer_uid(&self, id: i64, peer_uid: &str) {
+        if peer_uid.is_empty() {
+            return;
+        }
+        if let Ok(mut m) = self.peer_uids.lock() {
+            if m.len() > 8192 {
+                m.clear();
+            }
+            m.insert(id, peer_uid.to_string());
+        }
+    }
+
+    pub fn peer_uid(&self, id: i64) -> Option<String> {
+        self.peer_uids.lock().ok().and_then(|m| m.get(&id).cloned())
     }
 
     /// 合并转发：事件段里的 id 是父消息 msgId，get_forward_msg 需要完整原生引用。
@@ -363,8 +384,8 @@ pub fn state() -> Option<Arc<State>> {
     STATE.get().cloned()
 }
 
-/// 桥接的 `session_ready` 只有 self_id，没有昵称；登录后补一次群成员信息。
-/// 只跑一次，失败不影响收发，`get_login_info` 先返回空串。
+/// 桥接的 `session_ready` 只有 self_id，没有昵称；登录后补一次资料。
+/// 先查 `get_stranger_info`，查不到再回退到群成员资料。
 pub(crate) fn probe_nickname() {
     let Some(st) = state() else {
         return;
@@ -378,16 +399,36 @@ pub(crate) fn probe_nickname() {
     }
     std::thread::spawn(move || {
         let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+            NICK_PROBE.store(false, Ordering::Relaxed);
             return;
         };
-        rt.block_on(async move {
+        let got = rt.block_on(async move {
+            let mut got = false;
             for _ in 0..6 {
+                // 自己的资料接口最直接；部分 QQ 版本对“陌生人查自己”有限制，
+                // 失败再走群成员资料，不把一次失败当成永久结果。
+                let me = actions::dispatch(
+                    &st,
+                    "get_stranger_info",
+                    &json!({ "user_id": uid, "no_cache": false }),
+                )
+                .await;
+                if let Some(nick) = me
+                    .pointer("/data/nickname")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    st.set_account(uid, nick.to_string());
+                    got = true;
+                    break;
+                }
+
                 let groups = actions::dispatch(&st, "get_group_list", &json!({})).await;
                 let Some(list) = groups.get("data").and_then(Value::as_array) else {
                     tokio::time::sleep(Duration::from_millis(500)).await;
                     continue;
                 };
-                let mut done = false;
                 for group in list.iter().take(4) {
                     let Some(gid) = group.get("group_id").and_then(Value::as_i64) else {
                         continue;
@@ -405,16 +446,21 @@ pub(crate) fn probe_nickname() {
                         .filter(|s| !s.is_empty())
                     {
                         st.set_account(uid, nick.to_string());
-                        done = true;
+                        got = true;
                         break;
                     }
                 }
-                if done {
+                if got {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
+            got
         });
+        // 这次没拿到就让下一次 Account / 消息事件还能再试，不用重启进程。
+        if !got {
+            NICK_PROBE.store(false, Ordering::Relaxed);
+        }
     });
 }
 

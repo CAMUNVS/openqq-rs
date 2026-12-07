@@ -216,25 +216,30 @@ impl OpenQq {
             });
             ui.row().gap(8).children(|ui| {
                 if ui.button("挂接 QQ").primary().clicked() {
-                    // 旧桥接先停掉：否则反复点会不断起注入器子进程
-                    self.tx.shutdown_bridge();
-                    // 注入器资源按运行期路径找（exe 旁 native/ 等），不烧编译期源码路径
-                    match util::native_paths() {
-                        Ok((launch, bootstrap, payload)) => {
-                            let account = self.qq_account.trim().parse::<i64>().ok();
-                            let (rx, tx) = transport::qqbridge::start(
-                                self.qq_root.clone(),
-                                launch,
-                                bootstrap,
-                                payload,
-                                account,
-                                self.qq_auto_attach,
-                                ui.waker(),
-                            );
-                            self.bridge_rx = Some(rx);
-                            self.tx.attach_bridge(tx);
+                    if self.tx.bridge_up() {
+                        // 旧桥接还在等 hook 连接时再次启动会抢同一个命名管道；
+                        // 让用户先显式停止，避免并发 run_hot。
+                        self.status =
+                            "QQ 桥接已在运行；如需重新挂接，先点「停止桥接」".into();
+                    } else {
+                        // 注入器资源按运行期路径找（exe 旁 native/ 等），不烧编译期源码路径
+                        match util::native_paths() {
+                            Ok((launch, bootstrap, payload)) => {
+                                let account = self.qq_account.trim().parse::<i64>().ok();
+                                let (rx, tx) = transport::qqbridge::start(
+                                    self.qq_root.clone(),
+                                    launch,
+                                    bootstrap,
+                                    payload,
+                                    account,
+                                    self.qq_auto_attach,
+                                    ui.waker(),
+                                );
+                                self.bridge_rx = Some(rx);
+                                self.tx.attach_bridge(tx);
+                            }
+                            Err(e) => self.status = e,
                         }
-                        Err(e) => self.status = e,
                     }
                 }
                 if ui.button("停止桥接").clicked() {

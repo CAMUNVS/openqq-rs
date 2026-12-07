@@ -50,7 +50,19 @@ pub async fn dispatch(st: &State, action: &str, params: &Value) -> Value {
         "send_msg" | "send_private_msg" | "send_group_msg" => send(st, action, params).await,
         "delete_msg" => delete_msg(st, params).await,
         "get_group_list" => call(st, "get_group_list", json!({})).await,
-        "get_friend_list" => call(st, "get_friend_list", json!({})).await,
+        "get_friend_list" => {
+            let mut resp = call(st, "get_friend_list", json!({})).await;
+            // 原生好友回包有时把本号也带进来；OneBot 好友列表不应包含自己。
+            let self_id = st.account_id();
+            if self_id > 0 {
+                if let Some(list) = resp.get_mut("data").and_then(Value::as_array_mut) {
+                    list.retain(|v| {
+                        v.get("user_id").and_then(loose_i64) != Some(self_id)
+                    });
+                }
+            }
+            resp
+        }
         "get_group_member_list" => match want_id(params, "group_id") {
             Ok(gid) => call(st, "get_group_member_list", json!({ "group_id": gid })).await,
             Err(e) => fail(e.code, e.message),
@@ -91,13 +103,14 @@ pub async fn dispatch(st: &State, action: &str, params: &Value) -> Value {
                 let Some((mtype, peer)) = st.msg_ref(id) else {
                     return fail(1404, "这条消息没有会话上下文，不能回查");
                 };
+                let peer_uid = st.peer_uid(id).unwrap_or_else(|| peer.to_string());
                 call(
                     st,
                     "get_msg",
                     json!({
                         "openqq_ref": {
                             "chatType": if mtype == "group" { 2 } else { 1 },
-                            "peerUid": peer.to_string(),
+                            "peerUid": peer_uid,
                             "msgId": raw,
                         },
                     }),
@@ -309,9 +322,16 @@ async fn send(st: &State, action: &str, params: &Value) -> Value {
 
     let out = normalize(st, roundtrip(outbox, plan.action, plan.params.clone(), 8).await);
     let mut sent_id = None;
+    let peer_uid = out
+        .pointer("/data/message/peerUid")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     if out.get("retcode").and_then(Value::as_i64) == Some(0) {
         if let Some(id) = out.pointer("/data/message_id").and_then(Value::as_i64) {
             st.remember_ref(id, plan.mtype, plan.target);
+            if let Some(peer_uid) = peer_uid.as_deref() {
+                st.remember_peer_uid(id, peer_uid);
+            }
             sent_id = Some(id);
         }
     }
@@ -909,6 +929,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn get_friend_list_filters_self() {
+        let st = State::default();
+        st.set_account(10001, "me");
+        let (tx, rx) = std::sync::mpsc::channel();
+        st.attach_outbox(tx);
+        std::thread::spawn(move || {
+            let out = rx.recv().unwrap();
+            assert_eq!(out.request["action"], "get_friend_list");
+            out.reply
+                .send(json!({
+                    "status":"ok",
+                    "retcode":0,
+                    "data":[
+                        {"user_id":10001,"nickname":"me"},
+                        {"user_id":10002,"nickname":"friend"}
+                    ]
+                }))
+                .unwrap();
+        });
+        let resp = dispatch(&st, "get_friend_list", &json!({})).await;
+        assert_eq!(resp["retcode"], 0);
+        let list = resp["data"].as_array().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0]["user_id"], 10002);
+    }
+
+    #[tokio::test]
     async fn query_without_host_reports_100() {
         let st = State::default();
         let resp = dispatch(&st, "get_friend_list", &json!({})).await;
@@ -1068,6 +1115,27 @@ mod tests {
         let r = dispatch(&st, "get_msg", &json!({"message_id": id})).await;
         assert_eq!(r["retcode"], 0);
         let r = dispatch(&st, "get_forward_msg", &json!({"id": "666"})).await;
+        assert_eq!(r["retcode"], 0);
+    }
+
+    #[tokio::test]
+    async fn get_msg_uses_native_peer_uid() {
+        let st = State::default();
+        let id = st.intern_msg_id("777");
+        st.remember_ref(id, "private", 10002);
+        st.remember_peer_uid(id, "u_peer");
+        let (tx, rx) = std::sync::mpsc::channel();
+        st.attach_outbox(tx);
+        std::thread::spawn(move || {
+            let out = rx.recv().unwrap();
+            assert_eq!(out.request["action"], "get_msg");
+            assert_eq!(out.request["params"]["openqq_ref"]["chatType"], 1);
+            assert_eq!(out.request["params"]["openqq_ref"]["peerUid"], "u_peer");
+            out.reply
+                .send(json!({"status":"ok","retcode":0,"data":{"message_id":"777"}}))
+                .unwrap();
+        });
+        let r = dispatch(&st, "get_msg", &json!({"message_id": id})).await;
         assert_eq!(r["retcode"], 0);
     }
 
