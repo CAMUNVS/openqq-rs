@@ -109,6 +109,8 @@ impl Default for Quota {
 struct TokenCache {
     token: String,
     expires: Instant,
+    /// AppID / Secret 的指纹；换凭证后不能继续用旧 token。
+    key: String,
 }
 
 pub struct Shared {
@@ -277,21 +279,26 @@ impl Drop for Runtime {
     }
 }
 
-pub fn start(shared: Arc<Shared>) -> Runtime {
+pub fn start(shared: Arc<Shared>) -> Result<Runtime, String> {
     let stop = Arc::new(AtomicBool::new(false));
     let s1 = shared.clone();
     let st1 = stop.clone();
     std::thread::Builder::new()
         .name("rustqq-official-monitor".into())
         .spawn(move || monitor_loop(s1, st1))
-        .ok();
+        .map_err(|e| format!("启动官方监控线程失败：{e}"))?;
     let s2 = shared.clone();
     let st2 = stop.clone();
-    std::thread::Builder::new()
+    if let Err(e) = std::thread::Builder::new()
         .name("rustqq-official-gateway".into())
         .spawn(move || gateway_loop(s2, st2))
-        .ok();
-    Runtime { stop }
+    {
+        // 监控线程已经起来了，但 Gateway 线程没起来；让监控线程收到停止信号，
+        // 避免留下一个只跑一半的 Runtime。
+        stop.store(true, Ordering::Relaxed);
+        return Err(format!("启动官方 Gateway 线程失败：{e}"));
+    }
+    Ok(Runtime { stop })
 }
 
 pub fn spawn_test(shared: Arc<Shared>) {
@@ -299,6 +306,14 @@ pub fn spawn_test(shared: Arc<Shared>) {
         .name("rustqq-official-test".into())
         .spawn(move || {
             let cfg = shared.cfg();
+            if !cfg.enabled {
+                shared.note("插件已停用，测试消息没有发送");
+                return;
+            }
+            if !cfg.ready() {
+                shared.note("AppID / ClientSecret / group_openid 还没填全，测试消息没有发送");
+                return;
+            }
             let text = if cfg.test_text.trim().is_empty() {
                 "【RustQQ】官方机器人告警测试".to_string()
             } else {
@@ -396,7 +411,9 @@ fn monitor_loop(shared: Arc<Shared>, stop: Arc<AtomicBool>) {
                 }
             }
         } else {
-            shared.note("监控中");
+            // 别在 Gateway 离线时还写“监控中”，会把重连状态盖掉。
+            let online = shared.gateway.read().map(|g| g.online).unwrap_or(false);
+            shared.note(if online { "监控中" } else { "官方通道重连中" });
         }
         sleep_stop(&stop, Duration::from_secs(5));
     }
@@ -699,7 +716,7 @@ fn parse_msg(msg: Message) -> Result<Value, String> {
 fn token_for(shared: &Shared, cfg: &AlertConfig) -> Result<String, String> {
     if let Ok(t) = shared.token.lock() {
         if let Some(t) = t.as_ref() {
-            if t.expires > Instant::now() + Duration::from_secs(60) {
+            if t.key == cfg.key() && t.expires > Instant::now() + Duration::from_secs(60) {
                 return Ok(t.token.clone());
             }
         }
@@ -736,6 +753,7 @@ fn token_for(shared: &Shared, cfg: &AlertConfig) -> Result<String, String> {
         *t = Some(TokenCache {
             token: token.clone(),
             expires: Instant::now() + Duration::from_secs(expires_in.saturating_sub(60)),
+            key: cfg.key(),
         });
     }
     Ok(token)
@@ -755,24 +773,30 @@ fn gateway_url(token: &str) -> Result<String, String> {
 }
 
 fn send_group(shared: &Shared, cfg: &AlertConfig, text: &str) -> Result<&'static str, String> {
+    if !cfg.enabled {
+        return Err("插件已停用，不发送".into());
+    }
     if !cfg.ready() {
         return Err("AppID / ClientSecret / group_openid 还没填全".into());
     }
     let online = shared.gateway.read().map(|g| g.online).unwrap_or(false);
-    if !online {
-        return Err("官方 bot Gateway 还没在线，暂时发不出去".into());
-    }
     let token = token_for(shared, cfg)?;
     let group = cfg.group_openid.trim();
     let content = clamp_text(text.to_string(), 1800);
 
     // 优先走被动回复：5 分钟内有群消息上下文时不消耗每月 4 条主动额度。
-    let passive = shared
-        .passive
-        .lock()
-        .ok()
-        .and_then(|m| m.get(group).cloned())
-        .filter(|p| p.at.elapsed() < PASSIVE_WINDOW);
+    // Gateway 离线时不尝试被动（事件可能已过期），直接走主动消息；主动消息
+    // 只依赖 REST/token，不应因为官方 WS 正在重连而把告警一起卡住。
+    let passive = if online {
+        shared
+            .passive
+            .lock()
+            .ok()
+            .and_then(|m| m.get(group).cloned())
+            .filter(|p| p.at.elapsed() < PASSIVE_WINDOW)
+    } else {
+        None
+    };
     if let Some(p) = passive {
         let seq = shared
             .passive
@@ -811,10 +835,13 @@ fn send_group(shared: &Shared, cfg: &AlertConfig, text: &str) -> Result<&'static
     if limit == 0 {
         return Err("主动消息额度设为 0，且当前没有可用的被动回复窗口".into());
     }
+    // 先原子占额度再发请求：测试发送和后台告警可能同时进来，不能都看到
+    // “还剩 1 条”然后各发一条，把每月 4 条撑破。失败再回滚。
+    let month = china_month();
     {
         let mut q = shared.quota.lock().map_err(|_| "额度锁已损坏".to_string())?;
-        if q.month != china_month() {
-            q.month = china_month();
+        if q.month != month {
+            q.month = month.clone();
             q.active_sent = 0;
         }
         if q.active_sent >= limit {
@@ -823,15 +850,16 @@ fn send_group(shared: &Shared, cfg: &AlertConfig, text: &str) -> Result<&'static
                 q.active_sent, limit
             ));
         }
+        q.active_sent = q.active_sent.saturating_add(1);
     }
     let body = json!({"content": content, "msg_type": 0});
-    post_group_message(&token, cfg, group, body)?;
-    if let Ok(mut q) = shared.quota.lock() {
-        if q.month != china_month() {
-            q.month = china_month();
-            q.active_sent = 0;
+    if let Err(e) = post_group_message(&token, cfg, group, body) {
+        if let Ok(mut q) = shared.quota.lock() {
+            if q.month == month {
+                q.active_sent = q.active_sent.saturating_sub(1);
+            }
         }
-        q.active_sent = q.active_sent.saturating_add(1);
+        return Err(e);
     }
     Ok("主动消息")
 }

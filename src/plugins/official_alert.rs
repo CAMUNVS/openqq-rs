@@ -121,6 +121,9 @@ impl Default for OfficialAlert {
 
 impl OfficialAlert {
     fn sync(&self) {
+        // 官方告警是进程级全局配置；但设置页可能正停在某个群视角，
+        // 这里只临时切到全局读值，读完恢复，别把 UI 的群视角带跑。
+        let group_view = self.cfg.group();
         self.cfg.set_group(0);
         let c = AlertConfig {
             enabled: self.enabled,
@@ -135,6 +138,7 @@ impl OfficialAlert {
             monthly_limit: self.cfg.i("monthly_limit").clamp(0, 4) as u32,
             test_text: self.cfg.s("test_text").to_string(),
         };
+        self.cfg.set_group(group_view);
         self.shared.set_cfg(c);
     }
 
@@ -156,17 +160,30 @@ impl OfficialAlert {
             return;
         }
         if self.runtime.is_none() {
-            self.runtime = Some(official_bot::start(self.shared.clone()));
+            match official_bot::start(self.shared.clone()) {
+                Ok(rt) => self.runtime = Some(rt),
+                Err(e) => {
+                    self.runtime = None;
+                    self.note = format!("官方监控线程启动失败：{e}");
+                    crate::logs::log(format!("[官方告警] {e}"));
+                }
+            }
         }
     }
 
     fn refresh_note(&mut self) {
-        let ui = self.shared.ui();
+        // 停用 / 缺凭证时不能再用 shared.ui.note 覆盖，否则会显示上一次运行留下的
+        // “监控中”或“Gateway 断开”，看起来像插件还在工作。
         if !self.enabled {
             self.note = "已停用".into();
-        } else if !self.has_credentials() {
+            return;
+        }
+        if !self.has_credentials() {
             self.note = "还差 AppID / ClientSecret".into();
-        } else if self.cfg.s("group_openid").trim().is_empty() {
+            return;
+        }
+        let ui = self.shared.ui();
+        if self.cfg.s("group_openid").trim().is_empty() {
             self.note = if ui.gateway_online {
                 "官方通道在线；还差 group_openid：群里 @ 一次机器人，收到事件后会自动填入".into()
             } else {
@@ -193,7 +210,7 @@ impl Plugin for OfficialAlert {
     }
 
     fn version(&self) -> &'static str {
-        "0.2.8"
+        env!("RUSTQQ_VERSION_STR")
     }
 
     fn desc(&self) -> &'static str {
@@ -285,7 +302,9 @@ impl Plugin for OfficialAlert {
         let groups = self.shared.recent_groups();
         ui.row().w_fill().gap(8).children(|ui| {
             if ui.button("发送测试").primary().clicked() {
-                if !self.ready() {
+                if !self.enabled {
+                    self.note = "插件已停用；先打开右上角「启用这个插件」再测试".into();
+                } else if !self.ready() {
                     self.note = "先把 AppID / ClientSecret / group_openid 填全".into();
                 } else {
                     official_bot::spawn_test(self.shared.clone());

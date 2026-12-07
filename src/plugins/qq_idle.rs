@@ -133,6 +133,9 @@ pub struct QqIdleFallback {
     note: String,
     whitelist: Vec<String>,
     send_armed: bool,
+    /// 预演通过时的（QQ PID，会话名，发送文本）。任何一项改过都必须重新预演，
+    /// 避免预演 A、确认时却把 B 发出去，或换了 QQ 账号还沿用旧预演。
+    armed_for: Option<(i64, String, String)>,
     dirty: bool,
 }
 
@@ -148,6 +151,7 @@ impl Default for QqIdleFallback {
             note: "默认只读；白名单内且允许发送时可发纯文本。".into(),
             whitelist: Vec::new(),
             send_armed: false,
+            armed_for: None,
             dirty: false,
         }
     }
@@ -155,9 +159,23 @@ impl Default for QqIdleFallback {
 
 impl QqIdleFallback {
     fn spawn(&mut self, action: Action) {
+        if !self.enabled {
+            self.note = "插件已停用；先打开右上角「启用这个插件」再操作".into();
+            return;
+        }
         if self.busy {
             self.note = "上一次读取或发送还没结束".into();
             return;
+        }
+        // 发送动作在最低层再校验一次：以后即使有别的入口调用 spawn，
+        // 也不能绕过「启用 + allow_send + 白名单 + 非空文本」。
+        if action == Action::Send {
+            if let Err(e) = self.validate_send() {
+                self.send_armed = false;
+                self.armed_for = None;
+                self.note = e;
+                return;
+            }
         }
         let pid = self.cfg.i("qq_pid").max(0) as u32;
         let session = self.cfg.s("session").trim().to_string();
@@ -169,16 +187,26 @@ impl QqIdleFallback {
         self.rx = Some(rx);
         self.busy = true;
         self.note = if action == Action::Send { "发送中…".into() } else { "读取中…".into() };
-        std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name("rustqq-qq-idle".into())
             .spawn(move || {
                 let result = run(action, pid, &session, max, show_time, &send_text, min_idle_ms);
                 let _ = tx.send(result);
-            })
-            .ok();
+            });
+        if spawned.is_err() {
+            // 线程没起来时不能把 busy 永久挂在 true；否则以后所有按钮都点不动。
+            self.rx = None;
+            self.busy = false;
+            self.send_armed = false;
+            self.armed_for = None;
+            self.note = "后台线程启动失败，什么都没做；请重试".into();
+        }
     }
 
     fn validate_send(&self) -> Result<(), String> {
+        if !self.enabled {
+            return Err("插件已停用；先打开右上角「启用这个插件」再发送".into());
+        }
         if self.busy {
             return Err("上一次读取或发送还没结束".into());
         }
@@ -202,6 +230,27 @@ impl QqIdleFallback {
         Ok(())
     }
 
+    fn armed_signature(&self) -> (i64, String, String) {
+        (
+            self.cfg.i("qq_pid"),
+            self.cfg.s("session").trim().to_string(),
+            self.cfg.s("send_text").trim().to_string(),
+        )
+    }
+
+    fn validate_armed(&self) -> Result<(), String> {
+        self.validate_send()?;
+        if self.armed_for.as_ref() != Some(&self.armed_signature()) {
+            return Err("目标会话或发送文本在预演后改过了，请重新预演".into());
+        }
+        Ok(())
+    }
+
+    fn send_target_allowed(&self) -> bool {
+        let target = self.cfg.s("session").trim();
+        !target.is_empty() && self.whitelist.iter().any(|x| x == target)
+    }
+
     fn set_whitelist(&mut self, text: &str) {
         let mut out: Vec<String> = Vec::new();
         for line in text.lines() {
@@ -213,6 +262,7 @@ impl QqIdleFallback {
         if out != self.whitelist {
             self.whitelist = out;
             self.send_armed = false;
+            self.armed_for = None;
             self.dirty = true;
         }
     }
@@ -312,7 +362,7 @@ impl Plugin for QqIdleFallback {
     }
 
     fn version(&self) -> &'static str {
-        "0.2.8.1"
+        env!("RUSTQQ_VERSION_STR")
     }
 
     fn desc(&self) -> &'static str {
@@ -329,6 +379,11 @@ impl Plugin for QqIdleFallback {
 
     fn set_enabled(&mut self, on: bool) {
         self.enabled = on;
+        if !on {
+            // 停用时清掉预演状态，重新启用后必须重新预演。
+            self.send_armed = false;
+            self.armed_for = None;
+        }
     }
 
     fn fields(&self) -> &'static [Field] {
@@ -414,30 +469,36 @@ impl Plugin for QqIdleFallback {
                 if ui.button("预演发送").ghost().clicked() {
                     match self.validate_send() {
                         Ok(()) => {
+                            let sig = self.armed_signature();
                             self.send_armed = true;
+                            self.armed_for = Some(sig);
                             self.note = "预演通过：再点「确认发送」才会真的发".into();
                         }
                         Err(e) => {
                             self.send_armed = false;
+                            self.armed_for = None;
                             self.note = e;
                         }
                     }
                 }
             } else {
                 if ui.button("确认发送（抢前台）").primary().clicked() {
-                    match self.validate_send() {
+                    match self.validate_armed() {
                         Ok(()) => {
                             self.spawn(Action::Send);
                             self.send_armed = false;
+                            self.armed_for = None;
                         }
                         Err(e) => {
                             self.send_armed = false;
+                            self.armed_for = None;
                             self.note = e;
                         }
                     }
                 }
                 if ui.button("取消").ghost().clicked() {
                     self.send_armed = false;
+                    self.armed_for = None;
                     self.note = "已取消发送".into();
                 }
             }
@@ -453,38 +514,41 @@ impl Plugin for QqIdleFallback {
     }
 
     fn save(&self) -> Value {
-        let mut v = json!({
-            "last": self.last,
-            "whitelist": self.whitelist,
-        });
+        // 先把 schema 配置写进去，再写插件自己的顶层字段。
+        // 反过来会被 Cfg::absorb 读进来的旧值（例如 last）覆盖。
+        let mut v = Value::Object(serde_json::Map::new());
         self.cfg.merge_into(&mut v);
+        if let Some(o) = v.as_object_mut() {
+            o.insert("last".into(), json!(self.last));
+            o.insert("whitelist".into(), json!(self.whitelist));
+        }
         v
     }
 
     fn load(&mut self, v: &Value) {
         self.cfg.absorb(v);
         self.last = v.get("last").and_then(Value::as_str).unwrap_or("").to_string();
-        self.whitelist = v
-            .get("whitelist")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut out: Vec<String> = Vec::new();
+        if let Some(a) = v.get("whitelist").and_then(Value::as_array) {
+            for s in a.iter().filter_map(Value::as_str).map(str::trim) {
+                if !s.is_empty() && !out.iter().any(|x| x == s) {
+                    out.push(s.to_string());
+                }
+            }
+        }
+        self.whitelist = out;
         self.send_armed = false;
+        self.armed_for = None;
     }
 
     fn reset(&mut self) {
         let fields = self.fields();
         self.cfg.reset(fields);
         self.lines.clear();
+        self.last.clear();
         self.whitelist.clear();
         self.send_armed = false;
+        self.armed_for = None;
         self.note = "默认只读；白名单内且允许发送时可发纯文本。".into();
         self.dirty = true;
     }
@@ -496,8 +560,8 @@ impl Plugin for QqIdleFallback {
             "处理中…".into()
         } else if self.lines.is_empty() {
             "只读 · 未读取".into()
-        } else if self.cfg.b("allow_send") && !self.whitelist.is_empty() {
-            format!("只读/可回 · {} 条结果", self.lines.len())
+        } else if self.cfg.b("allow_send") && self.send_target_allowed() {
+            format!("可回 · {} 条结果", self.lines.len())
         } else {
             format!("只读 · {} 条结果", self.lines.len())
         }
@@ -633,6 +697,48 @@ mod uia {
         Ok(s)
     }
 
+    fn looks_like_time(s: &str) -> bool {
+        let s = s.trim();
+        if s.is_empty() {
+            return false;
+        }
+        s.contains(':')
+            || s.contains('：')
+            || s.starts_with("昨天")
+            || s.starts_with("前天")
+            || s.starts_with("星期")
+            || s.starts_with("周")
+            || s.contains("上午")
+            || s.contains("下午")
+            || s.contains('/')
+            || (s.contains('月') && s.contains('日'))
+            || s == "刚刚"
+    }
+
+    /// 会话行的文本可能是 [名字, 时间, 预览]；有未读角标时是
+    /// [名字, 时间, 预览片段, 未读数字]。第二个不是时间时按“名字 + 预览”解析。
+    pub(super) fn parse_session_texts(texts: &[String]) -> Option<Session> {
+        let name = texts.first()?.trim();
+        if name.is_empty() {
+            return None;
+        }
+        let mut idx = 1;
+        let mut time = String::new();
+        if texts.len() > 1 && looks_like_time(&texts[1]) {
+            time = texts[1].trim().to_string();
+            idx = 2;
+        }
+        let preview = texts
+            .get(idx..)
+            .map(|rest| rest.join(""))
+            .unwrap_or_default();
+        Some(Session {
+            name: name.to_string(),
+            time,
+            preview: preview.trim().to_string(),
+        })
+    }
+
     struct Uia {
         _com: ComGuard,
         uia: IUIAutomation,
@@ -688,26 +794,52 @@ mod uia {
             unsafe { self.uia.ControlViewWalker().map_err(|e| e.to_string()) }
         }
 
+        /// QQ 的会话行经常是 recent-contact-item → item__content → Text；
+        /// 直接读 recent-contact-item 的 Children 会得到空列表。这里向下看一层，
+        /// 并跳过“1条未读”后面的数字角标。
+        fn row_content_texts(&self, e: &IUIAutomationElement) -> Vec<String> {
+            let mut out = Vec::new();
+            let Ok(kids) = self.children(e) else { return out };
+            for k in kids {
+                let ct = control_type(&k);
+                if ct == UIA_TextControlTypeId {
+                    let n = name(&k);
+                    if !n.is_empty() {
+                        out.push(n);
+                    }
+                } else if ct == UIA_GroupControlTypeId && name(&k).contains("未读") {
+                    break;
+                }
+            }
+            out
+        }
+
+        fn row_texts(&self, e: &IUIAutomationElement) -> Vec<String> {
+            let cls = class(e);
+            if cls.contains("recent-contact-item") {
+                if let Ok(kids) = self.children(e) {
+                    for k in kids {
+                        if class(&k).contains("item__content") {
+                            return self.row_content_texts(&k);
+                        }
+                    }
+                }
+            }
+            if cls.contains("item__content") {
+                return self.row_content_texts(e);
+            }
+            self.text_children(e).unwrap_or_default()
+        }
+
         fn sessions(&self) -> Result<Vec<Session>, String> {
             let all = self.descendants(&self.root)?;
             let mut out: Vec<Session> = Vec::new();
             for e in &all {
-                let cls = class(e);
-                if !cls.starts_with("recent-contact-item") {
+                if !class(e).starts_with("recent-contact-item") {
                     continue;
                 }
-                let texts = self.text_children(e)?;
-                if texts.len() < 2 || texts.len() > 3 {
+                let Some(s) = parse_session_texts(&self.row_texts(e)) else {
                     continue;
-                }
-                let name = texts[0].clone();
-                if name.is_empty() {
-                    continue;
-                }
-                let s = Session {
-                    name,
-                    time: texts.get(1).cloned().unwrap_or_default(),
-                    preview: texts.get(2).cloned().unwrap_or_default(),
                 };
                 if !out.iter().any(|x| x.name == s.name && x.preview == s.preview) {
                     out.push(s);
@@ -716,24 +848,15 @@ mod uia {
                     break;
                 }
             }
-            // 有些 QQ 版本的会话行没有 recent-contact-item 类名；退回“Group 直接子节点
-            // 有 2~3 个 Text”的形态（qq-idle-input 的老办法），但只收左半边。
+            // 有些 QQ 版本的会话行没有 recent-contact-item 类名；退回左侧栏的
+            // Group 行（qq-idle-input 的老办法），但只收左半边，避免把消息气泡当会话。
             if out.is_empty() {
                 for e in &all {
                     if control_type(e) != UIA_GroupControlTypeId || !self.in_left_sidebar(e) {
                         continue;
                     }
-                    let texts = self.text_children(e)?;
-                    if texts.len() < 2 || texts.len() > 3 {
+                    let Some(s) = parse_session_texts(&self.row_texts(e)) else {
                         continue;
-                    }
-                    if texts[0].is_empty() {
-                        continue;
-                    }
-                    let s = Session {
-                        name: texts[0].clone(),
-                        time: texts.get(1).cloned().unwrap_or_default(),
-                        preview: texts.get(2).cloned().unwrap_or_default(),
                     };
                     if !out.iter().any(|x| x.name == s.name && x.preview == s.preview) {
                         out.push(s);
@@ -752,7 +875,10 @@ mod uia {
                 return false;
             };
             let width = root.right - root.left;
-            width > 0 && r.left < root.left + width * 35 / 100
+            width > 0
+                && r.right > r.left
+                && r.bottom > r.top
+                && r.left < root.left + width * 35 / 100
         }
 
         fn text_children(&self, e: &IUIAutomationElement) -> Result<Vec<String>, String> {
@@ -789,11 +915,10 @@ mod uia {
                 if !class(e).starts_with("recent-contact-item") {
                     continue;
                 }
-                let Ok(texts) = self.text_children(e) else { continue };
-                if texts.len() < 2 || texts.len() > 3 {
+                let Some(s) = parse_session_texts(&self.row_texts(e)) else {
                     continue;
-                }
-                if texts.first().map(String::as_str) == Some(target) {
+                };
+                if s.name == target {
                     row = Some(e.clone());
                     break;
                 }
@@ -803,11 +928,10 @@ mod uia {
                     if control_type(e) != UIA_GroupControlTypeId || !self.in_left_sidebar(e) {
                         continue;
                     }
-                    let Ok(texts) = self.text_children(e) else { continue };
-                    if texts.len() < 2 || texts.len() > 3 {
+                    let Some(s) = parse_session_texts(&self.row_texts(e)) else {
                         continue;
-                    }
-                    if texts.first().map(String::as_str) == Some(target) {
+                    };
+                    if s.name == target {
                         row = Some(e.clone());
                         break;
                     }
@@ -1347,12 +1471,61 @@ mod tests {
     #[test]
     fn 发送前必须命中白名单() {
         let mut p = QqIdleFallback::default();
+        p.set_enabled(true);
         p.cfg.set("allow_send", json!(true));
         p.cfg.set("session", json!("小林"));
         p.cfg.set("send_text", json!("在吗"));
         assert!(p.validate_send().is_err());
         p.set_whitelist("小林");
         assert!(p.validate_send().is_ok());
+    }
+
+    #[test]
+    fn 停用后不能发送() {
+        let mut p = QqIdleFallback::default();
+        p.cfg.set("allow_send", json!(true));
+        p.cfg.set("session", json!("小林"));
+        p.cfg.set("send_text", json!("在吗"));
+        p.set_whitelist("小林");
+        assert!(p.validate_send().is_err());
+        p.set_enabled(true);
+        assert!(p.validate_send().is_ok());
+    }
+
+    #[test]
+    fn 预演后改文本必须重新预演() {
+        let mut p = QqIdleFallback::default();
+        p.set_enabled(true);
+        p.cfg.set("allow_send", json!(true));
+        p.cfg.set("session", json!("小林"));
+        p.cfg.set("send_text", json!("在吗"));
+        p.set_whitelist("小林");
+        p.armed_for = Some(p.armed_signature());
+        assert!(p.validate_armed().is_ok());
+        p.cfg.set("send_text", json!("改过了"));
+        assert!(p.validate_armed().is_err());
+    }
+
+    #[test]
+    fn 会话行能解析时间和多段预览() {
+        let s = uia::parse_session_texts(&[
+            "ASMR专享群".into(),
+            "22:18".into(),
+            "添猫CAMUNVS：".into(),
+            "0.2.8.1发布".into(),
+        ])
+        .expect("会话行");
+        assert_eq!(s.name, "ASMR专享群");
+        assert_eq!(s.time, "22:18");
+        assert_eq!(s.preview, "添猫CAMUNVS：0.2.8.1发布");
+    }
+
+    #[test]
+    fn 会话行没有时间时按预览解析() {
+        let s = uia::parse_session_texts(&["小林".into(), "在吗".into()]).expect("会话行");
+        assert_eq!(s.name, "小林");
+        assert!(s.time.is_empty());
+        assert_eq!(s.preview, "在吗");
     }
 
     #[test]
