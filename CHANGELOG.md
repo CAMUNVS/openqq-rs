@@ -1,5 +1,33 @@
 # 更新日志
 
+## 0.2.8 — 2026-12-07（RustQQ）
+
+本版把“主机器人掉线告警”和“桥挂掉时的只读应急通道”都做成内置插件，并补齐了进程内健康快照和插件页状态展示。
+
+### 官方机器人告警（`qq-official-alert`）
+- RustQQ 进程内每 5 秒检查一次主循环心跳、QQ 会话 / 链路状态；发现主循环卡死或主机器人离线后，用 **QQ 官方机器人** 往指定群发告警
+- 官方 bot 走 `getAppAccessToken` → `gateway` → WebSocket Identify / 心跳 / 重连；支持 `GROUP_ADD_ROBOT`、`GROUP_AT_MESSAGE_CREATE` 记录 `group_openid`
+- 优先用被动回复（收到群消息后 5 分钟内，`msg_id + msg_seq`，每个 `msg_id` 最多 5 次）；没有被动窗口时走主动消息，每群每月最多 4 条，额度持久化
+- 离线多久告警、启动宽限、主循环卡死阈值、重复告警间隔、恢复通知、测试文本都可在插件设置里调；`ClientSecret` 用 Windows DPAPI 加密落盘，不写明文
+- 边界：RustQQ 自身崩溃、被强杀、整机断网或断电时，进程内监控也发不出去；这种情况需要外部 watchdog
+
+### QQ 应急只读通道（`qq-idle-fallback`）
+- Rust 原生 UIA 只读：不注入 QQ、不读内存、不碰键鼠，只在桥不可用时把 QQ 当前界面读出来
+- 支持扫描 QQ 窗口、列出会话、读取当前聊天、按会话名打开并读取；会话行按 `recent-contact-item*`、消息容器按 `msg-content-container*`、标题按 `chat-header__contact-name` 识别
+- QQ 最小化时 Chromium 会把无障碍树收成 9 个壳节点；插件会以 `SW_SHOWNOACTIVATE` 自动恢复主窗，不抢焦点，再按 UIA 节点数挑信息最全的窗口
+- 同一 PID 多个 `Chrome_WidgetWin_1` 不再误报多开；不同 PID 才要求填 QQ 进程 PID，不猜账号
+- 0.2.8 只做读；手动发送、轮询、8765 面板都不在本版
+
+### 插件页与宿主
+- 插件页显示每个插件的运行状态（待配置 / 监控中 / 只读·N 条结果）；5 个插件 + 添加卡，分 2 页
+- `Plugin` trait 增加默认 `status_text()`；`PluginHost::bare()` 注册 5 个内置插件
+- 新增进程内健康快照 `src/health.rs`：主循环心跳、模式、QQ 就绪、账号、通道、链路健康与详情
+- 测试入口支持 `RUSTQQ_DEMO_SETTINGS=qq-official-alert` / `qq-idle-fallback` 直接打开对应插件设置
+
+### 构建
+- `cargo test`：206 passed，1 ignored（真机 UIA 冒烟 `uia_smoke_real_qq` 手动跑）
+- 真机验收：QQ 最小化状态下自动恢复，读到 8 个会话、当前聊天 5 条消息
+
 ## 0.2.7 — 2026-12-06（RustQQ）
 
 本版换用新的 RQ 渐变图标，把事件流和服务输出合并为统一日志页，并收口 AstrBot 首次启动体验。

@@ -14,6 +14,9 @@ mod draw;
 mod media;
 mod memory;
 mod net;
+mod official_alert;
+mod official_bot;
+mod qq_idle;
 mod rss;
 mod social;
 mod sub;
@@ -21,6 +24,8 @@ mod sub;
 pub use builtin::*;
 pub use config::*;
 pub use decl::*;
+pub use official_alert::OfficialAlert;
+pub use qq_idle::QqIdleFallback;
 pub use social::*;
 
 use crate::util;
@@ -200,6 +205,10 @@ pub trait Plugin {
     /// 后台脉搏：不管有没有连上 QQ 都会跳，给"输入源"抓取用。
     /// 这里只该做"准备数据"（丢后台线程），要发出去的消息仍然走 `on_tick`。
     fn on_heartbeat(&mut self) {}
+    /// 卡片上的一行状态（官方告警 / 应急通道这类需要告诉用户“现在能不能用”的插件覆盖）。
+    fn status_text(&self) -> String {
+        String::new()
+    }
     /// 给大模型补一段背景（长期记忆）。None = 不插手这次对话。
     fn memory_hint(&self, _mtype: &str, _id: i64, _query: &str) -> Option<String> {
         None
@@ -300,6 +309,8 @@ impl PluginHost {
             Box::new(KeywordReply::default()),
             Box::new(ProfileLike::default()),
             Box::new(QzonePost::default()),
+            Box::new(OfficialAlert::default()),
+            Box::new(QqIdleFallback::default()),
         ];
         // 每个插件的配置先补齐默认值，后面 load 再用落盘值覆盖
         for p in &mut plugins {
@@ -681,10 +692,10 @@ mod tests {
     }
 
     #[test]
-    fn 内置插件只保留三个() {
+    fn 内置插件清单与版本同步() {
         let host = PluginHost::bare();
         let names: Vec<&str> = host.plugins.iter().map(|p| p.name()).collect();
-        assert_eq!(names, ["关键词回复", "名片点赞", "空间说说"]);
+        assert_eq!(names, ["关键词回复", "名片点赞", "空间说说", "官方机器人告警", "QQ 应急只读通道"]);
     }
 
     #[test]

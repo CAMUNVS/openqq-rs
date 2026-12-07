@@ -9,6 +9,7 @@
 pub(crate) mod audio;
 pub(crate) mod astrbot;
 pub(crate) mod bridge_record;
+pub(crate) mod health;
 pub(crate) mod imgtool;
 pub(crate) mod launcher;
 pub(crate) mod llm;
@@ -1140,6 +1141,7 @@ impl OpenQq {
 
     /// 每帧先抽干后台线程送来的事件。
     pub(crate) fn drain(&mut self) {
+        crate::health::mark_main_tick();
         // AstrBot 直连状态：后台线程每帧最多送几条，攒完再改 UI，避免借冲突
         if let Some(rx) = self.astrbot_rx.take() {
             let mut batch = Vec::new();
@@ -1539,6 +1541,41 @@ impl OpenQq {
                 self.dispatch_outs("group", room, vec![out], "插件");
             }
         }
+        // 给进程内监控插件留一份最新状态：连接、账号、通道、主循环心跳。
+        // 这里只写共享快照，不触发任何网络或插件逻辑。
+        let account_id = crate::astrbot::state().account_id().max(
+            self.qq_account
+                .trim()
+                .parse::<i64>()
+                .ok()
+                .filter(|id| *id > 0)
+                .unwrap_or(0),
+        );
+        let (chain_ok, chain_detail) = match self.svc.cfg.mode {
+            services::Mode::Native | services::Mode::Direct => (
+                self.qq_ready,
+                if self.qq_ready {
+                    format!("QQ 会话就绪（{}）", chan_kind())
+                } else {
+                    "QQ 会话未就绪".to_string()
+                },
+            ),
+            services::Mode::External => {
+                let kind = self.svc.cfg.endpoint.kind();
+                let st = self.svc.status(kind);
+                (st.running(), format!("{}：{}", kind.name(), st.label()))
+            }
+        };
+        crate::health::publish(
+            self.svc.cfg.mode.name(),
+            self.qq_ready,
+            account_id,
+            chan_kind(),
+            self.tx.bridge_up() || self.tx.ws_up(),
+            chain_ok,
+            &chain_detail,
+            &self.status,
+        );
         self.host.save_if_dirty();
     }
 
@@ -2441,17 +2478,25 @@ fn main() -> Result<(), cpui::Error> {
         app.wb.sub_wave = subtitle::load_wave(&p).unwrap_or_default();
         app.wb.player = audio::Player::open(&p).ok();
     }
-    // 测试入口：RUSTQQ_DEMO_SETTINGS=1 启动即打开第一个插件的设置弹窗（截图/回归用）
-    if util::env_os("DEMO_SETTINGS").is_some() && !app.host.plugins.is_empty() {
-        app.page = Page::Plugins;
-        app.plugin_sel = Some(0);
-        app.load_scope(0);
-        app.pwin_open = true;
-        // 演示用假群：真实启动时会话列表由收到的消息填充，这里补两个方便看按群配置
-        if app.sessions.is_empty() {
-            app.sessions = vec![("group", 20002), ("group", 20003)];
-            app.names.insert(("group", 20002), "测试群".into());
-            app.names.insert(("group", 20003), "开发群".into());
+    // 测试入口：RUSTQQ_DEMO_SETTINGS=1 打开第一个插件；也可以传插件 id（截图/回归用）
+    if let Some(sel) = util::env_str("DEMO_SETTINGS") {
+        if !app.host.plugins.is_empty() {
+            app.page = Page::Plugins;
+            let idx = app
+                .host
+                .plugins
+                .iter()
+                .position(|p| p.id() == sel)
+                .unwrap_or(0);
+            app.plugin_sel = Some(idx);
+            app.load_scope(idx);
+            app.pwin_open = true;
+            // 演示用假群：真实启动时会话列表由收到的消息填充，这里补两个方便看按群配置
+            if app.sessions.is_empty() {
+                app.sessions = vec![("group", 20002), ("group", 20003)];
+                app.names.insert(("group", 20002), "测试群".into());
+                app.names.insert(("group", 20003), "开发群".into());
+            }
         }
     }
     // 窗口图标（标题栏/任务栏）：256x256 RGBA 由 tools/make-icon.ps1 从源图生成

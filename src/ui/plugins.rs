@@ -193,6 +193,10 @@ impl OpenQq {
                                                         }
                                                     });
                                                     ui.text(p.desc()).text_sm().muted().truncate();
+                                                    let st = p.status_text();
+                                                    if !st.is_empty() {
+                                                        ui.text(st).text_sm().muted().truncate();
+                                                    }
                                                     let cmds = p.commands().len();
                                                     ui.text(if cmds > 0 {
                                                         format!(

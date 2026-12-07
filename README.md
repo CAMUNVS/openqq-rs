@@ -27,7 +27,7 @@ RustQQ 是用 Rust 重写的 QQ 机器人桌面客户端，替代上游 [feijx3/
 
 最新版在 [Releases](https://github.com/CAMUNVS/rustqq/releases)：
 
-> RustQQ 0.2.7 换用新的 RQ 渐变图标，并固定了 AstrBot 首次 WebUI 密码、让启动器异步打开应用，避免点 AstrBot / SnowLuma 时窗口卡住；安装包见 Releases 最新版。
+> RustQQ 0.2.8 新增「官方机器人告警」和「QQ 应急只读通道」两个内置插件：主机器人掉线 / 主循环卡死时由 QQ 官方机器人发群告警，桥不可用时还能用 UIA 只读 QQ 当前界面；安装包见 Releases 最新版。
 
 | 文件 | 适合 | 说明 |
 |---|---|---|
@@ -43,7 +43,7 @@ RustQQ 是用 Rust 重写的 QQ 机器人桌面客户端，替代上游 [feijx3/
 自己出包：
 
 ```powershell
-powershell -File packaging\build-release.ps1 -Version 0.2.7
+powershell -File packaging\build-release.ps1 -Version 0.2.8
 ```
 
 ## 它是什么 / 不是什么
@@ -64,7 +64,9 @@ powershell -File packaging\build-release.ps1 -Version 0.2.7
 - 外观（0.2.4，不是插件）：背景图（缩放 / 模糊 / 强度，带毛玻璃透出）、主题色 10 预设 + 自定义 hex、明暗与五种底色系、圆角 / 字号，改完即时生效，一键恢复默认
 - 60Hz 帧节奏锁定：动效按真实时间推进，帧步距稳定 17~18ms（`sw-after.txt`）
 - 人格 + 大模型：人格提示词直接作 system prompt，OpenAI 兼容接口（DeepSeek 等）
-- 插件流水线（0.2.4.3 收敛）：内置插件只保留 **关键词回复**、**名片点赞**、**空间说说**（可定时，走扫码登录拿到的空间登录态）；其余插件代码保留但暂不注册，等单独修稳后再放回
+- 插件流水线（0.2.8）：内置插件为 **关键词回复**、**名片点赞**、**空间说说**、**官方机器人告警**、**QQ 应急只读通道**；其余插件代码保留但暂不注册，等单独修稳后再放回
+- **官方机器人告警（0.2.8）**：进程内监控主循环心跳和 QQ 链路，异常时用 QQ 官方机器人发群告警；优先被动回复，主动消息每群每月最多 4 条；`ClientSecret` 走 DPAPI 加密。边界：RustQQ 自身崩溃 / 被强杀 / 整机断网时无法发出
+- **QQ 应急只读通道（0.2.8）**：桥不可用时用 Windows UIA 只读会话和聊天记录，不注入、不读内存、不碰键鼠；QQ 最小化会自动无焦点恢复；本版只读，不发送
 - 本地 Agent 底座（0.2.4）：记忆、待推事件、抓取去重都存在 `data/agent.db`（SQLite / WAL）；`on_heartbeat` 让输入源在没连 QQ 时也能照常抓，连上后再推
 - 空间说说要登录态：设置页「QQ 空间登录态 → 扫码登录空间」会拉起独立小窗口，用手机 QQ 扫码后自动保存 cookie（含 HttpOnly 的 `p_skey`）到 `data/qzone_cookie.json`
 - 空间操作：`/发动态` 之外还有 `/删动态`、`/说说评论`、`/说说转发`，不带 tid 就作用于最新一条
