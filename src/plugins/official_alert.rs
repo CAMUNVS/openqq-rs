@@ -193,7 +193,7 @@ impl Plugin for OfficialAlert {
     }
 
     fn version(&self) -> &'static str {
-        "0.2.10"
+        "0.2.8"
     }
 
     fn desc(&self) -> &'static str {

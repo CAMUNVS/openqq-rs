@@ -2322,7 +2322,7 @@ dependencies = [
 
 [[package]]
 name = "rustqq"
-version = "0.2.10"
+version = "0.2.8"
 dependencies = [
  "ab_glyph",
  "base64",

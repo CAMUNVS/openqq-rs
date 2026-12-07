@@ -1,46 +1,21 @@
 # 更新日志
 
-## 0.2.10 — 2026-12-07（RustQQ）
-
-本版修复官方机器人告警“永远拿不到群 openid”的连接死循环。
-
-### 官方机器人告警
-- 原来 Gateway 连接要求 `AppID + ClientSecret + group_openid` 全齐；没有群 openid 就不连接，也就收不到 `GROUP_ADD_ROBOT` / `GROUP_AT_MESSAGE_CREATE`，群 openid 永远拿不到
-- 现在只要 `AppID + ClientSecret` 有效就先连 Gateway 收群事件；`group_openid` 只作为发送目标，不再阻塞接收
-- 补上 `tokio-tungstenite` 的 `rustls-tls-webpki-roots` feature；0.2.8 / 0.2.9 的 Gateway 实际一直报 `TLS support not compiled in`，从未真正连上，本版修复
-- 状态文案拆开：凭证缺失显示“还差 AppID / ClientSecret”；凭证齐全但群为空显示“官方通道在线；还差 group_openid”
-- 群事件到达后仍按 0.2.9 的逻辑记录并落盘，重启后可在设置页“填入最近群”
-- 设置页补提醒：告警时一般没有 5 分钟被动窗口，群主必须在群设置里打开「机器人主动在群聊内发言」
-- 测试发送成功 / 失败会写入日志页，不再被监控状态覆盖
-- 单测补 `has_credentials()`：只有凭证也能连网关
-
-### 构建
-- `cargo test`：207 passed，1 ignored
-
-## 0.2.9 — 2026-12-07（RustQQ）
-
-本版是官方机器人告警的可用性修复：把“最近群 openid”从内存改为落盘，并让空列表时也能看到获取步骤。
-
-### 官方机器人告警
-- `recent_groups` 随插件 JSON 保存到 `data/qq-official-alert.json`，RustQQ 重启后不用重新 @ 一次
-- Gateway 收到 `GROUP_ADD_ROBOT` / `GROUP_AT_MESSAGE_CREATE` / `GROUP_MESSAGE_CREATE` 后立即记为最近群，并触发保存
-- 设置页始终显示“填入最近群”；没有记录时提示：群主拉机器人进群 → 群里 @机器人 发一句话 → 回来点按钮
-- 最近群按最后 @ 的时间倒序，最多保留 8 个；界面只预览前 4 个
-- 补单测：最近群能落盘并恢复
-
-### 构建
-- `cargo test`：207 passed，1 ignored
-- 真机 UIA 冒烟沿用 0.2.8 结果：最小化 QQ 自动恢复，读到 8 个会话、5 条消息
-
 ## 0.2.8 — 2026-12-07（RustQQ）
 
-本版把“主机器人掉线告警”和“桥挂掉时的只读应急通道”都做成内置插件，并补齐了进程内健康快照和插件页状态展示。
+> 0.2.9 / 0.2.10 是内部过渡版本，已撤回；相关修复全部并入本版，不再单独发布。
+
+本版把“主机器人掉线告警”和“桥挂掉时的只读应急通道”都做成内置插件，并修通官方机器人告警的 Gateway 连接与群 openid 获取。
 
 ### 官方机器人告警（`qq-official-alert`）
 - RustQQ 进程内每 5 秒检查一次主循环心跳、QQ 会话 / 链路状态；发现主循环卡死或主机器人离线后，用 **QQ 官方机器人** 往指定群发告警
-- 官方 bot 走 `getAppAccessToken` → `gateway` → WebSocket Identify / 心跳 / 重连；支持 `GROUP_ADD_ROBOT`、`GROUP_AT_MESSAGE_CREATE` 记录 `group_openid`
+- 官方 bot 走 `getAppAccessToken` → `gateway` → WebSocket Identify / 心跳 / 重连；支持 `GROUP_ADD_ROBOT`、`GROUP_AT_MESSAGE_CREATE`、`GROUP_MESSAGE_CREATE` 记录 `group_openid`
+- 只要 `AppID + ClientSecret` 有效就先连 Gateway 收群事件；`group_openid` 只作为发送目标，不再阻塞接收（修复“没群 openid 就永远收不到群”的死循环）
+- 补上 `tokio-tungstenite` 的 `rustls-tls-webpki-roots` feature，修复 Gateway 报 `TLS support not compiled in`、一直连不上的问题
+- `recent_groups` 随插件 JSON 保存到 `data/qq-official-alert.json`；群事件到达后立即记为最近群并触发保存，重启后不用重新 @ 一次
+- 设置页始终显示“填入最近群”；没有记录时提示：群主拉机器人进群 → 群里 @机器人 发一句话 → 回来点按钮；最近群按最后 @ 的时间倒序，最多保留 8 个
 - 优先用被动回复（收到群消息后 5 分钟内，`msg_id + msg_seq`，每个 `msg_id` 最多 5 次）；没有被动窗口时走主动消息，每群每月最多 4 条，额度持久化
-- 离线多久告警、启动宽限、主循环卡死阈值、重复告警间隔、恢复通知、测试文本都可在插件设置里调；`ClientSecret` 用 Windows DPAPI 加密落盘，不写明文
+- 状态文案拆开：凭证缺失 / 等 group_openid / 监控中；设置页补提醒：告警时一般没有 5 分钟被动窗口，群主必须在群设置里打开「机器人主动在群聊内发言」
+- 测试发送成功 / 失败写入日志页；`ClientSecret` 用 Windows DPAPI 加密落盘，不写明文
 - 边界：RustQQ 自身崩溃、被强杀、整机断网或断电时，进程内监控也发不出去；这种情况需要外部 watchdog
 
 ### QQ 应急只读通道（`qq-idle-fallback`）
@@ -57,7 +32,7 @@
 - 测试入口支持 `RUSTQQ_DEMO_SETTINGS=qq-official-alert` / `qq-idle-fallback` 直接打开对应插件设置
 
 ### 构建
-- `cargo test`：206 passed，1 ignored（真机 UIA 冒烟 `uia_smoke_real_qq` 手动跑）
+- `cargo test`：207 passed，1 ignored（真机 UIA 冒烟 `uia_smoke_real_qq` 手动跑）
 - 真机验收：QQ 最小化状态下自动恢复，读到 8 个会话、当前聊天 5 条消息
 
 ## 0.2.7 — 2026-12-06（RustQQ）

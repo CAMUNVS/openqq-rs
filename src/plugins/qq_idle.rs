@@ -1,6 +1,6 @@
 //! qq-idle-fallback：不注入、不读内存的 QQ 只读应急通道（Rust 原生 UIA）。
 //!
-//! 行为参考 Fish-YaoChen/qq-idle-input，但 0.2.10 只做“读”：列会话、读当前聊天、
+//! 行为参考 Fish-YaoChen/qq-idle-input，但 0.2.8 只做“读”：列会话、读当前聊天、
 //! 手动打开某个会话再读。发送留到后续版本。所有读取都在后台线程做，UI 只收结果。
 //!
 //! 安全边界：
@@ -234,7 +234,7 @@ impl Plugin for QqIdleFallback {
     }
 
     fn version(&self) -> &'static str {
-        "0.2.10"
+        "0.2.8"
     }
 
     fn desc(&self) -> &'static str {
