@@ -1,5 +1,5 @@
 //! RustQQ 主界面。
-//! 布局：左侧导航 + 消息 / 日志 / 插件 / 连接 / 设置五个页面。
+//! 布局：左侧导航 + 消息 / 日志 / 插件 / 人格 / 外观 / 连接 / 工作台 / 设置 / 关于。
 //! 消息与事件来自 OneBot v11 WebSocket 或 QQ 桥接（见 ws / transport 模块），
 //! 插件栏目挂在消息与日志流水线上（见 plugins 模块）。
 
@@ -77,6 +77,8 @@ pub(crate) enum Page {
     Look,
     Connections,
     Settings,
+    /// 关于：连接方式、参数与首次登录信息
+    About,
     /// 工作台：信息台 / 监控 / 启动器 / 字幕
     Workbench,
 }
@@ -93,6 +95,7 @@ impl Page {
             Page::Connections => 5,
             Page::Workbench => 6,
             Page::Settings => 7,
+            Page::About => 8,
         }
     }
 
@@ -104,9 +107,10 @@ impl Page {
             Page::Plugins => Page::Persona,
             Page::Persona => Page::Look,
             Page::Look => Page::Connections,
-            Page::Connections => Page::Settings,
-            Page::Settings => Page::Workbench,
-            Page::Workbench => Page::Messages,
+            Page::Connections => Page::Workbench,
+            Page::Workbench => Page::Settings,
+            Page::Settings => Page::About,
+            Page::About => Page::Messages,
         }
     }
 }
@@ -2047,6 +2051,7 @@ impl App for OpenQq {
                 ui.sidebar_item(&mut self.page, Page::Connections, "连接").icon(IconName::Link);
                 ui.sidebar_item(&mut self.page, Page::Workbench, "工作台").icon(IconName::Zap);
                 ui.sidebar_item(&mut self.page, Page::Settings, "设置").icon(IconName::Settings);
+                ui.sidebar_item(&mut self.page, Page::About, "关于").icon(IconName::Info);
                 ui.spacer();
                 ui.sidebar_label(format!("状态：{}", self.status));
             });
@@ -2062,6 +2067,7 @@ impl App for OpenQq {
                         Page::Connections => "连接",
                         Page::Workbench => "工作台",
                         Page::Settings => "设置",
+                        Page::About => "关于",
                     };
                     ui.heading(title);
                     let (link_text, link_on) = match self.svc.cfg.mode {
@@ -2123,6 +2129,7 @@ impl App for OpenQq {
                         Page::Connections => self.connections_page(ui),
                         Page::Workbench => self.workbench_page(ui),
                         Page::Settings => self.settings_page(ui),
+                        Page::About => self.about_page(ui),
                     }
                 });
                 ui.separator();
@@ -2395,6 +2402,7 @@ fn main() -> Result<(), cpui::Error> {
         Some("connections") => app.page = Page::Connections,
         Some("settings") => app.page = Page::Settings,
         Some("workbench") => app.page = Page::Workbench,
+        Some("about") => app.page = Page::About,
         _ => {}
     }
     // 测试入口：工作台的四个标签（info / monitor / launcher / sub）

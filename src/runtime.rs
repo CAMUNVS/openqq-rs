@@ -15,9 +15,9 @@ pub const NAPCAT_VERSION: &str = "4.18.41";
 pub const SNOWLUMA_VERSION: &str = "2.4.2";
 const NAPCAT_ZIP: &str = "napcat-v4.18.41.zip";
 const SNOWLUMA_ZIP: &str = "snowluma-v2.4.2.zip";
-const NAPCAT_WEBUI_PORT: u16 = 6099;
+pub const NAPCAT_WEBUI_PORT: u16 = 6099;
 const SNOWLUMA_WEBUI_PORT: u16 = 5099;
-const NAPCAT_WEBUI_TOKEN: &str = "rustqq-local";
+pub const NAPCAT_WEBUI_TOKEN: &str = "rustqq-local";
 pub const SNOWLUMA_PASSWORD: &str = "rustqq-2026";
 
 #[derive(Clone, Debug, Default)]

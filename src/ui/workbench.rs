@@ -419,8 +419,9 @@ impl OpenQq {
             (Page::Persona, "人格"),
             (Page::Look, "外观"),
             (Page::Connections, "连接"),
-            (Page::Settings, "设置"),
             (Page::Workbench, "工作台"),
+            (Page::Settings, "设置"),
+            (Page::About, "关于"),
         ] {
             let title = format!("去 {name}");
             if q.is_empty() || title.to_lowercase().contains(&q) {

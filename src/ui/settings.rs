@@ -158,6 +158,9 @@ impl OpenQq {
             if !panel_hint.is_empty() {
                 ui.text(panel_hint.as_str()).text_sm().muted();
             }
+            ui.text("连接参数、默认账号和常见地址见侧栏「关于」。")
+                .text_sm()
+                .muted();
             ui.separator();
             ui.heading("OneBot 连接");
             ui.column().w_fill().gap(8).children(|ui| {
