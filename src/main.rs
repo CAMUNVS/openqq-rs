@@ -786,13 +786,15 @@ pub(crate) struct OpenQq {    page: Page,
     settings_scroll: ChatScroll,
     /// 插件页整页滚动
     plugins_scroll: ChatScroll,
+    /// 关于页整页滚动（与设置 / 插件页同一套缓动）
+    about_scroll: ChatScroll,
     /// 人格提示词输入框独立滚动视口
     prompt_scroll: ChatScroll,
     /// 上一帧提示词视口测量（用于滚轮在输入框/整页之间的衔接）
     prompt_info: Option<ScrollInfo>,
     /// 滚动条指示开始显示的帧（淡入用），每个滚动区一个槽位：
-    /// 0 消息 / 1 日志 / 2 人格 / 3 外观 / 4 设置 / 5 插件
-    thumb_since: [Option<std::time::Instant>; 6],
+    /// 0 消息 / 1 日志 / 2 人格 / 3 外观 / 4 设置 / 5 插件 / 6 关于
+    thumb_since: [Option<std::time::Instant>; 7],
     /// 「回到底部」按钮开始显示的时刻（滑入 + 淡入用）
     jump_since: Option<std::time::Instant>,
     /// 「添加预设」表单的展开 / 收起进度（0 闭合，1 完全展开）

@@ -18,7 +18,18 @@ impl OpenQq {
         let astrbot_pwd = crate::services::ASTRBOT_INITIAL_PASSWORD;
         let snowluma_pwd = crate::runtime::SNOWLUMA_PASSWORD;
 
-        ui.scroll().fill().p(16).gap(12).children(|ui| {
+        let (_, page_info) = self.about_scroll.show_with(
+            ui,
+            ScrollOpts {
+                wheel: None,
+                keys: false,
+                auto: false,
+                gap: 12.0,
+                pad: 16.0,
+                align_end: false,
+                height: None,
+            },
+            |ui| {
             ui.card().w_fill().p(16).gap(6).children(|ui| {
                 ui.row().w_fill().gap(10).children(|ui| {
                     ui.icon(IconName::Info);
@@ -141,6 +152,8 @@ impl OpenQq {
                 ui.text("• 首次登录密码只在首次启动时生效，登录后请立即修改。")
                     .text_sm();
             });
-        });
+            },
+        );
+        self.scroll_thumb(ui, &page_info, 16.0, 6);
     }
 }
