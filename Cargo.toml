@@ -2,7 +2,7 @@
 name = "rustqq"
 # Cargo 只认三段 semver；发布脚本仍用 RUSTQQ_VERSION 注入完整版本号
 # （主程序 VERSIONINFO 和安装器都读它；旧 OPENQQ_VERSION 兼容）。
-version = "0.2.8"
+version = "0.2.7"
 edition = "2024"
 
 [dependencies]
