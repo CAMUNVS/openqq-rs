@@ -168,9 +168,9 @@ impl OfficialAlert {
             self.note = "还差 AppID / ClientSecret".into();
         } else if self.cfg.s("group_openid").trim().is_empty() {
             self.note = if ui.gateway_online {
-                "官方通道在线；还差 group_openid：群里 @ 一次机器人，再点「填入最近群」".into()
+                "官方通道在线；还差 group_openid：群里 @ 一次机器人，收到事件后会自动填入".into()
             } else {
-                "官方通道重连中；拿到 group_openid 后才能发送".into()
+                "官方通道重连中；群里 @ 一次机器人可自动填入 group_openid".into()
             };
         } else if ui.gateway_online {
             self.note = "官方通道在线，监控中".into();
@@ -220,6 +220,14 @@ impl Plugin for OfficialAlert {
 
     fn on_heartbeat(&mut self) {
         self.ensure_started();
+        if let Some(group) = self.shared.take_pending_group() {
+            if self.cfg.s("group_openid").trim().is_empty() {
+                self.cfg.set("group_openid", json!(group));
+                self.sync();
+                self.dirty = true;
+                crate::logs::log(format!("[官方告警] 已自动填入群 openid：{group}"));
+            }
+        }
         self.refresh_note();
     }
 
@@ -305,7 +313,7 @@ impl Plugin for OfficialAlert {
             ui.text("官方没有“列出我加入了哪些群”的接口，group_openid 只能从群事件里拿。")
                 .text_sm()
                 .muted();
-            ui.text("步骤：群主把机器人拉进群 → 在群里 @机器人 发任意一句话 → 等 1 秒再点「填入最近群」。")
+            ui.text("步骤：群主把机器人拉进群 → 在群里 @机器人 发任意一句话 → 收到事件后会自动填入；也可以点「填入最近群」手动选。")
                 .text_sm()
                 .muted();
         } else {

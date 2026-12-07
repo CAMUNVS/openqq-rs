@@ -117,6 +117,7 @@ pub struct Shared {
     pub ui: RwLock<UiStatus>,
     passive: Mutex<HashMap<String, Passive>>,
     recent_groups: Mutex<VecDeque<(String, Instant)>>,
+    pending_group: Mutex<Option<String>>,
     token: Mutex<Option<TokenCache>>,
     quota: Mutex<Quota>,
 }
@@ -129,6 +130,7 @@ impl Shared {
             ui: RwLock::new(UiStatus::default()),
             passive: Mutex::new(HashMap::new()),
             recent_groups: Mutex::new(VecDeque::new()),
+            pending_group: Mutex::new(None),
             token: Mutex::new(None),
             quota: Mutex::new(Quota::default()),
         })
@@ -234,11 +236,20 @@ impl Shared {
         if group.trim().is_empty() {
             return;
         }
+        if let Ok(mut p) = self.pending_group.lock() {
+            *p = Some(group.to_string());
+        }
         if let Ok(mut g) = self.recent_groups.lock() {
             g.retain(|(x, _)| x != group);
             g.push_front((group.to_string(), Instant::now()));
             g.truncate(8);
         }
+    }
+
+    /// 取走“刚收到的群事件”里的 group_openid。
+    /// 插件层只在配置为空时写入，避免覆盖用户手选的告警群。
+    pub fn take_pending_group(&self) -> Option<String> {
+        self.pending_group.lock().ok().and_then(|mut p| p.take())
     }
 
     fn remember_passive(&self, group: &str, msg_id: &str) {
@@ -952,6 +963,17 @@ mod tests {
         assert!(!c.ready());
         c.group_openid = "g".into();
         assert!(c.ready());
+    }
+
+    #[test]
+    fn 群事件会挂起自动填入() {
+        let s = Shared::new();
+        s.remember_group("g1");
+        assert_eq!(s.take_pending_group().as_deref(), Some("g1"));
+        assert_eq!(s.take_pending_group(), None);
+        s.remember_group("g1");
+        s.remember_group("g2");
+        assert_eq!(s.take_pending_group().as_deref(), Some("g2"));
     }
 
     #[test]

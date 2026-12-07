@@ -12,6 +12,7 @@
 - 只要 `AppID + ClientSecret` 有效就先连 Gateway 收群事件；`group_openid` 只作为发送目标，不再阻塞接收（修复“没群 openid 就永远收不到群”的死循环）
 - 补上 `tokio-tungstenite` 的 `rustls-tls-webpki-roots` feature，修复 Gateway 报 `TLS support not compiled in`、一直连不上的问题
 - `recent_groups` 随插件 JSON 保存到 `data/qq-official-alert.json`；群事件到达后立即记为最近群并触发保存，重启后不用重新 @ 一次
+- 群事件到达时如果 `group_openid` 还为空，会自动填入最近触发的群并落盘；多个群时取最后 @ 的群，仍可点“填入最近群”手动改
 - 设置页始终显示“填入最近群”；没有记录时提示：群主拉机器人进群 → 群里 @机器人 发一句话 → 回来点按钮；最近群按最后 @ 的时间倒序，最多保留 8 个
 - 优先用被动回复（收到群消息后 5 分钟内，`msg_id + msg_seq`，每个 `msg_id` 最多 5 次）；没有被动窗口时走主动消息，每群每月最多 4 条，额度持久化
 - 状态文案拆开：凭证缺失 / 等 group_openid / 监控中；设置页补提醒：告警时一般没有 5 分钟被动窗口，群主必须在群设置里打开「机器人主动在群聊内发言」
@@ -32,7 +33,7 @@
 - 测试入口支持 `RUSTQQ_DEMO_SETTINGS=qq-official-alert` / `qq-idle-fallback` 直接打开对应插件设置
 
 ### 构建
-- `cargo test`：207 passed，1 ignored（真机 UIA 冒烟 `uia_smoke_real_qq` 手动跑）
+- `cargo test`：208 passed，1 ignored（真机 UIA 冒烟 `uia_smoke_real_qq` 手动跑）
 - 真机验收：QQ 最小化状态下自动恢复，读到 8 个会话、当前聊天 5 条消息
 
 ## 0.2.7 — 2026-12-06（RustQQ）
