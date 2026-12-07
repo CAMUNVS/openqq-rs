@@ -1,15 +1,17 @@
-//! qq-idle-fallback：不注入、不读内存的 QQ 只读应急通道（Rust 原生 UIA）。
+//! qq-idle-fallback：不注入、不读内存的 QQ 应急通道（Rust 原生 UIA）。
 //!
-//! 行为参考 Fish-YaoChen/qq-idle-input，但 0.2.8 只做“读”：列会话、读当前聊天、
-//! 手动打开某个会话再读。发送留到后续版本。所有读取都在后台线程做，UI 只收结果。
+//! 行为参考 Fish-YaoChen/qq-idle-input：默认只读；只有在「允许发送 + 可回白名单」
+//! 同时命中时，才用 UIA + 真实键盘发一条纯文本。发送会抢前台约 2 秒。
+//! 所有读取和发送都在后台线程做，UI 只收结果。
 //!
 //! 安全边界：
-//! - 只读 Windows UIA 无障碍树，不碰键鼠、不注入 QQ 进程、不读内存；
-//! - “打开会话”会改变 QQ 当前会话（Invoke 会话行），UI 会明确提示；
+//! - 只读 Windows UIA 无障碍树，不注入 QQ 进程、不读内存；
+//! - “打开会话”或“发送”会改变 QQ 当前会话；发送还会抢前台，UI 明确提示；
+//! - 发送前检查键鼠空闲、会话标题、输入框回读；任一步对不上就停手；
 //! - 多开 QQ 不猜账号：自动模式发现多个窗口时直接报错，要求填 PID；
 //! - 不做定时轮询，不启动 qq-idle-input 的 8765 面板。
 
-use super::config::{boolean, int, text, Cfg, Field};
+use super::config::{boolean, int, multi, text, Cfg, Field};
 use super::{Plugin};
 use cpui::Ui;
 use serde_json::{json, Value};
@@ -30,7 +32,7 @@ const FIELDS: &[Field] = &[
     text(
         "session",
         "目标会话名",
-        "会话列表里显示的名字；打开并读取时用",
+        "会话列表里显示的名字；打开、读取、发送时都用它",
         "",
     ),
     int(
@@ -47,6 +49,28 @@ const FIELDS: &[Field] = &[
         "显示时间分隔",
         "把 QQ 的“昨天 18:21”这类时间戳带出来",
         true,
+    ),
+    boolean(
+        "allow_send",
+        "允许向可回白名单发送",
+        "默认关闭；只有下方白名单里的会话能发，其他仍然只读",
+        false,
+    ),
+    int(
+        "min_idle_ms",
+        "发送前空闲门槛",
+        "从其他程序触发时，检测到你还在用键鼠就等这么久再发；手动点确认不受影响；0 = 不检查",
+        1200,
+        0,
+        10_000,
+        "ms",
+    ),
+    multi(
+        "send_text",
+        "要发送的文本",
+        "纯文本；发送会抢前台约 1.8–2.4 秒，全屏程序可能还原不回来",
+        "",
+        4,
     ),
 ];
 
@@ -83,6 +107,10 @@ enum IdleResult {
         items: Vec<Message>,
         opened: bool,
     },
+    Sent {
+        session: String,
+        preview: String,
+    },
     Error(String),
 }
 
@@ -92,6 +120,7 @@ enum Action {
     Sessions,
     CurrentMessages,
     OpenAndRead,
+    Send,
 }
 
 pub struct QqIdleFallback {
@@ -102,6 +131,8 @@ pub struct QqIdleFallback {
     last: String,
     lines: Vec<String>,
     note: String,
+    whitelist: Vec<String>,
+    send_armed: bool,
     dirty: bool,
 }
 
@@ -114,7 +145,9 @@ impl Default for QqIdleFallback {
             busy: false,
             last: String::new(),
             lines: Vec::new(),
-            note: "只读模式；不会发送任何消息。".into(),
+            note: "默认只读；白名单内且允许发送时可发纯文本。".into(),
+            whitelist: Vec::new(),
+            send_armed: false,
             dirty: false,
         }
     }
@@ -123,24 +156,65 @@ impl Default for QqIdleFallback {
 impl QqIdleFallback {
     fn spawn(&mut self, action: Action) {
         if self.busy {
-            self.note = "上一次读取还没结束".into();
+            self.note = "上一次读取或发送还没结束".into();
             return;
         }
         let pid = self.cfg.i("qq_pid").max(0) as u32;
         let session = self.cfg.s("session").trim().to_string();
         let max = self.cfg.i("max_messages").clamp(1, 50) as usize;
         let show_time = self.cfg.b("show_time");
+        let send_text = self.cfg.s("send_text").trim().to_string();
+        let min_idle_ms = self.cfg.i("min_idle_ms").clamp(0, 10_000) as u32;
         let (tx, rx) = std::sync::mpsc::channel();
         self.rx = Some(rx);
         self.busy = true;
-        self.note = "读取中…".into();
+        self.note = if action == Action::Send { "发送中…".into() } else { "读取中…".into() };
         std::thread::Builder::new()
             .name("rustqq-qq-idle".into())
             .spawn(move || {
-                let result = run(action, pid, &session, max, show_time);
+                let result = run(action, pid, &session, max, show_time, &send_text, min_idle_ms);
                 let _ = tx.send(result);
             })
             .ok();
+    }
+
+    fn validate_send(&self) -> Result<(), String> {
+        if self.busy {
+            return Err("上一次读取或发送还没结束".into());
+        }
+        if !self.cfg.b("allow_send") {
+            return Err("先在配置里打开「允许向可回白名单发送」".into());
+        }
+        let target = self.cfg.s("session").trim();
+        if target.is_empty() {
+            return Err("先填目标会话名".into());
+        }
+        if !self.whitelist.iter().any(|x| x == target) {
+            return Err(format!("「{target}」不在可回白名单里，只能读"));
+        }
+        let text = self.cfg.s("send_text").trim();
+        if text.is_empty() {
+            return Err("要发送的文本为空".into());
+        }
+        if text.chars().count() > 1000 {
+            return Err("一次最多发 1000 字".into());
+        }
+        Ok(())
+    }
+
+    fn set_whitelist(&mut self, text: &str) {
+        let mut out: Vec<String> = Vec::new();
+        for line in text.lines() {
+            let s = line.trim();
+            if !s.is_empty() && !out.iter().any(|x| x == s) {
+                out.push(s.to_string());
+            }
+        }
+        if out != self.whitelist {
+            self.whitelist = out;
+            self.send_armed = false;
+            self.dirty = true;
+        }
     }
 
     fn drain(&mut self) {
@@ -206,6 +280,10 @@ impl QqIdleFallback {
                             items.len()
                         );
                     }
+                    IdleResult::Sent { session, preview } => {
+                        self.lines = vec![format!("已发送到「{session}」：{preview}")];
+                        self.note = format!("已发送到「{session}」");
+                    }
                     IdleResult::Error(e) => {
                         self.lines.clear();
                         self.note = e;
@@ -218,7 +296,7 @@ impl QqIdleFallback {
             }
             Err(TryRecvError::Disconnected) => {
                 self.busy = false;
-                self.note = "读取线程意外退出".into();
+                self.note = "后台线程意外退出".into();
             }
         }
     }
@@ -230,19 +308,19 @@ impl Plugin for QqIdleFallback {
     }
 
     fn name(&self) -> &'static str {
-        "QQ 应急只读通道"
+        "QQ 应急通道"
     }
 
     fn version(&self) -> &'static str {
-        "0.2.8"
+        "0.2.8.1"
     }
 
     fn desc(&self) -> &'static str {
-        "注入链路失效时，用 Windows UIA 只读 QQ 会话与消息；不注入、不读内存、不发消息。"
+        "注入链路失效时，用 Windows UIA 读 QQ 会话；只有可回白名单能发纯文本。不注入、不读内存。"
     }
 
     fn mark(&self) -> &'static str {
-        "读"
+        "急"
     }
 
     fn enabled(&self) -> bool {
@@ -267,14 +345,14 @@ impl Plugin for QqIdleFallback {
 
     fn extra_ui(&mut self, ui: &mut Ui<'_>) {
         self.drain();
-        ui.text("只读：不会发送、不会注入、不会读内存；「打开并读取」会切换 QQ 当前会话。")
+        ui.text("默认只读；只有「允许发送 + 可回白名单」同时命中，才会发一条纯文本。")
             .text_sm()
             .muted();
-        ui.text("只读 UIA 无障碍树；QQ 最小化时会自动恢复但不抢焦点。读不到时先把 QQ 主窗点开再试。")
+        ui.text("打开会话或发送都会切换 QQ 当前会话；发送还会抢前台约 1.8–2.4 秒，全屏程序可能还原不回来。")
             .text_sm()
             .muted();
         if self.busy {
-            ui.text("读取中…").text_sm().muted();
+            ui.text("处理中…").text_sm().muted();
         } else if !self.note.is_empty() {
             ui.text(self.note.clone()).text_sm().muted();
         }
@@ -308,17 +386,77 @@ impl Plugin for QqIdleFallback {
                 .text_sm()
                 .muted();
         }
-        ui.text("限制：只能读纯文本；图片 / 语音 / 文件 / 表情读不出来；不能替代 NapCat / SnowLuma。")
+
+        ui.separator();
+        ui.text("可回白名单").font_bold();
+        ui.text("一行一个会话名；只有这里列出的会话能发送，其他会话仍然只读。")
+            .text_sm()
+            .muted();
+        let mut wl = self.whitelist.join("\n");
+        if ui.text_input(&mut wl).multiline(4).w_fill().changed() {
+            self.set_whitelist(&wl);
+        }
+        let target = self.cfg.s("session").trim().to_string();
+        let allowed = !target.is_empty() && self.whitelist.iter().any(|x| x == &target);
+        ui.text(format!(
+            "目标「{}」：{}",
+            if target.is_empty() { "未填" } else { &target },
+            if allowed { "可回" } else { "只读" }
+        ))
+        .text_sm()
+        .muted();
+        ui.text("发送前会检查：会话标题、键鼠空闲、输入框回读；任一步对不上就停手。")
+            .text_sm()
+            .muted();
+
+        ui.row().w_fill().gap(8).children(|ui| {
+            if !self.send_armed {
+                if ui.button("预演发送").ghost().clicked() {
+                    match self.validate_send() {
+                        Ok(()) => {
+                            self.send_armed = true;
+                            self.note = "预演通过：再点「确认发送」才会真的发".into();
+                        }
+                        Err(e) => {
+                            self.send_armed = false;
+                            self.note = e;
+                        }
+                    }
+                }
+            } else {
+                if ui.button("确认发送（抢前台）").primary().clicked() {
+                    match self.validate_send() {
+                        Ok(()) => {
+                            self.spawn(Action::Send);
+                            self.send_armed = false;
+                        }
+                        Err(e) => {
+                            self.send_armed = false;
+                            self.note = e;
+                        }
+                    }
+                }
+                if ui.button("取消").ghost().clicked() {
+                    self.send_armed = false;
+                    self.note = "已取消发送".into();
+                }
+            }
+        });
+        ui.text("限制：只能读/发纯文本；图片 / 语音 / 文件 / 表情都不支持；不能替代 NapCat / SnowLuma。")
             .text_sm()
             .muted();
     }
+
 
     fn take_dirty(&mut self) -> bool {
         std::mem::take(&mut self.dirty)
     }
 
     fn save(&self) -> Value {
-        let mut v = json!({ "last": self.last });
+        let mut v = json!({
+            "last": self.last,
+            "whitelist": self.whitelist,
+        });
         self.cfg.merge_into(&mut v);
         v
     }
@@ -326,13 +464,28 @@ impl Plugin for QqIdleFallback {
     fn load(&mut self, v: &Value) {
         self.cfg.absorb(v);
         self.last = v.get("last").and_then(Value::as_str).unwrap_or("").to_string();
+        self.whitelist = v
+            .get("whitelist")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.send_armed = false;
     }
 
     fn reset(&mut self) {
         let fields = self.fields();
         self.cfg.reset(fields);
         self.lines.clear();
-        self.note = "只读模式；不会发送任何消息。".into();
+        self.whitelist.clear();
+        self.send_armed = false;
+        self.note = "默认只读；白名单内且允许发送时可发纯文本。".into();
         self.dirty = true;
     }
 
@@ -340,27 +493,37 @@ impl Plugin for QqIdleFallback {
         if !self.enabled {
             "已停用".into()
         } else if self.busy {
-            "读取中…".into()
+            "处理中…".into()
         } else if self.lines.is_empty() {
             "只读 · 未读取".into()
+        } else if self.cfg.b("allow_send") && !self.whitelist.is_empty() {
+            format!("只读/可回 · {} 条结果", self.lines.len())
         } else {
             format!("只读 · {} 条结果", self.lines.len())
         }
     }
 }
 
-fn run(action: Action, pid: u32, session: &str, max: usize, show_time: bool) -> IdleResult {
+fn run(
+    action: Action,
+    pid: u32,
+    session: &str,
+    max: usize,
+    show_time: bool,
+    send_text: &str,
+    min_idle_ms: u32,
+) -> IdleResult {
     #[cfg(windows)]
     {
-        match uia::run(action, pid, session, max, show_time) {
+        match uia::run(action, pid, session, max, show_time, send_text, min_idle_ms) {
             Ok(r) => r,
             Err(e) => IdleResult::Error(e),
         }
     }
     #[cfg(not(windows))]
     {
-        let _ = (action, pid, session, max, show_time);
-        IdleResult::Error("QQ 应急只读通道只支持 Windows".into())
+        let _ = (action, pid, session, max, show_time, send_text, min_idle_ms);
+        IdleResult::Error("QQ 应急通道只支持 Windows".into())
     }
 }
 
@@ -373,21 +536,37 @@ mod uia {
     };
     use windows::Win32::UI::Accessibility::{
         CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationElementArray,
-        IUIAutomationInvokePattern, IUIAutomationTreeWalker, TreeScope_Children,
-        TreeScope_Descendants, UIA_CONTROLTYPE_ID, UIA_GroupControlTypeId,
-        UIA_InvokePatternId, UIA_TextControlTypeId,
+        IUIAutomationInvokePattern, IUIAutomationTextPattern, IUIAutomationTreeWalker,
+        TreeScope_Children, TreeScope_Descendants, UIA_CONTROLTYPE_ID, UIA_GroupControlTypeId,
+        UIA_InvokePatternId, UIA_TextControlTypeId, UIA_TextPatternId,
     };
     use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HWND as SysHwnd, LPARAM, RECT};
+    use windows_sys::Win32::System::SystemInformation::GetTickCount;
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+        AttachThreadInput, GetCurrentThreadId, OpenProcess,
+        PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetLastInputInfo, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+        KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, LASTINPUTINFO, SendInput, VIRTUAL_KEY, VK_A, VK_CONTROL,
+        VK_DELETE,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetClassNameW, GetWindowPlacement, GetWindowRect, GetWindowTextW,
-        GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-        SW_SHOWNOACTIVATE, ShowWindow, WINDOWPLACEMENT,
+        EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowPlacement, GetWindowRect,
+        GetWindowTextW, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic,
+        IsWindowVisible, SW_RESTORE, SW_SHOWNOACTIVATE, SetForegroundWindow, ShowWindow,
+        WINDOWPLACEMENT,
     };
 
-    pub fn run(action: Action, pid: u32, session: &str, max: usize, show_time: bool) -> Result<IdleResult, String> {
+    pub fn run(
+        action: Action,
+        pid: u32,
+        session: &str,
+        max: usize,
+        show_time: bool,
+        send_text: &str,
+        min_idle_ms: u32,
+    ) -> Result<IdleResult, String> {
         if action == Action::Scan {
             let wins = qq_windows();
             if wins.is_empty() {
@@ -397,7 +576,7 @@ mod uia {
         }
         // 最小化的 Chromium 窗口会把无障碍树收成 9 个壳节点；
         // 读会话/打开会话前先“不激活地恢复”，否则会误读成空列表。
-        if matches!(action, Action::Sessions | Action::OpenAndRead) {
+        if matches!(action, Action::Sessions | Action::OpenAndRead | Action::Send) {
             wake_minimized(pid);
         }
         let win = pick_window(pid)?;
@@ -420,6 +599,19 @@ mod uia {
                 uia.open_session(target)?;
                 let items = uia.messages(max, show_time)?;
                 Ok(IdleResult::Messages { session: target.to_string(), items, opened: true })
+            }
+            Action::Send => {
+                let target = session.trim();
+                if target.is_empty() {
+                    return Err("发送前要先在设置里填目标会话名".into());
+                }
+                if send_text.trim().is_empty() {
+                    return Err("要发送的文本为空".into());
+                }
+                if send_text.chars().count() > 1000 {
+                    return Err("一次最多发 1000 字".into());
+                }
+                uia.send_message(target, send_text.trim(), min_idle_ms)
             }
             Action::Scan => unreachable!(),
         }
@@ -528,7 +720,7 @@ mod uia {
             // 有 2~3 个 Text”的形态（qq-idle-input 的老办法），但只收左半边。
             if out.is_empty() {
                 for e in &all {
-                    if control_type(e) != UIA_GroupControlTypeId {
+                    if control_type(e) != UIA_GroupControlTypeId || !self.in_left_sidebar(e) {
                         continue;
                     }
                     let texts = self.text_children(e)?;
@@ -549,6 +741,18 @@ mod uia {
                 }
             }
             Ok(out)
+        }
+
+        /// 会话列表在左侧栏；消息气泡也是 Group，不能把气泡当会话行。
+        fn in_left_sidebar(&self, e: &IUIAutomationElement) -> bool {
+            let (Ok(root), Ok(r)) = (
+                unsafe { self.root.CurrentBoundingRectangle() },
+                unsafe { e.CurrentBoundingRectangle() },
+            ) else {
+                return false;
+            };
+            let width = root.right - root.left;
+            width > 0 && r.left < root.left + width * 35 / 100
         }
 
         fn text_children(&self, e: &IUIAutomationElement) -> Result<Vec<String>, String> {
@@ -579,16 +783,36 @@ mod uia {
                 return Ok(());
             }
             let all = self.descendants(&self.root)?;
-            let row = all.into_iter().find(|e| {
+            let mut row = None;
+            // 先认真实类名；没有再退回左侧栏的 Group 行，绝不能把消息气泡当会话。
+            for e in &all {
                 if !class(e).starts_with("recent-contact-item") {
-                    return false;
+                    continue;
                 }
-                self.text_children(e)
-                    .ok()
-                    .and_then(|t| t.first().cloned())
-                    .as_deref()
-                    == Some(target)
-            });
+                let Ok(texts) = self.text_children(e) else { continue };
+                if texts.len() < 2 || texts.len() > 3 {
+                    continue;
+                }
+                if texts.first().map(String::as_str) == Some(target) {
+                    row = Some(e.clone());
+                    break;
+                }
+            }
+            if row.is_none() {
+                for e in &all {
+                    if control_type(e) != UIA_GroupControlTypeId || !self.in_left_sidebar(e) {
+                        continue;
+                    }
+                    let Ok(texts) = self.text_children(e) else { continue };
+                    if texts.len() < 2 || texts.len() > 3 {
+                        continue;
+                    }
+                    if texts.first().map(String::as_str) == Some(target) {
+                        row = Some(e.clone());
+                        break;
+                    }
+                }
+            }
             let Some(row) = row else {
                 return Err(format!("会话列表里没有「{target}」（只认会话行，不认同名元素）"));
             };
@@ -676,6 +900,228 @@ mod uia {
                 out = out.split_off(out.len() - max);
             }
             Ok(out)
+        }
+
+        fn editor(&self) -> Result<IUIAutomationElement, String> {
+            let all = self.descendants(&self.root)?;
+            all.into_iter()
+                .find(|e| class(e).contains("ExEditor"))
+                .ok_or_else(|| "没找到输入框（会话可能没打开）".into())
+        }
+
+        fn editor_text(&self) -> Option<String> {
+            let ed = self.editor().ok()?;
+            let pat = unsafe {
+                ed.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+            }
+            .ok()?;
+            let range = unsafe { pat.DocumentRange() }.ok()?;
+            let text = unsafe { range.GetText(600) }.ok()?;
+            Some(text.to_string())
+        }
+
+        fn wait_editor_text(&self, needle: &str, ms: u64) -> String {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+            let mut last = String::new();
+            loop {
+                if let Some(doc) = self.editor_text() {
+                    last = doc;
+                    if last.contains(needle) {
+                        return last;
+                    }
+                }
+                if std::time::Instant::now() >= deadline {
+                    return last;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+
+        fn send_button(&self) -> Result<IUIAutomationElement, String> {
+            let all = self.descendants(&self.root)?;
+            all.into_iter()
+                .find(|e| class(e) == "send-msg")
+                .ok_or_else(|| "没找到「发送」按钮；字留在输入框里，没发".into())
+        }
+
+        fn send_message(
+            &self,
+            target: &str,
+            text: &str,
+            min_idle_ms: u32,
+        ) -> Result<IdleResult, String> {
+            let prev = unsafe { GetForegroundWindow() };
+            let result = self.send_message_inner(target, text, min_idle_ms);
+            if !prev.is_null() {
+                activate(prev as isize);
+            }
+            result
+        }
+
+        fn send_message_inner(
+            &self,
+            target: &str,
+            text: &str,
+            min_idle_ms: u32,
+        ) -> Result<IdleResult, String> {
+            // 点「确认发送」这一下本身就是键鼠输入；如果按空闲门槛硬卡，
+            // 手动按钮永远发不出去。只有从别的程序（不是 RustQQ）发起时才检查空闲。
+            let manual = foreground_pid() == std::process::id();
+            self.open_session(target)?;
+            let idle = idle_ms();
+            if min_idle_ms > 0 && !manual && idle < min_idle_ms {
+                return Err(format!(
+                    "你正在用电脑（{idle} ms 内有输入），这一条不发；等空下来再试"
+                ));
+            }
+            ensure_visible(self.hwnd)?;
+            // Windows 默认不给后台程序抢前台；先敲一下 Alt，让系统把这当成一次用户输入，
+            // 后面的 AttachThreadInput + SetForegroundWindow 才不会被拒。
+            send_vk(0x12); // VK_MENU（Alt）
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            if !activate(self.hwnd) {
+                return Err("没抢到 QQ 前台，什么都没输入（避免把字打到别的窗口）".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            if unsafe { GetForegroundWindow() } != self.hwnd as SysHwnd {
+                return Err("QQ 不是前台窗口，什么都没输入".into());
+            }
+
+            let ed = self.editor()?;
+            unsafe { ed.SetFocus() }.map_err(|e| format!("输入框拿不到焦点：{e}"))?;
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let focused = unsafe { ed.CurrentHasKeyboardFocus() }
+                .map(|b| b.as_bool())
+                .unwrap_or(false);
+            if !focused {
+                return Err("输入框没拿到键盘焦点，什么都没输入".into());
+            }
+            send_ctrl_a();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            send_vk(VK_DELETE);
+            std::thread::sleep(std::time::Duration::from_millis(80));
+
+            for ch in text.chars() {
+                send_unicode(ch);
+                std::thread::sleep(std::time::Duration::from_millis(12));
+            }
+            let head: String = text.chars().take(6).collect();
+            let doc = self.wait_editor_text(&head, 2000);
+            if !doc.contains(&head) {
+                return Err(format!(
+                    "输入框里没读到刚打进去的字，没有按发送（框里 {} 字）",
+                    doc.chars().count()
+                ));
+            }
+
+            let btn = self.send_button()?;
+            let inv = unsafe {
+                btn.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+            }
+            .map_err(|e| format!("发送按钮不支持 Invoke：{e}"))?;
+            unsafe { inv.Invoke() }.map_err(|e| format!("点发送失败：{e}"))?;
+            std::thread::sleep(std::time::Duration::from_millis(450));
+
+            let left = self.editor_text().unwrap_or_default();
+            if left.contains(&head) {
+                return Err("字还留在输入框里，这条没发出去".into());
+            }
+            let preview: String = text.chars().take(40).collect();
+            Ok(IdleResult::Sent { session: target.to_string(), preview })
+        }
+    }
+
+    fn foreground_pid() -> u32 {
+        let fg = unsafe { GetForegroundWindow() };
+        if fg.is_null() {
+            return 0;
+        }
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(fg, &mut pid) };
+        pid
+    }
+
+    fn idle_ms() -> u32 {
+        let mut li = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        if unsafe { GetLastInputInfo(&mut li) } != 0 {
+            unsafe { GetTickCount().wrapping_sub(li.dwTime) }
+        } else {
+            u32::MAX
+        }
+    }
+
+    fn activate(hwnd: isize) -> bool {
+        let target = hwnd as SysHwnd;
+        let fg = unsafe { GetForegroundWindow() };
+        if fg == target {
+            return true;
+        }
+        let mut fg_pid = 0u32;
+        let fg_thread = unsafe { GetWindowThreadProcessId(fg, &mut fg_pid) };
+        let me = unsafe { GetCurrentThreadId() };
+        let attached =
+            fg_thread != 0 && fg_thread != me && unsafe { AttachThreadInput(me, fg_thread, 1) } != 0;
+        if unsafe { IsIconic(target) } != 0 {
+            unsafe { ShowWindow(target, SW_RESTORE) };
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+        let mut ok = unsafe { SetForegroundWindow(target) } != 0;
+        if !ok {
+            unsafe { ShowWindow(target, SW_RESTORE) };
+            ok = unsafe { SetForegroundWindow(target) } != 0;
+        }
+        if attached {
+            unsafe { AttachThreadInput(me, fg_thread, 0) };
+        }
+        ok
+    }
+
+    fn key_input(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk as VIRTUAL_KEY,
+                    wScan: scan,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }
+    }
+
+    fn send_vk(vk: u16) {
+        let down = key_input(vk, 0, 0);
+        let up = key_input(vk, 0, KEYEVENTF_KEYUP);
+        unsafe {
+            SendInput(1, &down, std::mem::size_of::<INPUT>() as i32);
+            SendInput(1, &up, std::mem::size_of::<INPUT>() as i32);
+        }
+    }
+
+    fn send_ctrl_a() {
+        let ctrl = key_input(VK_CONTROL, 0, 0);
+        let a = key_input(VK_A, 0, 0);
+        let a_up = key_input(VK_A, 0, KEYEVENTF_KEYUP);
+        let ctrl_up = key_input(VK_CONTROL, 0, KEYEVENTF_KEYUP);
+        unsafe {
+            SendInput(1, &ctrl, std::mem::size_of::<INPUT>() as i32);
+            SendInput(1, &a, std::mem::size_of::<INPUT>() as i32);
+            SendInput(1, &a_up, std::mem::size_of::<INPUT>() as i32);
+            SendInput(1, &ctrl_up, std::mem::size_of::<INPUT>() as i32);
+        }
+    }
+
+    fn send_unicode(ch: char) {
+        let mut buf = [0u16; 2];
+        for unit in ch.encode_utf16(&mut buf) {
+            let down = key_input(0, *unit, KEYEVENTF_UNICODE);
+            let up = key_input(0, *unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP);
+            unsafe {
+                SendInput(1, &down, std::mem::size_of::<INPUT>() as i32);
+                SendInput(1, &up, std::mem::size_of::<INPUT>() as i32);
+            }
         }
     }
 
@@ -885,7 +1331,28 @@ mod tests {
         let p = QqIdleFallback::default();
         assert!(!p.enabled());
         assert_eq!(p.status_text(), "已停用");
-        assert_eq!(FIELDS.len(), 4);
+        assert_eq!(FIELDS.len(), 7);
+        assert!(!p.cfg.b("allow_send"));
+        assert!(p.whitelist.is_empty());
+    }
+
+    #[test]
+    fn 白名单去重并保留顺序() {
+        let mut p = QqIdleFallback::default();
+        p.set_whitelist("小林\n\n 阿杰 \n小林\n");
+        assert_eq!(p.whitelist, vec!["小林", "阿杰"]);
+        assert!(p.dirty);
+    }
+
+    #[test]
+    fn 发送前必须命中白名单() {
+        let mut p = QqIdleFallback::default();
+        p.cfg.set("allow_send", json!(true));
+        p.cfg.set("session", json!("小林"));
+        p.cfg.set("send_text", json!("在吗"));
+        assert!(p.validate_send().is_err());
+        p.set_whitelist("小林");
+        assert!(p.validate_send().is_ok());
     }
 
     #[test]
@@ -903,6 +1370,26 @@ mod tests {
         assert_eq!(line, "[18:21] 对方：在吗");
     }
 
+    /// 真机发送冒烟：需要当前桌面有 QQ，目标会话在会话列表里。
+    /// 默认不跑；用 `RUSTQQ_TEST_QQ_SESSION=我的手机 cargo test uia_send_smoke -- --ignored --nocapture` 手动验收。
+    #[test]
+    #[ignore]
+    fn uia_send_smoke() {
+        #[cfg(windows)]
+        {
+            let to = std::env::var("RUSTQQ_TEST_QQ_SESSION").unwrap_or_else(|_| "我的手机".into());
+            let text = std::env::var("RUSTQQ_TEST_QQ_TEXT")
+                .unwrap_or_else(|_| "RustQQ 0.2.8.1 应急通道发送测试".into());
+            match uia::run(Action::Send, 0, &to, 1, true, &text, 0) {
+                Ok(IdleResult::Sent { session, preview }) => {
+                    eprintln!("发送成功：{session} ← {preview}");
+                }
+                Ok(_) => panic!("send 返回类型不对"),
+                Err(e) => panic!("发送失败：{e}"),
+            }
+        }
+    }
+
     /// 真机冒烟：需要当前桌面有 QQ（最小化也可以，会自动恢复）。
     /// 默认不跑；用 `cargo test uia_smoke_real_qq -- --ignored --nocapture` 手动验收。
     #[test]
@@ -910,7 +1397,7 @@ mod tests {
     fn uia_smoke_real_qq() {
         #[cfg(windows)]
         {
-            let scan = uia::run(Action::Scan, 0, "", 1, true).expect("扫描 QQ 窗口");
+            let scan = uia::run(Action::Scan, 0, "", 1, true, "", 0).expect("扫描 QQ 窗口");
             let IdleResult::Windows(wins) = scan else { panic!("scan 返回类型不对") };
             eprintln!("QQ 窗口：{wins:#?}");
             assert!(!wins.is_empty());
@@ -921,12 +1408,12 @@ mod tests {
                     Err(e) => eprintln!("UIA 调试失败 hwnd={}：{e}", w.hwnd),
                 }
             }
-            match uia::run(Action::Sessions, pid, "", 1, true) {
+            match uia::run(Action::Sessions, pid, "", 1, true, "", 0) {
                 Ok(IdleResult::Sessions(s)) => eprintln!("会话 {} 个：{:?}", s.len(), s.iter().take(5).collect::<Vec<_>>()),
                 Ok(_) => panic!("sessions 返回类型不对"),
                 Err(e) => eprintln!("会话读取失败（可能 QQ 主窗未渲染）：{e}"),
             }
-            match uia::run(Action::CurrentMessages, pid, "", 5, true) {
+            match uia::run(Action::CurrentMessages, pid, "", 5, true, "", 0) {
                 Ok(IdleResult::Messages { session, items, .. }) => {
                     eprintln!("当前会话 {session}，{} 条：{:?}", items.len(), items);
                 }

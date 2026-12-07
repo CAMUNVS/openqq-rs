@@ -1,5 +1,24 @@
 # 更新日志
 
+## 0.2.8.1 — 2026-12-07（RustQQ）
+
+本版只做一个增量：把 `qq-idle-fallback` 从“只读”补成 **白名单内、可回才发送**，并改名为「QQ 应急通道」。面板、轮询、8765、归档不在本版。
+
+### QQ 应急通道（`qq-idle-fallback`）
+- 默认仍然只读；新增 `allow_send`、`min_idle_ms`、`send_text` 和 `whitelist` 可回白名单
+- 只有同时满足「允许发送 + 目标会话在白名单 + 文本非空且 ≤1000 字」才允许发送；其他会话继续只读
+- 设置页新增白名单多行编辑、目标「可回 / 只读」提示，以及「预演发送 → 确认发送（抢前台）」两步确认
+- 发送链路：UIA 打开会话 → 检查键鼠空闲 → 敲 Alt 解锁前台 → `AttachThreadInput + SetForegroundWindow` 抢 QQ 前台 → 输入框 `SetFocus` 并确认 `HasKeyboardFocus` → `Ctrl+A` / `Delete` → 逐字 `SendInput` Unicode → 回读输入框 → Invoke `send-msg` → 回读确认清空
+- 任何一步对不上就停手：没抢到前台不输入、输入框没读到字不点发送、发送后字还在框里报失败；结束后恢复原前台
+- 手动点「确认发送」本身算一次键鼠输入，不再被 `min_idle_ms` 卡死；只有从其他程序触发时才检查空闲
+- 会话行识别补左侧栏过滤：消息气泡也是 `Group`，不能把气泡里的同名文字当会话打开
+- 发送只支持纯文本；图片、语音、文件、表情都不支持，也不能替代 NapCat / SnowLuma
+- 真机验收：向「我的手机」发送「RustQQ 0.2.8.1 插件发送测试」成功，输入框清空，只有一条，前台恢复
+
+### 构建
+- `cargo test`：210 passed，2 ignored（`uia_smoke_real_qq` / `uia_send_smoke` 手动跑）
+- `packaging/build-release.ps1` 默认版本改为 `0.2.8.1`；`RUSTQQ_VERSION` 继续负责 exe VERSIONINFO 和安装器四段版本
+
 ## 0.2.8 — 2026-12-07（RustQQ）
 
 > 0.2.9 / 0.2.10 是内部过渡版本，已撤回；相关修复全部并入本版，不再单独发布。

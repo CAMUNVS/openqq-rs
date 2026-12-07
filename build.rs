@@ -31,6 +31,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=RUSTQQ_VERSION");
     println!("cargo:rerun-if-env-changed=OPENQQ_VERSION");
     println!("cargo:rerun-if-env-changed=LLVM_RC");
+    // 运行期也显示完整版本（Cargo.toml 只能写三段 semver）。
+    println!("cargo:rustc-env=RUSTQQ_VERSION_STR={version}");
 
     let rc_exe = find_rc();
     if rc_exe.is_none() {

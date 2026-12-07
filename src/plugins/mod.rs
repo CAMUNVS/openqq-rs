@@ -695,7 +695,7 @@ mod tests {
     fn 内置插件清单与版本同步() {
         let host = PluginHost::bare();
         let names: Vec<&str> = host.plugins.iter().map(|p| p.name()).collect();
-        assert_eq!(names, ["关键词回复", "名片点赞", "空间说说", "官方机器人告警", "QQ 应急只读通道"]);
+        assert_eq!(names, ["关键词回复", "名片点赞", "空间说说", "官方机器人告警", "QQ 应急通道"]);
     }
 
     #[test]

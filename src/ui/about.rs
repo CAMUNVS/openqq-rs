@@ -3,7 +3,7 @@ use crate::*;
 
 impl OpenQq {
     pub(crate) fn about_page(&mut self, ui: &mut Ui<'_>) {
-        let version = env!("CARGO_PKG_VERSION");
+        let version = option_env!("RUSTQQ_VERSION_STR").unwrap_or(env!("CARGO_PKG_VERSION"));
         let mode = self.svc.cfg.mode.name();
         let astrbot_url = if self.svc.cfg.astrbot_url.trim().is_empty() {
             "ws://127.0.0.1:6199/ws".to_string()
@@ -187,6 +187,16 @@ impl OpenQq {
                 ui.text("• “发送测试”在被动窗口内也会走被动；想验证主动通道，先重启清空被动窗口，再触发告警。")
                     .text_sm();
                 ui.text("• 官方 FAQ：https://bot.qq.com/wiki/bot_FAQ/")
+                    .text_sm();
+                ui.separator();
+                ui.text("QQ 应急通道").font_bold();
+                ui.text("• 默认只读；先在插件设置里打开「允许向可回白名单发送」，并把目标会话名写进「可回白名单」，才会发纯文本。")
+                    .text_sm();
+                ui.text("• 发送会抢前台约 2 秒；先点「预演发送」，再点「确认发送（抢前台）」。全屏程序可能还原不回来。")
+                    .text_sm();
+                ui.text("• 手动点确认本身算键鼠输入，不再被空闲门槛卡死；从其他程序触发时才检查空闲。")
+                    .text_sm();
+                ui.text("• 会话不存在、标题不对、输入框没读到字、发送后字还在框里，都会停手，不会盲发。")
                     .text_sm();
                 ui.separator();
                 ui.text("其他").font_bold();
