@@ -159,6 +159,18 @@ impl Shared {
             .unwrap_or_default()
     }
 
+    /// 从插件 JSON 恢复最近群。旧版本没有这个字段，空列表也能正常工作。
+    pub fn restore_groups(&self, groups: &[String]) {
+        if let Ok(mut g) = self.recent_groups.lock() {
+            g.clear();
+            for s in groups.iter().filter(|s| !s.trim().is_empty()).take(8) {
+                if !g.iter().any(|(x, _)| x == s) {
+                    g.push_back((s.clone(), Instant::now()));
+                }
+            }
+        }
+    }
+
     pub fn clear_passive(&self) {
         if let Ok(mut m) = self.passive.lock() {
             m.clear();

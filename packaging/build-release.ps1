@@ -4,7 +4,7 @@
   用法：powershell -File packaging\build-release.ps1 [-Version 0.2.0] [-SkipBuild]
 #>
 param(
-    [string]$Version = "0.2.8",
+    [string]$Version = "0.2.9",
     [switch]$SkipBuild
 )
 

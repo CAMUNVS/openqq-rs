@@ -101,6 +101,7 @@ pub struct OfficialAlert {
     note: String,
     dirty: bool,
     saved_quota: Mutex<(String, u32)>,
+    saved_groups: Mutex<Vec<String>>,
 }
 
 impl Default for OfficialAlert {
@@ -113,6 +114,7 @@ impl Default for OfficialAlert {
             note: String::new(),
             dirty: false,
             saved_quota: Mutex::new((official_bot::china_month(), 0)),
+            saved_groups: Mutex::new(Vec::new()),
         }
     }
 }
@@ -180,7 +182,7 @@ impl Plugin for OfficialAlert {
     }
 
     fn version(&self) -> &'static str {
-        "0.2.8"
+        "0.2.9"
     }
 
     fn desc(&self) -> &'static str {
@@ -272,18 +274,34 @@ impl Plugin for OfficialAlert {
                 self.shared.clear_passive();
                 self.note = "已清空被动回复上下文".into();
             }
-            if let Some(g) = groups.first() {
-                if ui.button("填入最近群").ghost().clicked() {
+            if ui.button("填入最近群").ghost().clicked() {
+                if let Some(g) = groups.first() {
                     self.cfg.set("group_openid", json!(g));
                     self.dirty = true;
                     self.sync();
                     self.note = format!("已填入群 openid：{g}");
+                } else {
+                    self.note =
+                        "还没收到群事件：先把机器人拉进群，在群里 @它 发一句话，再回来点这里".into();
                 }
             }
         });
 
-        if !groups.is_empty() {
-            ui.text(format!("最近从 Gateway 看到的群 openid：{}", groups.join("、")))
+        if groups.is_empty() {
+            ui.text("官方没有“列出我加入了哪些群”的接口，group_openid 只能从群事件里拿。")
+                .text_sm()
+                .muted();
+            ui.text("步骤：群主把机器人拉进群 → 在群里 @机器人 发任意一句话 → 等 1 秒再点「填入最近群」。")
+                .text_sm()
+                .muted();
+        } else {
+            let preview = groups.iter().take(4).cloned().collect::<Vec<_>>().join("、");
+            let suffix = if groups.len() > 4 {
+                format!(" …共 {} 个", groups.len())
+            } else {
+                String::new()
+            };
+            ui.text(format!("最近从 Gateway 看到的群 openid（最后 @ 的排最前）：{preview}{suffix}"))
                 .text_sm()
                 .muted();
         }
@@ -302,17 +320,25 @@ impl Plugin for OfficialAlert {
             .lock()
             .map(|s| s.0 != month || s.1 != sent)
             .unwrap_or(false);
-        std::mem::take(&mut self.dirty) || changed
+        let groups = self.shared.recent_groups();
+        let groups_changed = self
+            .saved_groups
+            .lock()
+            .map(|s| *s != groups)
+            .unwrap_or(false);
+        std::mem::take(&mut self.dirty) || changed || groups_changed
     }
 
     fn save(&self) -> Value {
         let (month, sent) = self.shared.quota();
         let ui = self.shared.ui();
+        let groups = self.shared.recent_groups();
         let mut v = json!({
             "quota_month": month,
             "quota_active": sent,
             "last_alert": ui.last_alert,
             "last_sent": ui.last_sent,
+            "recent_groups": groups.clone(),
         });
         self.cfg.merge_into(&mut v);
         if let Some(obj) = v.as_object_mut() {
@@ -335,6 +361,9 @@ impl Plugin for OfficialAlert {
         if let Ok(mut s) = self.saved_quota.lock() {
             *s = (month, sent);
         }
+        if let Ok(mut s) = self.saved_groups.lock() {
+            s.clone_from(&groups);
+        }
         v
     }
 
@@ -350,8 +379,24 @@ impl Plugin for OfficialAlert {
             }
         }
         self.cfg.remove("client_secret_dpapi");
-        for k in ["quota_month", "quota_active", "last_alert", "last_sent"] {
+        for k in ["quota_month", "quota_active", "last_alert", "last_sent", "recent_groups"] {
             self.cfg.remove(k);
+        }
+        let recent: Vec<String> = v
+            .get("recent_groups")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.shared.restore_groups(&recent);
+        if let Ok(mut s) = self.saved_groups.lock() {
+            s.clone_from(&recent);
         }
         let month = v
             .get("quota_month")
@@ -547,6 +592,18 @@ mod tests {
         q.cfg_mut().set_group(0);
         assert_eq!(q.cfg().s("client_secret"), "very-secret-value");
         assert!(q.ready());
+    }
+
+    #[test]
+    fn 最近群能落盘并恢复() {
+        let p = OfficialAlert::default();
+        p.shared.restore_groups(&["GROUP_A".to_string(), "GROUP_B".to_string()]);
+        let v = p.save();
+        assert_eq!(v["recent_groups"], json!(["GROUP_A", "GROUP_B"]));
+
+        let mut q = OfficialAlert::default();
+        q.load(&v);
+        assert_eq!(q.shared.recent_groups(), vec!["GROUP_A", "GROUP_B"]);
     }
 }
 
