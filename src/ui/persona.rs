@@ -108,7 +108,11 @@ impl OpenQq {
             Some(info) if info.hover => {
                 let room_down = (info.max_y - info.y).max(0.0);
                 let room_up = info.y.max(0.0);
-                let consumed = if raw > 0.0 { raw.min(room_down) } else { raw.max(-room_up) };
+                let consumed = if raw > 0.0 {
+                    raw.min(room_down)
+                } else {
+                    raw.max(-room_up)
+                };
                 (consumed, raw - consumed)
             }
             _ => (raw, raw),
@@ -127,7 +131,8 @@ impl OpenQq {
         let mut open_key = false;
         let mut prompt_info_new: Option<ScrollInfo> = None;
         // 预设名列表（只克隆名字，避免每帧克隆整段提示词）
-        let preset_names: Vec<String> = self.custom_presets.iter().map(|(n, _)| n.clone()).collect();
+        let preset_names: Vec<String> =
+            self.custom_presets.iter().map(|(n, _)| n.clone()).collect();
 
         let (_r, page_info) = self.persona_scroll.show_with(
             ui,
@@ -137,6 +142,8 @@ impl OpenQq {
                 auto: false,
                 gap: 14.0,
                 pad: 16.0,
+                gutter: scroll::GUTTER,
+                bg: None,
                 align_end: false,
                 height: None,
             },
@@ -149,7 +156,9 @@ impl OpenQq {
                         ui.spacer();
                         ui.badge(format!("当前：{}", self.persona_name));
                     });
-                    ui.text("点击切换预设，切换后可在下方微调；也可以把当前提示词存为新的预设。").text_sm().muted();
+                    ui.text("点击切换预设，切换后可在下方微调；也可以把当前提示词存为新的预设。")
+                        .text_sm()
+                        .muted();
                     ui.row().w_fill().gap(8).children(|ui| {
                         let mut b = ui.button("大肥鱼");
                         if self.persona_name == "大肥鱼" {
@@ -172,13 +181,17 @@ impl OpenQq {
                         }
                     });
                     // 删除当前选中的自定义预设（内置的大肥鱼不可删）
-                    if self.custom_presets.iter().any(|(n, _)| *n == self.persona_name)
+                    if self
+                        .custom_presets
+                        .iter()
+                        .any(|(n, _)| *n == self.persona_name)
                         && ui.button("删除该预设").clicked()
                     {
                         del_clicked = true;
                     }
                     // 添加预设：展开 / 收起过渡（高度按进度卷出，内容轻微跟进）
-                    self.preset_anim.to(if self.show_add_preset { 1.0 } else { 0.0 });
+                    self.preset_anim
+                        .to(if self.show_add_preset { 1.0 } else { 0.0 });
                     let (e, more) = self.preset_anim.step();
                     if more {
                         ui.request_repaint();
@@ -195,7 +208,8 @@ impl OpenQq {
                                 .offset(0.0, -(1.0 - e) * 16.0)
                                 .children(|ui| {
                                     ui.text("名称").text_sm().muted();
-                                    ui.text_input(&mut self.new_preset_name).placeholder("预设名称");
+                                    ui.text_input(&mut self.new_preset_name)
+                                        .placeholder("预设名称");
                                     ui.text("提示词").text_sm().muted();
                                     ui.textarea(&mut self.new_preset_prompt)
                                         .multiline(6)
@@ -224,50 +238,54 @@ impl OpenQq {
                     .gap(8)
                     .offset(0.0, (1.0 - pe) * 10.0)
                     .children(|ui| {
-                    ui.row().w_fill().gap(10).children(|ui| {
-                        ui.icon(IconName::Edit);
-                        ui.text("人格提示词").font_bold();
+                        ui.row().w_fill().gap(10).children(|ui| {
+                            ui.icon(IconName::Edit);
+                            ui.text("人格提示词").font_bold();
+                        });
+                        ui.text("将作为系统提示词发送给大模型，决定 AI 的人设与说话方式。")
+                            .text_sm()
+                            .muted();
+                        // 输入框独立滚动区：行数按视口宽度折算换行行数，
+                        // 贴近实际内容高度，滚到底就是文本末尾，随后衔接整页滚动
+                        let units_per_line = self
+                            .prompt_info
+                            .as_ref()
+                            .map(|i| ((i.view.2 - 16.0) / 8.2).max(16.0))
+                            .unwrap_or(92.0);
+                        let rows = self
+                            .persona_prompt
+                            .split('\n')
+                            .map(|l| {
+                                let units: f32 = l
+                                    .chars()
+                                    .map(|c| if (c as u32) >= 0x2E80 { 2.0 } else { 1.0 })
+                                    .sum();
+                                ((units / units_per_line).ceil() as u32).max(1)
+                            })
+                            .sum::<u32>()
+                            .max(8)
+                            + 1;
+                        let (_r, info) = self.prompt_scroll.show_with(
+                            ui,
+                            ScrollOpts {
+                                wheel: Some(inner_wheel),
+                                keys: false,
+                                auto: false,
+                                gap: 0.0,
+                                pad: 0.0,
+                                gutter: scroll::GUTTER,
+                                bg: None,
+                                align_end: false,
+                                height: Some(300.0),
+                            },
+                            |ui| {
+                                ui.textarea(&mut self.persona_prompt)
+                                    .multiline(rows)
+                                    .placeholder("在这里填写人格提示词…");
+                            },
+                        );
+                        prompt_info_new = Some(info);
                     });
-                    ui.text("将作为系统提示词发送给大模型，决定 AI 的人设与说话方式。").text_sm().muted();
-                    // 输入框独立滚动区：行数按视口宽度折算换行行数，
-                    // 贴近实际内容高度，滚到底就是文本末尾，随后衔接整页滚动
-                    let units_per_line = self
-                        .prompt_info
-                        .as_ref()
-                        .map(|i| ((i.view.2 - 16.0) / 8.2).max(16.0))
-                        .unwrap_or(92.0);
-                    let rows = self
-                        .persona_prompt
-                        .split('\n')
-                        .map(|l| {
-                            let units: f32 = l
-                                .chars()
-                                .map(|c| if (c as u32) >= 0x2E80 { 2.0 } else { 1.0 })
-                                .sum();
-                            ((units / units_per_line).ceil() as u32).max(1)
-                        })
-                        .sum::<u32>()
-                        .max(8)
-                        + 1;
-                    let (_r, info) = self.prompt_scroll.show_with(
-                        ui,
-                        ScrollOpts {
-                            wheel: Some(inner_wheel),
-                            keys: false,
-                            auto: false,
-                            gap: 0.0,
-                            pad: 0.0,
-                            align_end: false,
-                            height: Some(300.0),
-                        },
-                        |ui| {
-                            ui.textarea(&mut self.persona_prompt)
-                                .multiline(rows)
-                                .placeholder("在这里填写人格提示词…");
-                        },
-                    );
-                    prompt_info_new = Some(info);
-                });
                 // 大模型 API 接入
                 ui.card().w_fill().p(14).gap(8).children(|ui| {
                     ui.row().w_fill().gap(10).children(|ui| {
@@ -275,7 +293,9 @@ impl OpenQq {
                         ui.text("大模型 API").font_bold();
                         ui.badge("接入入口");
                     });
-                    ui.text("填入 API Key 即可接入大模型，AI 回复会使用上方的人格提示词。").text_sm().muted();
+                    ui.text("填入 API Key 即可接入大模型，AI 回复会使用上方的人格提示词。")
+                        .text_sm()
+                        .muted();
                     // 服务商预设：点一下把接口地址和模型名都填好
                     ui.column().w_fill().gap(8).children(|ui| {
                         ui.text("服务商").text_sm().muted();
@@ -319,7 +339,8 @@ impl OpenQq {
                     });
                     ui.column().w_fill().gap(8).children(|ui| {
                         ui.text("接口地址").text_sm().muted();
-                        ui.text_input(&mut self.llm_base).placeholder("https://api.openai.com/v1");
+                        ui.text_input(&mut self.llm_base)
+                            .placeholder("https://api.openai.com/v1");
                         ui.text("选好服务商会自动填；也可以手填，程序自己接 /chat/completions")
                             .text_sm()
                             .muted();
@@ -327,7 +348,11 @@ impl OpenQq {
                     ui.column().w_fill().gap(8).children(|ui| {
                         ui.text("API Key").text_sm().muted();
                         if ui
-                            .button(if self.show_key { "隐藏 Key" } else { "显示 Key" })
+                            .button(if self.show_key {
+                                "隐藏 Key"
+                            } else {
+                                "显示 Key"
+                            })
                             .clicked()
                         {
                             self.show_key = !self.show_key;
@@ -340,7 +365,8 @@ impl OpenQq {
                     });
                     ui.column().w_fill().gap(8).children(|ui| {
                         ui.text("模型名").text_sm().muted();
-                        ui.text_input(&mut self.llm_model).placeholder("gpt-4o-mini");
+                        ui.text_input(&mut self.llm_model)
+                            .placeholder("gpt-4o-mini");
                     });
                     ui.column().w_fill().gap(8).children(|ui| {
                         ui.text("群聊什么时候回").text_sm().muted();
@@ -365,9 +391,9 @@ impl OpenQq {
         );
 
         // ---- 自绘滚动条指示（悬停时淡入） ----
-        self.scroll_thumb(ui, &page_info, 16.0, 0);
+        scroll_thumb(ui, &mut self.persona_scroll, &page_info, 16.0, 2, None);
         if let Some(info) = &prompt_info_new {
-            self.scroll_thumb(ui, info, 0.0, 2);
+            scroll_thumb(ui, &mut self.prompt_scroll, info, 0.0, 3, None);
         }
 
         // ---- 动作执行 ----
@@ -408,7 +434,8 @@ impl OpenQq {
                 Some(p) => {
                     self.llm_base = p.base.to_string();
                     self.llm_model = p.model.to_string();
-                    self.llm_state = format!("已填好 {}，点「去拿 Key」登录后把 Key 粘回来", p.name);
+                    self.llm_state =
+                        format!("已填好 {}，点「去拿 Key」登录后把 Key 粘回来", p.name);
                 }
                 None => {
                     // 清空才能让「自定义」稳稳定住：否则下一帧又按旧地址匹配回上家
@@ -449,5 +476,4 @@ impl OpenQq {
         }
         self.prompt_info = prompt_info_new;
     }
-
 }

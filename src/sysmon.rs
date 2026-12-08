@@ -147,7 +147,10 @@ fn sampler(snap: Arc<Mutex<Snapshot>>) {
         let cpu = sys.global_cpu_usage();
         let cores: Vec<f32> = sys.cpus().iter().map(|c| c.cpu_usage()).collect();
         if core_hist.len() != cores.len() {
-            core_hist = cores.iter().map(|_| VecDeque::with_capacity(HIST)).collect();
+            core_hist = cores
+                .iter()
+                .map(|_| VecDeque::with_capacity(HIST))
+                .collect();
         }
         if !first_sample {
             for (i, c) in cores.iter().enumerate() {
@@ -179,10 +182,7 @@ fn sampler(snap: Arc<Mutex<Snapshot>>) {
                     mem: p.memory(),
                     disk_read,
                     disk_write,
-                    exe: p
-                        .exe()
-                        .map(|e| e.display().to_string())
-                        .unwrap_or_default(),
+                    exe: p.exe().map(|e| e.display().to_string()).unwrap_or_default(),
                 }
             })
             .collect();

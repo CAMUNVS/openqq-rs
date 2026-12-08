@@ -779,6 +779,7 @@ impl Renderer {
             }
             let wall = wallpaper.map(|wallpaper| Wall {
                 px: &wallpaper.px,
+                frost: &wallpaper.frost,
                 width: wallpaper.width,
                 xmap: &wall_map.0,
                 ymap: &wall_map.1,

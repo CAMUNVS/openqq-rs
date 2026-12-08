@@ -6,8 +6,7 @@ use crate::util;
 use std::io::Read;
 
 /// 请求 UA：B 站按默认 UA 会 412，这里统一装浏览器。
-pub const UA: &str =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
 /// GET 一段字节，返回 (body, content-type)。
 pub fn get_bytes(

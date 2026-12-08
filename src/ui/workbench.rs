@@ -11,13 +11,20 @@ use cpui::{Color, Font, IconName, Key, Painter, Rect, Shortcut, Sizing, Style, T
 use crate::audio;
 use crate::launcher;
 use crate::subtitle;
-use crate::sysmon::{self, human_bytes, human_rate, Snapshot};
+use crate::sysmon::{self, Snapshot, human_bytes, human_rate};
 use crate::workbench::{PerfPane, Tab};
 use crate::*;
 
 /// 信息台各性能页的图表高度必须一致，否则 CPU/内存/磁盘/网络切换时
 /// 图表下沿、统计卡片起点会上下跳，看起来像整页错位。
 const PERF_CHART_HEIGHT: f32 = 236.0;
+
+/// 信息台五个性能页的滚动条动画槽位起点：0–8 已被消息 / 日志 / 人格等页占用，
+/// 槽位撞了会让切页时的悬停动画从别的页面继承过来。
+const INFO_THUMB_SLOT: usize = 20;
+
+/// 监控页进程列表的滚动条槽位（和 INFO_THUMB_SLOT 的 20–24 错开）。
+const PROC_THUMB_SLOT: usize = 26;
 
 /// 一条启动器结果
 enum Act {
@@ -56,23 +63,39 @@ impl OpenQq {
         if !self.wb.waker_started {
             self.wb.waker_started = true;
             let w = ui.waker();
-            std::thread::spawn(move || loop {
-                std::thread::sleep(std::time::Duration::from_secs(1));
-                w.wake();
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    w.wake();
+                }
             });
         }
         ui.text(" ").text_size(14);
         let tab_off = (1.0 - ease_out(tab_e)) * 10.0;
-        ui.column()
-            .fill()
-            .offset(0.0, tab_off)
-            .opacity(0.65 + 0.35 * ease_out(tab_e))
-            .children(|ui| match self.wb.tab {
-                Tab::Info => self.wb_info(ui),
-                Tab::Monitor => self.wb_monitor(ui),
-                Tab::Launcher => self.wb_launcher(ui),
-                Tab::Sub => self.wb_subtitle(ui),
-            });
+        // 整个工作台内容区铺一块不透明底：壁纸模式下监控表、进程名、图表刻度
+        // 直接压在壁纸的大字上，读起来是糊的。壁纸只留在标签条以上的空白和侧栏。
+        let theme_now = ui.theme();
+        ui.container(
+            Style::column()
+                .w_fill()
+                .fill()
+                .p(12)
+                .bg(look::content_surface(&theme_now))
+                .border(1, theme_now.border)
+                .rounded(theme_now.radius_lg),
+        )
+        .children(|ui| {
+            ui.column()
+                .fill()
+                .offset(0.0, tab_off)
+                .opacity(0.65 + 0.35 * ease_out(tab_e))
+                .children(|ui| match self.wb.tab {
+                    Tab::Info => self.wb_info(ui),
+                    Tab::Monitor => self.wb_monitor(ui),
+                    Tab::Launcher => self.wb_launcher(ui),
+                    Tab::Sub => self.wb_subtitle(ui),
+                });
+        });
     }
 
     fn monitor(&mut self) -> sysmon::Monitor {
@@ -103,26 +126,44 @@ impl OpenQq {
         if info_more {
             ui.request_repaint();
         }
-        // 每个性能页用独立滚动区：CPU 页比内存页多「内核」小图，如果共用滚动
-        // 偏移，切页时会把标题/卡片/图表一起带偏。也顺便让每页记住自己的位置。
-        ui.key(current as u8, |ui| {
-            ui.scroll().w_fill().h_fill().children(|ui| {
+        // 每个性能页一份独立滚动区（带可见滚动条）：CPU 页比内存页多「内核」小图，
+        // 小窗口下会超出视口；没有滚动条时底下那排会直接被切掉，还看不出还能滚。
+        let pane_i = current.idx();
+        let scroll = &mut self.wb.info_scroll[pane_i];
+        let (_, info) = scroll.show_with(
+            ui,
+            crate::scroll::ScrollOpts {
+                keys: false,
+                auto: false,
+                gap: 0.0,
+                pad: 0.0,
+                gutter: crate::scroll::GUTTER,
+                align_end: false,
+                ..crate::scroll::ScrollOpts::default()
+            },
+            |ui| {
                 // 左栏必须顶对齐：右栏 CPU 页多出「内核」小图，整列更高；
                 // 默认的垂直居中会把左侧卡片压到 CPU 页中部，切到内存页又弹回顶部。
                 // 左右都留 14px：左侧卡片不再贴主内容区的边。
-                ui.row().w_fill().gap(22).px(14).items_start().children(|ui| {
-                    info_sidebar(ui, &s, theme, current, &mut pick);
-                    let detail_off = (1.0 - ease_out(info_e)) * 8.0;
-                    ui.column()
-                        .w_fill()
-                        .offset(0.0, detail_off)
-                        .opacity(0.65 + 0.35 * ease_out(info_e))
-                        .children(|ui| {
-                            info_detail(ui, &s, theme, current);
-                        });
-                });
-            });
-        });
+                ui.row()
+                    .w_fill()
+                    .gap(22)
+                    .px(14)
+                    .items_start()
+                    .children(|ui| {
+                        info_sidebar(ui, &s, theme, current, &mut pick);
+                        let detail_off = (1.0 - ease_out(info_e)) * 8.0;
+                        ui.column()
+                            .w_fill()
+                            .offset(0.0, detail_off)
+                            .opacity(0.65 + 0.35 * ease_out(info_e))
+                            .children(|ui| {
+                                info_detail(ui, &s, theme, current);
+                            });
+                    });
+            },
+        );
+        scroll_thumb(ui, scroll, &info, 0.0, INFO_THUMB_SLOT + pane_i, None);
         if let Some(p) = pick {
             self.wb.info_pane = p;
         }
@@ -257,38 +298,51 @@ impl OpenQq {
             });
         }
 
-        ui.scroll().w_fill().h_fill().children(|ui| {
-            if !app_groups.is_empty() {
-                if proc_group_header(ui, theme, "应用", app_groups.len(), app_open) {
-                    app_open = !app_open;
-                }
-                if app_open {
-                    for &gi in &app_groups {
-                        if proc_row(ui, theme, &groups[gi], sel == Some(gi)) {
-                            sel = Some(gi);
+        let proc_scroll = &mut self.wb.proc_scroll;
+        let (_, pinfo) = proc_scroll.show_with(
+            ui,
+            crate::scroll::ScrollOpts {
+                keys: false,
+                auto: false,
+                gap: 0.0,
+                pad: 0.0,
+                gutter: crate::scroll::GUTTER,
+                align_end: false,
+                ..crate::scroll::ScrollOpts::default()
+            },
+            |ui| {
+                if !app_groups.is_empty() {
+                    if proc_group_header(ui, theme, "应用", app_groups.len(), app_open) {
+                        app_open = !app_open;
+                    }
+                    if app_open {
+                        for &gi in &app_groups {
+                            if proc_row(ui, theme, &groups[gi], sel == Some(gi)) {
+                                sel = Some(gi);
+                            }
                         }
                     }
                 }
-            }
-            if !bg_groups.is_empty() {
-                if proc_group_header(ui, theme, "后台进程", bg_groups.len(), bg_open) {
-                    bg_open = !bg_open;
-                }
-                if bg_open {
-                    for &gi in &bg_groups {
-                        if proc_row(ui, theme, &groups[gi], sel == Some(gi)) {
-                            sel = Some(gi);
+                if !bg_groups.is_empty() {
+                    if proc_group_header(ui, theme, "后台进程", bg_groups.len(), bg_open) {
+                        bg_open = !bg_open;
+                    }
+                    if bg_open {
+                        for &gi in &bg_groups {
+                            if proc_row(ui, theme, &groups[gi], sel == Some(gi)) {
+                                sel = Some(gi);
+                            }
                         }
                     }
                 }
-            }
-        });
+            },
+        );
+        scroll_thumb(ui, proc_scroll, &pinfo, 0.0, PROC_THUMB_SLOT, None);
 
         self.wb.proc_app_closed = !app_open;
         self.wb.proc_bg_closed = !bg_open;
         self.wb.proc_sel = sel;
     }
-
 
     pub(crate) fn connect_astrbot(&mut self, waker: Waker) {
         crate::astrbot::attach_transport(self.tx.clone());
@@ -327,21 +381,25 @@ impl OpenQq {
         let mut run: Option<usize> = None;
         let mut rescan = false;
         let sel = self.wb.app_sel;
-        ui.row().w_fill().children(|ui| {
-            ui.text("快捷启动").font_bold().text_size(18);
-            ui.spacer();
-            ui.text("Ctrl+K 呼出 · Ctrl+Alt+Space 全局").text_sm().muted();
-            ui.text(" ").text_size(1).w(16);
-        });
-        ui.text(format!(
-            "面板首次登录：AstrBot astrbot / {}（从 RustQQ 首次启动）· SnowLuma admin / {}",
-            crate::services::ASTRBOT_INITIAL_PASSWORD,
-            crate::runtime::SNOWLUMA_PASSWORD
-        ))
-        .text_sm()
-        .muted();
-        let mut submitted = false;
-        ui.row().w_fill().children(|ui| {
+        let theme = ui.theme();
+        // 整页收进一个 16px 内边距的列：早先标题、提示、搜索框、元信息行之间
+        // 只有默认的 ~5px，提示文字直接压在输入框上沿；列表也没有底板，像浮在页面上。
+        ui.column().w_fill().h_fill().gap(10).p(16).children(|ui| {
+            ui.row().w_fill().items_center().children(|ui| {
+                ui.text("快捷启动").font_bold().text_size(18);
+                ui.spacer();
+                ui.text("Ctrl+K 呼出 · Ctrl+Alt+Space 全局")
+                    .text_sm()
+                    .muted();
+            });
+            ui.text(format!(
+                "面板首次登录：AstrBot astrbot / {}（从 RustQQ 首次启动）· SnowLuma admin / {}",
+                crate::services::ASTRBOT_INITIAL_PASSWORD,
+                crate::runtime::SNOWLUMA_PASSWORD
+            ))
+            .text_sm()
+            .muted();
+            let mut submitted = false;
             if ui
                 .text_input(&mut self.wb.launcher_query)
                 .placeholder("搜索页面、动作、开始菜单应用…")
@@ -351,44 +409,54 @@ impl OpenQq {
             {
                 submitted = true;
             }
-            ui.text(" ").text_size(1).w(16);
-        });
-        if submitted {
-            run = Some(sel);
-        }
-        if ui.key_pressed(Key::Down) {
-            self.wb.app_sel = (self.wb.app_sel + 1).min(items.len().saturating_sub(1));
-        }
-        if ui.key_pressed(Key::Up) {
-            self.wb.app_sel = self.wb.app_sel.saturating_sub(1);
-        }
-        ui.row().w_fill().gap(8).children(|ui| {
-            ui.text(format!(
-                "上下键选择 · Enter 打开 · 已索引 {} 个应用",
-                self.wb.apps.len()
-            ))
-            .text_sm()
-            .muted();
-            if ui.button("重新扫描").small().ghost().clicked() {
-                rescan = true;
+            if submitted {
+                run = Some(sel);
             }
-            ui.text(" ").text_size(1).w(16);
-        });
-        ui.separator();
-        ui.scroll().h_fill().children(|ui| {
-            if items.is_empty() {
-                ui.text("没有匹配项").muted();
+            if ui.key_pressed(Key::Down) {
+                self.wb.app_sel = (self.wb.app_sel + 1).min(items.len().saturating_sub(1));
             }
-            for (i, it) in items.iter().enumerate() {
-                let title = if i == sel {
-                    format!("› {}", it.title)
-                } else {
-                    format!("   {}", it.title)
-                };
-                if ui.menu_item(title).clicked() {
-                    run = Some(i);
+            if ui.key_pressed(Key::Up) {
+                self.wb.app_sel = self.wb.app_sel.saturating_sub(1);
+            }
+            ui.row().w_fill().gap(8).items_center().children(|ui| {
+                ui.text(format!(
+                    "上下键选择 · Enter 打开 · 已索引 {} 个应用",
+                    self.wb.apps.len()
+                ))
+                .text_sm()
+                .muted();
+                ui.spacer();
+                if ui.button("重新扫描").small().clicked() {
+                    rescan = true;
                 }
-            }
+            });
+            // 结果列表给一块卡片底，和设置页/信息台同一套 surface + border + radius_lg。
+            ui.container(
+                Style::column()
+                    .w_fill()
+                    .h_fill()
+                    .p(6)
+                    .bg(theme.surface)
+                    .border(1, theme.border)
+                    .rounded(theme.radius_lg),
+            )
+            .children(|ui| {
+                ui.scroll().h_fill().children(|ui| {
+                    if items.is_empty() {
+                        ui.text("没有匹配项").muted();
+                    }
+                    for (i, it) in items.iter().enumerate() {
+                        let title = if i == sel {
+                            format!("› {}", it.title)
+                        } else {
+                            format!("   {}", it.title)
+                        };
+                        if ui.menu_item(title).clicked() {
+                            run = Some(i);
+                        }
+                    }
+                });
+            });
         });
         if rescan {
             self.wb.apps.clear();
@@ -624,54 +692,54 @@ impl OpenQq {
 
         // 波形 + 播放控制
         ui.row().w_fill().pl(15).children(|ui| {
-        ui.card()
-            .w(content_w - 31.0)
-            .p(12)
-            .gap(8)
-            .hover(hover)
-            .children(|ui| {
-                ui.row().w_fill().gap(8).children(|ui| {
-                    ui.text(&audio_name).font_bold();
-                    if wave_ok {
+            ui.card()
+                .w(content_w - 31.0)
+                .p(12)
+                .gap(8)
+                .hover(hover)
+                .children(|ui| {
+                    ui.row().w_fill().gap(8).children(|ui| {
+                        ui.text(&audio_name).font_bold();
+                        if wave_ok {
+                            ui.text(format!(
+                                "{} · {} Hz · {} 声道",
+                                human_secs(self.wb.sub_wave.dur),
+                                self.wb.sub_wave.sample_rate,
+                                self.wb.sub_wave.channels
+                            ))
+                            .text_sm()
+                            .muted();
+                        }
                         ui.text(format!(
-                            "{} · {} Hz · {} 声道",
-                            human_secs(self.wb.sub_wave.dur),
-                            self.wb.sub_wave.sample_rate,
-                            self.wb.sub_wave.channels
+                            "{} / {}",
+                            subtitle::fmt_time(cursor),
+                            subtitle::fmt_time(dur)
                         ))
                         .text_sm()
                         .muted();
-                    }
-                    ui.text(format!(
-                        "{} / {}",
-                        subtitle::fmt_time(cursor),
-                        subtitle::fmt_time(dur)
-                    ))
-                    .text_sm()
-                    .muted();
-                    ui.spacer();
-                    if ui
-                        .button(if playing { "暂停" } else { "播放" })
-                        .small()
-                        .primary()
-                        .disabled(!has_player)
-                        .clicked()
-                    {
-                        toggle_play = true;
-                    }
-                    if ui
-                        .button("停止")
-                        .small()
-                        .ghost()
-                        .disabled(!has_player)
-                        .clicked()
-                    {
-                        stop_play = true;
-                    }
-                    ui.text(" ").text_size(1).w(16);
+                        ui.spacer();
+                        if ui
+                            .button(if playing { "暂停" } else { "播放" })
+                            .small()
+                            .primary()
+                            .disabled(!has_player)
+                            .clicked()
+                        {
+                            toggle_play = true;
+                        }
+                        if ui
+                            .button("停止")
+                            .small()
+                            .ghost()
+                            .disabled(!has_player)
+                            .clicked()
+                        {
+                            stop_play = true;
+                        }
+                        ui.text(" ").text_size(1).w(16);
+                    });
+                    self.wave_view(ui);
                 });
-                self.wave_view(ui);
-            });
         });
         ui.text(" ").text_size(22);
 
@@ -746,14 +814,13 @@ impl OpenQq {
                         };
                         let c = &mut doc.cues[i];
                         ui.row().w_fill().children(|ui| {
-                            ui.text(format!("第 {} 条", i + 1)).font_bold().text_size(16);
+                            ui.text(format!("第 {} 条", i + 1))
+                                .font_bold()
+                                .text_size(16);
                             ui.spacer();
-                            ui.text(format!(
-                                "时长 {:.1}s",
-                                (c.end - c.start).max(0.0)
-                            ))
-                            .text_sm()
-                            .muted();
+                            ui.text(format!("时长 {:.1}s", (c.end - c.start).max(0.0)))
+                                .text_sm()
+                                .muted();
                         });
                         ui.row().w_fill().gap(6).children(|ui| {
                             ui.text("起点").text_sm().muted();
@@ -1146,8 +1213,9 @@ fn info_sidebar(
             "CPU",
             &cpu_value,
             &short_cpu(&s.cpu_brand),
-            &[(&cpu_hist, theme.accent)],
+            &[(&cpu_hist, look::data_accent(&theme))],
             IconName::Cpu,
+            &s.cpu_brand,
         );
         info_card(
             ui,
@@ -1158,8 +1226,9 @@ fn info_sidebar(
             "内存",
             &format!("{mem_pct:.0}%"),
             &format!("{} / {}", human_bytes(s.mem_used), human_bytes(s.mem_total)),
-            &[(&mem_hist, theme.accent)],
+            &[(&mem_hist, look::data_accent(&theme))],
             IconName::Database,
+            "",
         );
         let (disk_title, disk_sub) = match disk {
             Some(d) => (format!("磁盘 {}", d.mount), d.name.clone()),
@@ -1174,8 +1243,9 @@ fn info_sidebar(
             &disk_title,
             &format!("{disk_pct:.0}%"),
             &clip_mid(&disk_sub, 28),
-            &[(&disk_hist, theme.accent)],
+            &[(&disk_hist, look::data_accent(&theme))],
             IconName::HardDrive,
+            &disk_sub,
         );
         info_card(
             ui,
@@ -1186,8 +1256,12 @@ fn info_sidebar(
             "网络",
             &format!("↓ {}", human_rate(s.net_rx)),
             &format!("↑ {}", human_rate(s.net_tx)),
-            &[(&rx_hist, theme.accent), (&tx_hist, theme.success)],
+            &[
+                (&rx_hist, look::data_accent(&theme)),
+                (&tx_hist, theme.success),
+            ],
             IconName::Wifi,
+            "",
         );
         info_card(
             ui,
@@ -1200,6 +1274,7 @@ fn info_sidebar(
             &format!("{} 个进程", s.proc_count),
             &[],
             IconName::Laptop,
+            &s.host,
         );
     });
 }
@@ -1216,6 +1291,7 @@ fn info_card(
     sub: &str,
     series: &[(&[f32], Color)],
     icon: IconName,
+    tip: &str,
 ) {
     let selected = pane == current;
     // 选中态用 animate 过渡，点左侧卡片时边框和底色是慢慢亮起来的，不是硬切。
@@ -1226,7 +1302,7 @@ fn info_card(
         .p(8)
         .gap(9)
         .items_center()
-        .bg(theme.surface.mix(theme.accent, 0.06 * sel_t))
+        .bg(theme.surface.mix(theme.accent, 0.10 * sel_t))
         .border(1, theme.border.mix(theme.accent.alpha(0.75), sel_t))
         .rounded(theme.radius_lg)
         .shadow(10, 1, theme.shadow);
@@ -1234,35 +1310,51 @@ fn info_card(
         .container(style)
         .hover(move |s| {
             if selected {
-                s.bg(theme.accent.alpha(0.10))
-                    .border(1, theme.accent.alpha(0.9))
+                // 选中项悬停只提亮底色：accent 边框只属于「当前选中」，
+                // 不再被悬停复制一份，两张卡同时发蓝的问题就没了。
+                s.bg(theme.surface.mix(theme.accent, 0.18))
             } else {
+                // 非选中项悬停走中性描边 + 轻微提亮，和选中态是两种反馈。
                 s.bg(theme.muted).border(1, theme.border_strong)
             }
         })
         .active(move |s| s.bg(theme.accent.alpha(0.12)))
         .children_with_response(|ui| {
+            // 左侧 accent 竖条：只跟选中态走，未选中时透明但占位，切换不跳布局。
+            ui.container(
+                Style::column()
+                    .w(3.0)
+                    .h(44.0)
+                    .rounded(1.5)
+                    .bg(theme.accent.alpha(sel_t)),
+            )
+            .children(|_| {});
             if series.is_empty() {
-                ui.icon(icon)
-                    .size(28)
-                    .text_color(if selected {
-                        theme.accent
-                    } else {
-                        theme.muted_foreground
-                    });
+                ui.icon(icon).size(28).text_color(if selected {
+                    theme.accent
+                } else {
+                    theme.muted_foreground
+                });
             } else {
-                mini_chart(ui, series, theme, 56.0, 46.0);
+                mini_chart(ui, series, theme, 56.0, 46.0, selected);
             }
             ui.column().w_fill().gap(1).children(|ui| {
                 ui.text(title).text_size(13).font_medium().truncate();
                 ui.text(value).text_size(14).font_medium().truncate();
                 if !sub.is_empty() {
-                    ui.text(sub).text_sm().muted().truncate();
+                    // 副标题不用 muted：壁纸模式下 muted 叠在透明白底上几乎读不出。
+                    ui.text(sub)
+                        .text_sm()
+                        .text_color(theme.foreground.alpha(0.68))
+                        .truncate();
                 }
             });
         });
     if resp.hovered() {
         ui.set_cursor(cpui::CursorIcon::Pointer);
+        if !tip.is_empty() {
+            ui.tooltip(&resp, tip);
+        }
     }
     if resp.clicked() {
         *pick = Some(pane);
@@ -1270,7 +1362,6 @@ fn info_card(
 }
 
 fn info_detail(ui: &mut Ui<'_>, s: &Snapshot, theme: Theme, pane: PerfPane) {
-    let mem_pct = s.mem_used as f32 / s.mem_total.max(1) as f32 * 100.0;
     ui.column().w_fill().gap(12).children(|ui| match pane {
         PerfPane::Cpu => {
             detail_head(ui, theme, "CPU", &s.cpu_brand);
@@ -1278,9 +1369,14 @@ fn info_detail(ui: &mut Ui<'_>, s: &Snapshot, theme: Theme, pane: PerfPane) {
             chart_caption(ui, "利用率", &format!("{:.0}%", s.cpu), theme);
             perf_chart(
                 ui,
-                vec![(hist, theme.accent)],
+                vec![Series {
+                    name: "利用率",
+                    data: hist,
+                    color: look::data_accent(&theme),
+                }],
                 PERF_CHART_HEIGHT,
                 100.0,
+                AxisUnit::Percent,
                 theme,
                 "正在采样…",
             );
@@ -1302,23 +1398,29 @@ fn info_detail(ui: &mut Ui<'_>, s: &Snapshot, theme: Theme, pane: PerfPane) {
             core_grid(ui, s, theme);
         }
         PerfPane::Memory => {
-            detail_head(ui, theme, "内存", &format!("{} 物理内存", human_bytes(s.mem_total)));
+            detail_head(
+                ui,
+                theme,
+                "内存",
+                &format!("{} 物理内存", human_bytes(s.mem_total)),
+            );
             let hist: Vec<f32> = s.hist.iter().map(|(_, m)| *m).collect();
             chart_caption(
                 ui,
                 "使用中",
-                &format!(
-                    "{} / {}",
-                    human_bytes(s.mem_used),
-                    human_bytes(s.mem_total)
-                ),
+                &format!("{} / {}", human_bytes(s.mem_used), human_bytes(s.mem_total)),
                 theme,
             );
             perf_chart(
                 ui,
-                vec![(hist, theme.accent)],
+                vec![Series {
+                    name: "使用中",
+                    data: hist,
+                    color: look::data_accent(&theme),
+                }],
                 PERF_CHART_HEIGHT,
                 100.0,
+                AxisUnit::Percent,
                 theme,
                 "正在采样…",
             );
@@ -1326,19 +1428,22 @@ fn info_detail(ui: &mut Ui<'_>, s: &Snapshot, theme: Theme, pane: PerfPane) {
             let (swap_value, swap_sub) = if s.swap_total > 0 {
                 (
                     human_bytes(s.swap_used),
-                    format!("共 {}", human_bytes(s.swap_total)),
+                    format!("交换区共 {}", human_bytes(s.swap_total)),
                 )
             } else {
                 ("—".to_string(), "无交换分区".to_string())
             };
+            // 四项互不重复：使用率已经在左侧卡片和图例里给过，这里不再重复 94%。
+            // 「页面文件」= Windows 的交换文件占用（swap_used/swap_total），
+            // 和任务管理器的「已提交」不是同一个口径，所以不能叫「已提交」。
             stat_grid(
                 ui,
                 theme,
                 &[
-                    ("使用中", human_bytes(s.mem_used), &format!("{mem_pct:.0}%")),
-                    ("可用", human_bytes(avail), "物理内存"),
-                    ("已提交", swap_value, &swap_sub),
-                    ("使用率", format!("{mem_pct:.0}%"), "当前"),
+                    ("使用中", human_bytes(s.mem_used), "物理内存"),
+                    ("可用", human_bytes(avail), "剩余可用"),
+                    ("页面文件", swap_value, &swap_sub),
+                    ("总量", human_bytes(s.mem_total), "物理内存容量"),
                 ],
             );
         }
@@ -1351,17 +1456,20 @@ fn info_detail(ui: &mut Ui<'_>, s: &Snapshot, theme: Theme, pane: PerfPane) {
             detail_head(ui, theme, &title, meta);
             let hist: Vec<f32> = s.disk_hist.iter().copied().collect();
             let pct = disk
-                .map(|d| {
-                    d.total.saturating_sub(d.free) as f32 / d.total.max(1) as f32 * 100.0
-                })
+                .map(|d| d.total.saturating_sub(d.free) as f32 / d.total.max(1) as f32 * 100.0)
                 .unwrap_or(0.0);
             chart_caption(ui, "磁盘活动", &human_rate(s.disk_rate), theme);
             let max = hist.iter().copied().fold(0.0, f32::max).max(1.0) * 1.15;
             perf_chart(
                 ui,
-                vec![(hist, theme.accent)],
+                vec![Series {
+                    name: "读写",
+                    data: hist,
+                    color: look::data_accent(&theme),
+                }],
                 PERF_CHART_HEIGHT,
                 max,
+                AxisUnit::Rate,
                 theme,
                 "暂无磁盘活动",
             );
@@ -1398,16 +1506,28 @@ fn info_detail(ui: &mut Ui<'_>, s: &Snapshot, theme: Theme, pane: PerfPane) {
             ui.row().w_fill().gap(16).children(|ui| {
                 ui.text(format!("● 接收 {}", human_rate(s.net_rx)))
                     .text_sm()
-                    .text_color(theme.accent);
+                    .text_color(look::data_accent(&theme));
                 ui.text(format!("● 发送 {}", human_rate(s.net_tx)))
                     .text_sm()
                     .text_color(theme.success);
             });
             perf_chart(
                 ui,
-                vec![(rx, theme.accent), (tx, theme.success)],
+                vec![
+                    Series {
+                        name: "接收",
+                        data: rx,
+                        color: look::data_accent(&theme),
+                    },
+                    Series {
+                        name: "发送",
+                        data: tx,
+                        color: theme.success,
+                    },
+                ],
                 PERF_CHART_HEIGHT,
                 max * 1.15,
+                AxisUnit::Rate,
                 theme,
                 "正在采样…",
             );
@@ -1439,7 +1559,7 @@ fn info_detail(ui: &mut Ui<'_>, s: &Snapshot, theme: Theme, pane: PerfPane) {
                     .w_fill()
                     .p(14)
                     .gap(8)
-                    .bg(theme.surface)
+                    .bg(look::content_surface(&theme))
                     .border(1, theme.border)
                     .rounded(theme.radius_sm),
             )
@@ -1452,13 +1572,14 @@ fn info_detail(ui: &mut Ui<'_>, s: &Snapshot, theme: Theme, pane: PerfPane) {
                     .w_fill()
                     .p(14)
                     .gap(6)
-                    .bg(theme.surface)
+                    .bg(look::content_surface(&theme))
                     .border(1, theme.border)
                     .rounded(theme.radius_sm),
             )
             .children(|ui| {
                 ui.text("设备").text_sm().muted();
-                ui.text(format!("处理器：{}", clip_mid(&s.cpu_brand, 58))).text_sm();
+                ui.text(format!("处理器：{}", clip_mid(&s.cpu_brand, 58)))
+                    .text_sm();
                 ui.text(format!(
                     "内存：{} / {} · 交换分区：{} / {}",
                     human_bytes(s.mem_used),
@@ -1500,14 +1621,90 @@ fn chart_caption(ui: &mut Ui<'_>, label: &str, value: &str, theme: Theme) {
     });
 }
 
+/// 卡片里只放型号（`i7-13700H` / `5800H` / `EPYC 7763`），完整品牌名进 tooltip。
+/// 232px 的卡片塞不下「13th Gen Intel Core i7-13700H」，截断成省略号等于没写。
 fn short_cpu(name: &str) -> String {
-    name.replace("(R)", "")
+    let cleaned = name
+        .replace("(R)", "")
         .replace("(TM)", "")
         .replace("(tm)", "")
-        .replace("CPU ", "")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+        .replace("CPU ", "");
+    let tokens: Vec<&str> = cleaned.split_whitespace().collect();
+    let has_digit = |t: &&str| t.chars().any(|c| c.is_ascii_digit());
+    // `16-Core` / `12-Thread` / `Processor` 是描述词，不是型号：早先会把 16-Core 当型号显示。
+    let is_desc = |t: &str| {
+        let l = t.to_ascii_lowercase();
+        l.ends_with("-core")
+            || l.ends_with("-thread")
+            || l.ends_with("-processor")
+            || l == "processor"
+            || l == "cpu"
+    };
+    // 1) 带连字符的型号：i7-13700H / i5-1240P / 9900K
+    if let Some(t) = tokens
+        .iter()
+        .rev()
+        .find(|t| has_digit(t) && t.contains('-') && !is_desc(t))
+    {
+        return (*t).to_string();
+    }
+    // 2) 字母 + 数字混合的型号：7950X / 5800H / 155H
+    if let Some(t) = tokens
+        .iter()
+        .rev()
+        .find(|t| has_digit(t) && !is_desc(t) && t.chars().any(|c| c.is_ascii_alphabetic()))
+    {
+        return (*t).to_string();
+    }
+    // 3) 纯数字型号：EPYC 7763 / Xeon Silver 4310 —— 往前最多带出品牌前缀。
+    if let Some(i) = tokens.iter().rposition(|t| has_digit(t) && !is_desc(t)) {
+        for j in (0..i).rev().take(3) {
+            let t = tokens[j];
+            if !t.chars().all(|c| c.is_ascii_alphabetic()) || is_generic_word(t) {
+                break;
+            }
+            if is_cpu_brand(t) {
+                return tokens[j..=i].join(" ");
+            }
+        }
+        return tokens[i].to_string();
+    }
+    tokens.join(" ")
+}
+
+/// 型号前面可以带出来的品牌词。
+fn is_cpu_brand(t: &str) -> bool {
+    const BRANDS: [&str; 11] = [
+        "intel",
+        "amd",
+        "epyc",
+        "xeon",
+        "ryzen",
+        "threadripper",
+        "opteron",
+        "athlon",
+        "pentium",
+        "celeron",
+        "apple",
+    ];
+    let l = t.to_ascii_lowercase();
+    BRANDS.contains(&l.as_str())
+}
+
+/// 夹在品牌和型号之间的说明词，不能带进短型号里。
+fn is_generic_word(t: &str) -> bool {
+    const WORDS: [&str; 8] = [
+        "gen",
+        "core",
+        "processor",
+        "thread",
+        "with",
+        "graphics",
+        "cpu",
+        "family",
+    ];
+    let l = t.to_ascii_lowercase();
+    WORDS.contains(&l.as_str())
 }
 
 fn short_os(os: &str) -> String {
@@ -1538,7 +1735,8 @@ fn human_uptime_short(secs: u64) -> String {
     }
 }
 
-fn stat_grid(ui: &mut Ui<'_>, _theme: Theme, cells: &[(&str, String, &str)]) {    ui.row().w_fill().gap(20).children(|ui| {
+fn stat_grid(ui: &mut Ui<'_>, _theme: Theme, cells: &[(&str, String, &str)]) {
+    ui.row().w_fill().gap(20).children(|ui| {
         for (label, value, sub) in cells {
             ui.column().w_fill().gap(2).children(|ui| {
                 ui.text(*label).text_sm().muted();
@@ -1579,7 +1777,7 @@ fn core_grid(ui: &mut Ui<'_>, s: &Snapshot, theme: Theme) {
                         ui.canvas(Sizing::FILL, 20.0).paint(move |p| {
                             let (w, h) = p.size();
                             p.line((0.0, h - 0.5), (w, h - 0.5), 1.0, theme.border.alpha(0.7));
-                            draw_series(p, &data, w, h, 100.0, theme.accent, 0.10);
+                            draw_series(p, &data, w, h, 100.0, look::data_accent(&theme), 0.12);
                         });
                     });
                 }
@@ -1595,51 +1793,213 @@ fn disk_rows(ui: &mut Ui<'_>, s: &Snapshot, theme: Theme) {
         ui.row().w_fill().gap(8).children(|ui| {
             ui.text(format!("{}  {}", d.mount, d.name)).text_sm();
             ui.spacer();
-            ui.text(format!("{} 可用 / {}", human_bytes(d.free), human_bytes(d.total)))
-                .text_sm()
-                .muted();
+            ui.text(format!(
+                "{} 可用 / {}",
+                human_bytes(d.free),
+                human_bytes(d.total)
+            ))
+            .text_sm()
+            .muted();
         });
-        bar(ui, pct, theme.accent, 5.0);
+        bar(ui, pct, look::data_accent(&theme), 6.0);
     }
+}
+
+/// 图表左侧留给 Y 轴刻度的宽度。
+const CHART_PAD_L: f32 = 46.0;
+/// 图表底部留给时间轴的高度。
+const CHART_PAD_B: f32 = 18.0;
+/// 图表顶部留给图例的高度：曲线不会贴着边框，94% 这种高位也读得出刻度。
+const CHART_PAD_T: f32 = 22.0;
+/// 图表右侧留白。
+const CHART_PAD_R: f32 = 8.0;
+
+/// 图表 Y 轴单位：决定刻度和图例里的数值怎么写。
+#[derive(Clone, Copy)]
+enum AxisUnit {
+    /// 百分比，Y 轴固定 0–100
+    Percent,
+    /// 字节/秒，Y 轴上限跟着数据走
+    Rate,
+}
+
+impl AxisUnit {
+    fn label(self, v: f32) -> String {
+        match self {
+            AxisUnit::Percent => format!("{v:.0}%"),
+            AxisUnit::Rate => human_rate(v.max(0.0) as u64),
+        }
+    }
+
+    /// 轴上三档刻度共用的量级（顶档决定），避免 0 B/s / 1.2 GB/s / 2.5 GB/s
+    /// 三个刻度三种单位，看着像三份不同的数据。
+    fn scale_of(self, max: f32) -> f32 {
+        match self {
+            AxisUnit::Percent => 1.0,
+            AxisUnit::Rate => {
+                let m = max.max(1.0);
+                if m >= 1e9 {
+                    1e9
+                } else if m >= 1e6 {
+                    1e6
+                } else if m >= 1e3 {
+                    1e3
+                } else {
+                    1.0
+                }
+            }
+        }
+    }
+
+    /// 按 `scale_of` 定下的量级写刻度：2.5 / 1.2 / 0.0 GB/s。
+    fn axis_label(self, v: f32, scale: f32) -> String {
+        match self {
+            AxisUnit::Percent => format!("{v:.0}%"),
+            AxisUnit::Rate => {
+                let x = (v.max(0.0) as f64) / (scale as f64);
+                let suffix = if scale >= 1e9 {
+                    "GB/s"
+                } else if scale >= 1e6 {
+                    "MB/s"
+                } else if scale >= 1e3 {
+                    "KB/s"
+                } else {
+                    "B/s"
+                };
+                if scale >= 1e3 {
+                    format!("{x:.1} {suffix}")
+                } else {
+                    format!("{x:.0} {suffix}")
+                }
+            }
+        }
+    }
+}
+
+/// 一条曲线：图例里显示名字和当前值，不只靠颜色区分。
+struct Series {
+    name: &'static str,
+    data: Vec<f32>,
+    color: Color,
 }
 
 fn perf_chart(
     ui: &mut Ui<'_>,
-    series: Vec<(Vec<f32>, Color)>,
+    series: Vec<Series>,
     height: f32,
     max: f32,
+    unit: AxisUnit,
     theme: Theme,
     empty: &'static str,
 ) {
+    let label_font = Font::ui(11.0);
     ui.canvas(Sizing::FILL, height).paint(move |p| {
         let (w, h) = p.size();
-        p.rect(Rect::new(0.0, 0.0, w, h), theme.surface);
+        // 圆角 + 1px 边框：和左侧信息卡是同一套卡片语言，不再是一块裸画布。
+        // 圆角跟卡片同一个令牌（radius_lg），并排时四个角能对上。
+        // 底色用不透明面：壁纸模式下背景图不能透进绘图区把网格和曲线吃掉。
+        let radius = theme.radius_lg;
+        p.rounded(Rect::new(0.0, 0.0, w, h), radius, theme.border);
+        p.rounded(
+            Rect::new(0.5, 0.5, (w - 1.0).max(0.0), (h - 1.0).max(0.0)),
+            (radius - 0.5).max(0.0),
+            look::content_surface(&theme),
+        );
+        // Y 轴刻度只有顶 / 中 / 底三档，先量出最宽的一档，左侧留白跟着走：
+        // `12.3 MB/s` / `100.0 MB/s` 这种宽标签不会被画布裁掉。
+        let scale = unit.scale_of(max);
+        let tick_labels: Vec<String> = [0.0f32, 0.5, 1.0]
+            .iter()
+            .map(|t| unit.axis_label(max * (1.0 - t), scale))
+            .collect();
+        let max_lw = tick_labels
+            .iter()
+            .map(|l| p.measure(label_font, l))
+            .fold(0.0, f32::max);
+        let pad_l = (max_lw + 10.0).max(CHART_PAD_L);
+        let plot = Rect::new(
+            pad_l,
+            CHART_PAD_T,
+            (w - pad_l - CHART_PAD_R).max(1.0),
+            (h - CHART_PAD_T - CHART_PAD_B).max(1.0),
+        );
         let grid = theme.border.alpha(0.55);
+        // 横向网格 + Y 轴刻度：只标顶 / 中 / 底三档，太多反而读不清。
         for i in 0..=4 {
-            let y = h * i as f32 / 4.0;
-            p.line((0.0, y), (w, y), 1.0, grid);
+            let t = i as f32 / 4.0;
+            let y = plot.y + plot.h * t;
+            p.line((plot.x, y), (plot.right(), y), 1.0, grid);
+            if i % 2 == 0 {
+                let label = &tick_labels[i / 2];
+                let lw = p.measure(label_font, label);
+                p.text(
+                    label_font,
+                    ((plot.x - lw - 6.0).max(0.0), (y - 6.0).max(0.0)),
+                    label,
+                    theme.muted_foreground,
+                );
+            }
         }
+        // 纵向网格 + 时间轴：采样每秒一次，一共 90 个点。
         for i in 0..=8 {
-            let x = w * i as f32 / 8.0;
-            p.line((x, 0.0), (x, h), 1.0, grid);
+            let x = plot.x + plot.w * i as f32 / 8.0;
+            p.line((x, plot.y), (x, plot.bottom()), 1.0, grid);
         }
-        p.line((0.0, 0.0), (w, 0.0), 1.0, theme.border);
-        p.line((0.0, h - 0.5), (w, h - 0.5), 1.0, theme.border);
-        p.line((0.0, 0.0), (0.0, h), 1.0, theme.border);
-        p.line((w - 0.5, 0.0), (w - 0.5, h), 1.0, theme.border);
-
-        let has_data = series.iter().any(|(d, _)| d.len() >= 2);
-        if !has_data {
+        for (frac, text) in [
+            (0.0, "-90 秒"),
+            (1.0 / 3.0, "-60 秒"),
+            (2.0 / 3.0, "-30 秒"),
+            (1.0, "现在"),
+        ] {
+            let lw = p.measure(label_font, text);
+            let x = plot.x + plot.w * frac - lw / 2.0;
             p.text(
-                Font::ui(11.0),
-                (12.0, h / 2.0 - 6.0),
+                label_font,
+                (x.clamp(0.0, (w - lw).max(0.0)), plot.bottom() + 3.0),
+                text,
+                theme.muted_foreground,
+            );
+        }
+        p.line((plot.x, plot.y), (plot.right(), plot.y), 1.0, theme.border);
+        p.line(
+            (plot.x, plot.bottom() - 0.5),
+            (plot.right(), plot.bottom() - 0.5),
+            1.0,
+            theme.border,
+        );
+        p.line((plot.x, plot.y), (plot.x, plot.bottom()), 1.0, theme.border);
+        p.line(
+            (plot.right() - 0.5, plot.y),
+            (plot.right() - 0.5, plot.bottom()),
+            1.0,
+            theme.border,
+        );
+
+        let has_data = series.iter().any(|s| s.data.len() >= 2);
+        if !has_data {
+            // 空状态写在绘图区里，别只留一张空网格让人以为坏了。
+            p.text(
+                label_font,
+                (plot.x + 12.0, plot.y + plot.h / 2.0 - 6.0),
                 empty,
                 theme.muted_foreground,
             );
             return;
         }
-        for (data, color) in &series {
-            draw_series(p, data, w, h, max, *color, 0.10);
+        for s in &series {
+            draw_series_in(p, &s.data, plot, max, s.color, 0.14, 2.0);
+        }
+        // 图例：色块 + 名字 + 当前值，右对齐排在顶部留白里。
+        let mut lx = plot.right();
+        for s in series.iter().rev() {
+            let cur = s.data.last().copied().unwrap_or(0.0);
+            let text = format!("{} {}", s.name, unit.label(cur));
+            let lw = p.measure(label_font, &text);
+            lx -= lw;
+            p.text(label_font, (lx, 4.0), &text, theme.foreground);
+            lx -= 10.0;
+            p.rect(Rect::new(lx, 8.0, 6.0, 6.0), s.color);
+            lx -= 12.0;
         }
     });
 }
@@ -1653,33 +2013,53 @@ fn draw_series(
     color: Color,
     fill_alpha: f32,
 ) {
+    draw_series_in(
+        p,
+        data,
+        Rect::new(0.0, 0.0, w, h),
+        max,
+        color,
+        fill_alpha,
+        1.5,
+    );
+}
+
+/// 在 `plot` 里画一条曲线：上方留 3px，94% 这种高位也不会贴在边框上。
+fn draw_series_in(
+    p: &mut Painter<'_>,
+    data: &[f32],
+    plot: Rect,
+    max: f32,
+    color: Color,
+    fill_alpha: f32,
+    line_w: f32,
+) {
     let n = data.len();
     if n < 2 {
         return;
     }
     let max = max.max(1.0);
-    let step = w / (n - 1) as f32;
-    let pad = 3.0_f32.min(h * 0.08);
-    let inner = (h - pad * 2.0).max(1.0);
+    let step = plot.w / (n - 1) as f32;
+    let pad = 3.0_f32.min(plot.h * 0.08);
+    let inner = (plot.h - pad * 2.0).max(1.0);
+    let y_of = |v: f32| plot.y + pad + (1.0 - (v / max).clamp(0.0, 1.0)) * inner;
     if fill_alpha > 0.0 {
         for i in 0..n - 1 {
-            let x0 = i as f32 * step;
-            let x1 = (i + 1) as f32 * step;
-            let y0 = pad + (1.0 - (data[i] / max).clamp(0.0, 1.0)) * inner;
-            let y1 = pad + (1.0 - (data[i + 1] / max).clamp(0.0, 1.0)) * inner;
-            let y = (y0 + y1) * 0.5;
+            let x0 = plot.x + i as f32 * step;
+            let x1 = plot.x + (i + 1) as f32 * step;
+            let y = (y_of(data[i]) + y_of(data[i + 1])) * 0.5;
             p.rect(
-                Rect::new(x0, y, (x1 - x0).max(1.0), (h - pad - y).max(0.0)),
+                Rect::new(x0, y, (x1 - x0).max(1.0), (plot.bottom() - y).max(0.0)),
                 color.alpha(fill_alpha),
             );
         }
     }
     let mut prev: Option<(f32, f32)> = None;
     for (i, v) in data.iter().enumerate() {
-        let x = i as f32 * step;
-        let y = pad + (1.0 - (*v / max).clamp(0.0, 1.0)) * inner;
+        let x = plot.x + i as f32 * step;
+        let y = y_of(*v);
         if let Some((px, py)) = prev {
-            p.line((px, py), (x, y), 1.5, color);
+            p.line((px, py), (x, y), line_w, color);
         }
         prev = Some((x, y));
     }
@@ -1691,11 +2071,9 @@ fn mini_chart(
     theme: Theme,
     width: f32,
     height: f32,
+    strong: bool,
 ) {
-    let data: Vec<(Vec<f32>, Color)> = series
-        .iter()
-        .map(|(d, c)| (d.to_vec(), *c))
-        .collect();
+    let data: Vec<(Vec<f32>, Color)> = series.iter().map(|(d, c)| (d.to_vec(), *c)).collect();
     let max = data
         .iter()
         .flat_map(|(d, _)| d.iter())
@@ -1703,16 +2081,13 @@ fn mini_chart(
         .fold(0.0, f32::max)
         .max(1.0)
         * 1.10;
+    // 选中的卡片把曲线画重一点：壁纸模式下 0.10 的填充几乎看不出起伏。
+    let (fill, line) = if strong { (0.22, 2.0) } else { (0.10, 1.5) };
     ui.canvas(Sizing::Fixed(width), height).paint(move |p| {
         let (w, h) = p.size();
-        p.line(
-            (0.0, h - 0.5),
-            (w, h - 0.5),
-            1.0,
-            theme.border.alpha(0.7),
-        );
+        p.line((0.0, h - 0.5), (w, h - 0.5), 1.0, theme.border.alpha(0.7));
         for (d, color) in &data {
-            draw_series(p, d, w, h, max, *color, 0.10);
+            draw_series_in(p, d, Rect::new(0.0, 0.0, w, h), max, *color, fill, line);
         }
     });
 }
@@ -1722,6 +2097,9 @@ fn mini_chart(
 fn proc_header(ui: &mut Ui<'_>, s: &Snapshot, groups: &[ProcGroup], theme: Theme) {
     let mem_pct = s.mem_used as f32 / s.mem_total.max(1) as f32 * 100.0;
     let disk_rate: u64 = groups.iter().map(|g| g.disk).sum();
+    // 四列用同一个色标：早先「状态」叠了一层 surface（几乎不透明白块），
+    // CPU / 磁盘 5%、内存 10%，四块材质各不相同，表头看着像贴了四张纸。
+    let cell_bg = proc_num_tint(&theme, 0.07, 0.03);
     ui.container(
         Style::row()
             .w_fill()
@@ -1736,6 +2114,7 @@ fn proc_header(ui: &mut Ui<'_>, s: &Snapshot, groups: &[ProcGroup], theme: Theme
                 .pl(10)
                 .items_center()
                 .gap(5)
+                .bg(cell_bg)
                 .border(1, theme.border.alpha(0.5)),
         )
         .children(|ui| {
@@ -1744,21 +2123,14 @@ fn proc_header(ui: &mut Ui<'_>, s: &Snapshot, groups: &[ProcGroup], theme: Theme
                 .size(11)
                 .text_color(theme.muted_foreground);
         });
-        proc_header_cell(
-            ui,
-            theme,
-            Sizing::Fixed(PROC_STATUS_W),
-            "",
-            "状态",
-            theme.surface,
-        );
+        proc_header_cell(ui, theme, Sizing::Fixed(PROC_STATUS_W), "", "状态", cell_bg);
         proc_header_cell(
             ui,
             theme,
             Sizing::Fixed(PROC_CPU_W),
             &format!("{:.0}%", s.cpu),
             "CPU",
-            theme.accent.alpha(0.05),
+            cell_bg,
         );
         proc_header_cell(
             ui,
@@ -1766,7 +2138,7 @@ fn proc_header(ui: &mut Ui<'_>, s: &Snapshot, groups: &[ProcGroup], theme: Theme
             Sizing::Fixed(PROC_MEM_W),
             &format!("{mem_pct:.0}%"),
             "内存",
-            theme.accent.alpha(0.10),
+            cell_bg,
         );
         proc_header_cell(
             ui,
@@ -1774,7 +2146,7 @@ fn proc_header(ui: &mut Ui<'_>, s: &Snapshot, groups: &[ProcGroup], theme: Theme
             Sizing::Fixed(PROC_DISK_W),
             &human_rate(disk_rate),
             "磁盘",
-            theme.accent.alpha(0.05),
+            cell_bg,
         );
     });
 }
@@ -1807,13 +2179,7 @@ fn proc_header_cell(
     });
 }
 
-fn proc_group_header(
-    ui: &mut Ui<'_>,
-    theme: Theme,
-    title: &str,
-    count: usize,
-    open: bool,
-) -> bool {
+fn proc_group_header(ui: &mut Ui<'_>, theme: Theme, title: &str, count: usize, open: bool) -> bool {
     let (_, resp) = ui
         .container(
             Style::row()
@@ -1846,14 +2212,9 @@ fn proc_row(ui: &mut Ui<'_>, theme: Theme, g: &ProcGroup, selected: bool) -> boo
     } else {
         theme.surface
     };
-    let num_bg = theme.accent.alpha(if selected { 0.16 } else { 0.10 });
+    let num_bg = proc_num_tint(&theme, if selected { 0.16 } else { 0.10 }, 0.045);
     let (_, resp) = ui
-        .container(
-            Style::row()
-                .w_fill()
-                .h(30)
-                .bg(row_bg),
-        )
+        .container(Style::row().w_fill().h(30).bg(row_bg))
         .hover(|st| {
             st.bg(if selected {
                 theme.accent.alpha(0.12)
@@ -1899,9 +2260,7 @@ fn proc_row(ui: &mut Ui<'_>, theme: Theme, g: &ProcGroup, selected: bool) -> boo
             )
             .children(|ui| {
                 if g.app && g.cpu < 0.5 {
-                    ui.icon(IconName::Leaf)
-                        .size(13)
-                        .text_color(theme.success);
+                    ui.icon(IconName::Leaf).size(13).text_color(theme.success);
                 } else {
                     let status = proc_status_label(&g.status);
                     if !status.is_empty() {
@@ -1918,26 +2277,24 @@ fn proc_row(ui: &mut Ui<'_>, theme: Theme, g: &ProcGroup, selected: bool) -> boo
                 true,
             );
             proc_num_cell(ui, theme, PROC_MEM_W, human_bytes(g.mem), num_bg, false);
-            proc_num_cell(
-                ui,
-                theme,
-                PROC_DISK_W,
-                human_rate(g.disk),
-                num_bg,
-                false,
-            );
+            proc_num_cell(ui, theme, PROC_DISK_W, human_rate(g.disk), num_bg, false);
         });
     resp.clicked()
 }
 
-fn proc_num_cell(
-    ui: &mut Ui<'_>,
-    theme: Theme,
-    width: f32,
-    text: String,
-    bg: Color,
-    mono: bool,
-) {
+/// 进程表数字列的底：纸面上用主题色轻染（一条蓝调竖带），毛玻璃上换成中性的压暗。
+///
+/// 玻璃的面本来就是「白 + 壁纸的色」，再叠一层蓝白，四列会显出一块比周围更白的竖块，
+/// 看着像一张贴歪的小卡片。中性那一档是往前景色压，只当分隔用。
+fn proc_num_tint(theme: &Theme, paper: f32, glass: f32) -> Color {
+    if theme.frost > 0.0 {
+        theme.foreground.alpha(glass)
+    } else {
+        theme.accent.alpha(paper)
+    }
+}
+
+fn proc_num_cell(ui: &mut Ui<'_>, theme: Theme, width: f32, text: String, bg: Color, mono: bool) {
     ui.container(
         Style::row()
             .w(Sizing::Fixed(width))
@@ -2009,10 +2366,11 @@ fn proc_is_background(p: &sysmon::ProcInfo) -> bool {
 
 fn bar(ui: &mut Ui<'_>, pct: f32, color: Color, h: f32) {
     let pct = pct.clamp(0.0, 1.0);
-    let bg = ui.theme().muted;
+    // 轨道比 muted 再深一档并带边框：81% 和 77% 两条不再都像满条。
+    let track = ui.theme().muted.mix(ui.theme().border_strong, 0.45);
     ui.canvas(Sizing::FILL, h).paint(move |p| {
         let (w, _) = p.size();
-        p.rounded(Rect::new(0.0, 0.0, w, h), h / 2.0, bg);
+        p.rounded(Rect::new(0.0, 0.0, w, h), h / 2.0, track);
         let fw = (w * pct).max(if pct > 0.0 { h } else { 0.0 });
         if fw > 0.0 {
             p.rounded(Rect::new(0.0, 0.0, fw, h), h / 2.0, color);
@@ -2059,5 +2417,54 @@ fn human_secs(t: f64) -> String {
         format!("{m}:{s:02}")
     } else {
         format!("{s} 秒")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AxisUnit, short_cpu};
+
+    #[test]
+    fn 卡片只留型号() {
+        assert_eq!(
+            short_cpu("13th Gen Intel(R) Core(TM) i7-13700H"),
+            "i7-13700H"
+        );
+        assert_eq!(short_cpu("AMD Ryzen 7 5800H with Radeon Graphics"), "5800H");
+        assert_eq!(
+            short_cpu("Intel(R) Core(TM) i5-1240P CPU @ 1.70GHz"),
+            "i5-1240P"
+        );
+    }
+
+    #[test]
+    fn 认不出型号就整串返回() {
+        assert_eq!(short_cpu("Unknown Processor"), "Unknown Processor");
+    }
+
+    #[test]
+    fn 核心数不会被当成型号() {
+        assert_eq!(
+            short_cpu("AMD Ryzen 9 7950X 16-Core Processor"),
+            "7950X",
+            "16-Core 是描述词，不是型号"
+        );
+        assert_eq!(short_cpu("AMD EPYC 7763 64-Core Processor"), "EPYC 7763");
+        assert_eq!(
+            short_cpu("Intel(R) Xeon(R) Silver 4310 12-Core Processor"),
+            "Xeon Silver 4310"
+        );
+    }
+
+    #[test]
+    fn 纯数字型号没有品牌就只给数字() {
+        assert_eq!(short_cpu("Some Vendor 1234 8-Core Processor"), "1234");
+    }
+
+    #[test]
+    fn 刻度按单位写() {
+        assert_eq!(AxisUnit::Percent.label(94.0), "94%");
+        assert_eq!(AxisUnit::Percent.label(0.0), "0%");
+        assert_eq!(AxisUnit::Rate.label(1536.0), "1.5 KB/s");
     }
 }

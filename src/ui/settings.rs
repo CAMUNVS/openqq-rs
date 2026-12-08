@@ -30,7 +30,9 @@ impl OpenQq {
         let current_endpoint = self.svc.cfg.endpoint;
         let mode_text = self.mode_line();
         let panel_url = match current_mode {
-            crate::services::Mode::External => self.svc.cfg.svc(current_endpoint.kind()).webui.clone(),
+            crate::services::Mode::External => {
+                self.svc.cfg.svc(current_endpoint.kind()).webui.clone()
+            }
             // 直连模式的 AstrBot 面板走下面的独立入口，避免两个按钮打开同一个地址。
             crate::services::Mode::Direct | crate::services::Mode::Native => String::new(),
         };
@@ -44,6 +46,20 @@ impl OpenQq {
                 crate::runtime::SNOWLUMA_PASSWORD
             )
         };
+        // 设置是高密度表单：整页先铺一块不透明底（和日志面板同一套做法），
+        // 壁纸只留在侧栏和卡片之间的缝里。底色必须由外层容器画：
+        // 只给 ScrollOpts.bg 的话滚动区仍会透出壁纸。
+        let theme_now = ui.theme();
+        ui.container(
+            Style::column()
+                .w_fill()
+                .fill()
+                .bg(look::content_surface(&theme_now))
+                .border(1, theme_now.border)
+                .rounded(theme_now.radius_lg),
+        )
+        .p(0)
+        .children(|ui| {
         // 与人格 / 外观页同一套缓动滚动
         let (_, page_info) = self.settings_scroll.show_with(
             ui,
@@ -53,8 +69,10 @@ impl OpenQq {
                 auto: false,
                 gap: 14.0,
                 pad: 16.0,
+                gutter: scroll::GUTTER,
                 align_end: false,
                 height: None,
+                ..ScrollOpts::default()
             },
             |ui| {
             ui.heading("运行模式");
@@ -318,7 +336,8 @@ impl OpenQq {
                 .muted();
             },
         );
-        self.scroll_thumb(ui, &page_info, 16.0, 4);
+        scroll_thumb(ui, &mut self.settings_scroll, &page_info, 16.0, 5, None);
+        });
         if let Some(m) = mode_choice {
             self.apply_mode(m);
         }

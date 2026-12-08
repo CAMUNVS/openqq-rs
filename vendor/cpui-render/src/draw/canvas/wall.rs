@@ -8,6 +8,8 @@ use crate::Color;
 #[derive(Clone, Copy)]
 pub(crate) struct Wall<'a> {
     pub(crate) px: &'a [u32],
+    /// `px` blurred; frosted surfaces read this instead.
+    pub(crate) frost: &'a [u32],
     pub(crate) width: usize,
     pub(crate) xmap: &'a [u32],
     pub(crate) ymap: &'a [u32],
@@ -20,9 +22,27 @@ pub(crate) struct Wall<'a> {
 impl<'a> Wall<'a> {
     /// Returns the surface of `color`, which is opaque.
     pub(crate) fn tinted(self, color: Color) -> Tinted<'a> {
-        let part = |c: f32| (c.clamp(0.0, 1.0) * self.keep * 255.0).round() as u32;
+        self.surface(color, false)
+    }
+
+    /// Returns the surface of `color` drawn as frosted glass: the image is blurred, so a card
+    /// keeps a hint of the wallpaper's colors without its detail bleeding through the text.
+    pub(crate) fn frosted(self, color: Color) -> Tinted<'a> {
+        self.surface(color, true)
+    }
+
+    fn surface(self, color: Color, frost: bool) -> Tinted<'a> {
+        // 毛玻璃读的是已经打过折的模糊图，面色那一份要按同样比例补回来，和才不会过 255。
+        let gain = if frost {
+            crate::wallpaper::FROST_GAIN
+        } else {
+            1.0
+        };
+        let keep = 1.0 - (1.0 - self.keep) * gain;
+        let part = |c: f32| (c.clamp(0.0, 1.0) * keep * 255.0).round() as u32;
         Tinted {
             wall: self,
+            frost,
             k: 0xff00_0000 | (part(color.r) << 16) | (part(color.g) << 8) | part(color.b),
             plain: color.argb() | 0xff00_0000,
         }
@@ -35,6 +55,8 @@ impl<'a> Wall<'a> {
 #[derive(Clone, Copy)]
 pub(crate) struct Tinted<'a> {
     pub(crate) wall: Wall<'a>,
+    /// Read the blurred image instead of the sharp one.
+    pub(crate) frost: bool,
     /// The surface color times one minus the image opacity, opaque.
     pub(crate) k: u32,
     /// The surface color itself, opaque, used outside the image.
@@ -42,6 +64,15 @@ pub(crate) struct Tinted<'a> {
 }
 
 impl Tinted<'_> {
+    /// The image pixels this surface reads: sharp or blurred.
+    fn source(&self) -> &[u32] {
+        if self.frost {
+            self.wall.frost
+        } else {
+            self.wall.px
+        }
+    }
+
     /// Returns the color at canvas pixel `(x, y)`.
     pub(super) fn at(&self, x: i32, y: i32) -> u32 {
         let wall = &self.wall;
@@ -50,7 +81,7 @@ impl Tinted<'_> {
             return self.plain;
         }
         let row = wall.ymap[y as usize] as usize * wall.width;
-        wall.px[row + wall.xmap[x as usize] as usize] + self.k
+        self.source()[row + wall.xmap[x as usize] as usize] + self.k
     }
 
     /// Writes the colors of canvas row `y` from column `x0` into `row`.
@@ -66,7 +97,8 @@ impl Tinted<'_> {
         let (inside, right) = rest.split_at_mut((b - a) as usize);
         left.fill(self.plain);
         right.fill(self.plain);
-        let line = &wall.px[wall.ymap[y as usize] as usize * wall.width..][..wall.width];
+        let source = self.source();
+        let line = &source[wall.ymap[y as usize] as usize * wall.width..][..wall.width];
         for (p, &x) in inside.iter_mut().zip(&wall.xmap[a as usize..]) {
             *p = line[x as usize] + self.k;
         }

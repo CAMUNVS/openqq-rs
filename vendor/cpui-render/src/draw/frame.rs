@@ -435,8 +435,43 @@ impl Frame<'_> {
         self.fill(rect, [radius; 4], color, clip, true);
     }
 
+    /// Like [`Self::surface_clipped`], but the image shows through **blurred**: frosted glass.
+    ///
+    /// The blur is baked into the image once when the wallpaper is created, so this costs no more
+    /// per frame than a plain surface. Without an image it is [`Self::rounded`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use cpui_render::{Color, Rect};
+    /// # cpui_render::doctest::frame(|frame| {
+    /// // A draggable key panel floating above the wallpaper.
+    /// frame.frosted_clipped(Rect::new(20.0, 20.0, 200.0, 120.0), 10.0, Color::hex(0xf8fafc), frame.bounds());
+    /// # });
+    /// ```
+    pub fn frosted_clipped(&mut self, rect: Rect, radius: f32, color: Color, clip: Rect) {
+        self.fill_frost(rect, [radius; 4], color, clip);
+    }
+
     /// Fills a rectangle; as a surface, with the background image showing through.
     fn fill(&mut self, rect: Rect, radii: [f32; 4], color: Color, clip: Rect, surface: bool) {
+        self.fill_inner(rect, radii, color, clip, surface, false);
+    }
+
+    /// Fills `rect` with the blurred image showing through the opaque `color`.
+    fn fill_frost(&mut self, rect: Rect, radii: [f32; 4], color: Color, clip: Rect) {
+        self.fill_inner(rect, radii, color, clip, false, true);
+    }
+
+    fn fill_inner(
+        &mut self,
+        rect: Rect,
+        radii: [f32; 4],
+        color: Color,
+        clip: Rect,
+        surface: bool,
+        frost: bool,
+    ) {
         let color = self.faded(color);
         if rect.w <= 0.0 || rect.h <= 0.0 || color.a <= 0.0 {
             return;
@@ -446,7 +481,13 @@ impl Frame<'_> {
         let clip = clip.intersect(self.limit).to_pixels_outer(self.scale);
         self.settle(area.intersect(clip));
 
-        let tint = surface.then(|| self.tinted(color)).flatten();
+        let tint = if frost {
+            self.wall.filter(|_| color.a >= 1.0).map(|w| w.frosted(color))
+        } else if surface {
+            self.tinted(color)
+        } else {
+            None
+        };
         if radii.iter().any(|&r| r > 0.0) {
             let radii = radii.map(|r| r * self.scale);
             self.canvas.rounded_rect(area, radii, color.argb(), clip, None, tint);

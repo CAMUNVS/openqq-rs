@@ -2,14 +2,15 @@
 //!
 //! 数据本身在 sysmon / logs / subtitle / launcher 里，这里只存"界面选中了什么"。
 
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Receiver;
-use std::sync::Arc;
 
+use crate::Anim;
 use crate::audio;
 use crate::launcher::AppEntry;
+use crate::scroll::ChatScroll;
 use crate::subtitle::{Doc, Wave};
-use crate::Anim;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Tab {
@@ -42,6 +43,19 @@ impl Tab {
     }
 }
 
+impl PerfPane {
+    /// 在 [`Workbench::info_scroll`] 里的下标，也给动画槽位用。
+    pub(crate) fn idx(self) -> usize {
+        match self {
+            PerfPane::Cpu => 0,
+            PerfPane::Memory => 1,
+            PerfPane::Disk => 2,
+            PerfPane::Network => 3,
+            PerfPane::Host => 4,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Workbench {
     pub tab: Tab,
@@ -58,6 +72,11 @@ pub(crate) struct Workbench {
     pub proc_sel: Option<usize>,
     /// 信息台当前选中的组件（任务管理器「性能」页的左侧列表）
     pub info_pane: PerfPane,
+    /// 信息台右侧详情的滚动位置：每个组件一份，切页不互相带偏。
+    /// CPU 页比内存页多「内核」小图，内容会超出窗口，必须有可拖的滚动条。
+    pub info_scroll: [ChatScroll; 5],
+    /// 监控页进程列表的滚动位置（带可见滚动条，否则看不到列表还有多长）。
+    pub proc_scroll: ChatScroll,
     /// 监控页分组折叠状态
     pub proc_app_closed: bool,
     pub proc_bg_closed: bool,

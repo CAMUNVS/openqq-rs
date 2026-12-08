@@ -170,7 +170,10 @@ fn data_url(path: &str) -> Option<String> {
     };
     let mut buf = Vec::new();
     img.to_rgb8()
-        .write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Jpeg)
+        .write_to(
+            &mut std::io::Cursor::new(&mut buf),
+            image::ImageFormat::Jpeg,
+        )
         .ok()?;
     Some(format!("data:image/jpeg;base64,{}", base64(&buf)))
 }
@@ -186,8 +189,16 @@ fn base64(data: &[u8]) -> String {
         let n = (b0 << 16) | (b1 << 8) | b2;
         out.push(T[(n >> 18) as usize & 63] as char);
         out.push(T[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if chunk.len() > 2 { T[n as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 1 {
+            T[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            T[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
     out
 }
@@ -278,11 +289,9 @@ mod tests {
     #[test]
     fn 图片能转成data_uri并缩放() {
         let path = std::env::temp_dir().join("rustqq_llm_vision_test.png");
-        let big = image::RgbImage::from_fn(2000, 1000, |x, y| image::Rgb([
-            (x % 256) as u8,
-            (y % 256) as u8,
-            128,
-        ]));
+        let big = image::RgbImage::from_fn(2000, 1000, |x, y| {
+            image::Rgb([(x % 256) as u8, (y % 256) as u8, 128])
+        });
         big.save(&path).unwrap();
         let url = data_url(path.to_str().unwrap()).expect("data uri");
         let b64 = url.strip_prefix("data:image/jpeg;base64,").expect("前缀");
@@ -295,7 +304,8 @@ mod tests {
 
     /// 测试里只用来校验 data URI 解回来还是张能读的图（够用即可，不做完整校验）。
     fn jpeg_bytes(b64: &str) -> Vec<u8> {
-        let table: Vec<u8> = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".to_vec();
+        let table: Vec<u8> =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".to_vec();
         let mut out = Vec::with_capacity(b64.len() / 4 * 3);
         let mut acc = 0u32;
         let mut bits = 0u32;
@@ -303,7 +313,9 @@ mod tests {
             if c == b'=' {
                 break;
             }
-            let Some(v) = table.iter().position(|t| *t == c) else { continue };
+            let Some(v) = table.iter().position(|t| *t == c) else {
+                continue;
+            };
             acc = (acc << 6) | v as u32;
             bits += 6;
             if bits >= 8 {

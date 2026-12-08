@@ -109,6 +109,11 @@ pub struct Theme {
     pub motion: f32,
     /// Disabled opacity (0–1).
     pub disabled_opacity: f32,
+    /// 卡片 / 面板的毛玻璃强度（0 = 不透明纸面，1 = 完全走模糊底）。
+    ///
+    /// 只有不透明底色（`alpha ≥ 1`）才会用到它；半透明底仍按原来的 `surface` 透出来。
+    /// 需要窗口设置了壁纸（[`Renderer::set_wallpaper`]）才有可糊的背景。
+    pub frost: f32,
 }
 
 impl Theme {
@@ -245,6 +250,7 @@ impl Theme {
             spacing: 8.0,
             motion: 0.12,
             disabled_opacity: 0.5,
+            frost: 0.0,
         }
     }
 

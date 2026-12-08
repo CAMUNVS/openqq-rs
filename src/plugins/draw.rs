@@ -55,18 +55,54 @@ pub struct AiDraw {
 
 impl Default for AiDraw {
     fn default() -> Self {
-        Self { enabled: true, cfg: Cfg::default() }
+        Self {
+            enabled: true,
+            cfg: Cfg::default(),
+        }
     }
 }
 
 static DRAW_FIELDS: &[Field] = &[
-    select("backend", "生图后端", "换后端后记得保存", "API", &["API", "ComfyUI"]),
-    url("api_base", "API 地址", "OpenAI 兼容的 /v1 地址", "https://api.siliconflow.cn/v1"),
+    select(
+        "backend",
+        "生图后端",
+        "换后端后记得保存",
+        "API",
+        &["API", "ComfyUI"],
+    ),
+    url(
+        "api_base",
+        "API 地址",
+        "OpenAI 兼容的 /v1 地址",
+        "https://api.siliconflow.cn/v1",
+    ),
     secret("api_key", "API Key", "只存在本机 data/ai-draw.json"),
-    text("api_model", "API 模型", "", "black-forest-labs/FLUX.1-schnell"),
-    select("size", "图片尺寸", "", "1024x1024", &["1024x1024", "768x1024", "1024x768", "512x512"]),
-    url("comfy_url", "ComfyUI 地址", "本机默认 8188", "http://127.0.0.1:8188"),
-    multi("workflow", "ComfyUI 工作流", "提示词位置写 %PROMPT%，尺寸 %WIDTH% / %HEIGHT%", DEFAULT_WORKFLOW, 12),
+    text(
+        "api_model",
+        "API 模型",
+        "",
+        "black-forest-labs/FLUX.1-schnell",
+    ),
+    select(
+        "size",
+        "图片尺寸",
+        "",
+        "1024x1024",
+        &["1024x1024", "768x1024", "1024x768", "512x512"],
+    ),
+    url(
+        "comfy_url",
+        "ComfyUI 地址",
+        "本机默认 8188",
+        "http://127.0.0.1:8188",
+    ),
+    multi(
+        "workflow",
+        "ComfyUI 工作流",
+        "提示词位置写 %PROMPT%，尺寸 %WIDTH% / %HEIGHT%",
+        DEFAULT_WORKFLOW,
+        12,
+    ),
 ];
 
 static DRAW_CMDS: &[Cmd] = &[Cmd {
@@ -117,7 +153,9 @@ fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
         if c == b'=' || c == b'\n' || c == b'\r' || c == b' ' {
             continue;
         }
-        let Some(v) = val(c) else { return Err(format!("图片数据里有非法字符：{}", c as char)) };
+        let Some(v) = val(c) else {
+            return Err(format!("图片数据里有非法字符：{}", c as char));
+        };
         buf = (buf << 6) | v as u32;
         bits += 6;
         if bits >= 8 {
@@ -130,7 +168,12 @@ fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
 }
 
 /// POST JSON，非 2xx 也把响应体带回来，好让用户看见错在哪。
-fn post_json(url: &str, headers: &[(&str, String)], body: &str, timeout: u64) -> Result<Value, String> {
+fn post_json(
+    url: &str,
+    headers: &[(&str, String)],
+    body: &str,
+    timeout: u64,
+) -> Result<Value, String> {
     let mut req = ureq::post(url)
         .set("User-Agent", net::UA)
         .set("Content-Type", "application/json")
@@ -142,11 +185,16 @@ fn post_json(url: &str, headers: &[(&str, String)], body: &str, timeout: u64) ->
         Ok(r) => r,
         Err(ureq::Error::Status(code, r)) => {
             let t = r.into_string().unwrap_or_default();
-            return Err(format!("HTTP {code}：{}", t.chars().take(200).collect::<String>()));
+            return Err(format!(
+                "HTTP {code}：{}",
+                t.chars().take(200).collect::<String>()
+            ));
         }
         Err(e) => return Err(format!("请求失败: {e}")),
     };
-    let t = resp.into_string().map_err(|e| format!("读取响应失败: {e}"))?;
+    let t = resp
+        .into_string()
+        .map_err(|e| format!("读取响应失败: {e}"))?;
     serde_json::from_str(&t).map_err(|e| format!("解析响应失败: {e}"))
 }
 
@@ -157,7 +205,13 @@ fn get_json(url: &str, timeout: u64) -> Result<Value, String> {
 }
 
 /// API 后端：OpenAI 兼容 images/generations。
-fn gen_by_api(base: &str, key: &str, model: &str, size: &str, prompt: &str) -> Result<String, String> {
+fn gen_by_api(
+    base: &str,
+    key: &str,
+    model: &str,
+    size: &str,
+    prompt: &str,
+) -> Result<String, String> {
     if key.trim().is_empty() {
         return Err("还没填 API Key（插件设置里填）".into());
     }
@@ -175,10 +229,17 @@ fn gen_by_api(base: &str, key: &str, model: &str, size: &str, prompt: &str) -> R
         &body,
         120,
     )?;
-    let item = v
-        .pointer("/data/0")
-        .ok_or_else(|| format!("没有拿到图片：{}", v.to_string().chars().take(200).collect::<String>()))?;
-    if let Some(url) = item.get("url").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+    let item = v.pointer("/data/0").ok_or_else(|| {
+        format!(
+            "没有拿到图片：{}",
+            v.to_string().chars().take(200).collect::<String>()
+        )
+    })?;
+    if let Some(url) = item
+        .get("url")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
         return net::download_image(url, "draw", 60);
     }
     if let Some(b64) = item.get("b64_json").and_then(Value::as_str) {
@@ -225,7 +286,12 @@ fn gen_by_comfy(base: &str, workflow: &str, size: &str, prompt: &str) -> Result<
     let pid = v
         .get("prompt_id")
         .and_then(Value::as_str)
-        .ok_or_else(|| format!("ComfyUI 没返回 prompt_id：{}", v.to_string().chars().take(200).collect::<String>()))?
+        .ok_or_else(|| {
+            format!(
+                "ComfyUI 没返回 prompt_id：{}",
+                v.to_string().chars().take(200).collect::<String>()
+            )
+        })?
         .to_string();
 
     // 轮询结果，最多等 3 分钟
@@ -235,10 +301,16 @@ fn gen_by_comfy(base: &str, workflow: &str, size: &str, prompt: &str) -> Result<
             Ok(h) => h,
             Err(_) => continue,
         };
-        let Some(entry) = hist.get(&pid) else { continue };
-        let Some(outputs) = entry.get("outputs").and_then(Value::as_object) else { continue };
+        let Some(entry) = hist.get(&pid) else {
+            continue;
+        };
+        let Some(outputs) = entry.get("outputs").and_then(Value::as_object) else {
+            continue;
+        };
         for (_, node) in outputs {
-            let Some(imgs) = node.get("images").and_then(Value::as_array) else { continue };
+            let Some(imgs) = node.get("images").and_then(Value::as_array) else {
+                continue;
+            };
             if let Some(img) = imgs.first() {
                 let filename = img.get("filename").and_then(Value::as_str).unwrap_or("");
                 let sub = img.get("subfolder").and_then(Value::as_str).unwrap_or("");
@@ -263,7 +335,9 @@ fn urlencode(s: &str) -> String {
     let mut o = String::new();
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => o.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                o.push(b as char)
+            }
             _ => o.push_str(&format!("%{b:02X}")),
         }
     }
@@ -331,7 +405,10 @@ impl Plugin for AiDraw {
         };
         vec![
             Out::text("收到，开始画…（慢的话要等半分钟）"),
-            Out::Task { label, job: Box::new(job) },
+            Out::Task {
+                label,
+                job: Box::new(job),
+            },
         ]
     }
 
@@ -342,9 +419,11 @@ impl Plugin for AiDraw {
                 .text_sm()
                 .muted();
         } else {
-            ui.text("API：任何 OpenAI 兼容的 /images/generations 都行；Key 只存在本机，不会传别处。")
-                .text_sm()
-                .muted();
+            ui.text(
+                "API：任何 OpenAI 兼容的 /images/generations 都行；Key 只存在本机，不会传别处。",
+            )
+            .text_sm()
+            .muted();
         }
         ui.text("尺寸只对 API 生效，ComfyUI 用工作流里的 %WIDTH% / %HEIGHT% 占位。")
             .text_sm()

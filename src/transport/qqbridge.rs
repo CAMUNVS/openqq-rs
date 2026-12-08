@@ -10,13 +10,13 @@ use crate::message::segment::{self, Segment};
 use crate::util::{clip, fmt_time};
 use crate::ws::UiEvent;
 use cpui::Waker;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 pub enum BridgeCmd {
     /// 一个 OneBot 风格动作，直接下发给 QQ 内脚本执行。
@@ -41,7 +41,10 @@ enum Pending {
 /// 查找 QQ 安装目录里的 QQ.exe 与 wrapper.node。
 pub fn inspect_qq(root: &str) -> Result<(String, String, String), String> {
     let root = std::fs::canonicalize(root).map_err(|e| format!("QQ 目录无效: {e}"))?;
-    let root = root.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+    let root = root
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_string();
     let exe = format!(r"{root}\QQ.exe");
     if !std::path::Path::new(&exe).is_file() {
         return Err(format!("目录里没有 QQ.exe: {exe}"));
@@ -50,7 +53,11 @@ pub fn inspect_qq(root: &str) -> Result<(String, String, String), String> {
         .map_err(|e| format!("读取 versions/config.json 失败: {e}"))?;
     let cur = serde_json::from_str::<Value>(&config)
         .ok()
-        .and_then(|v| v.get("curVersion").and_then(Value::as_str).map(str::to_string))
+        .and_then(|v| {
+            v.get("curVersion")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
         .ok_or("versions/config.json 缺少 curVersion")?;
     let wrapper = format!(r"{root}\versions\{cur}\resources\app\wrapper.node");
     if !std::path::Path::new(&wrapper).is_file() {
@@ -112,7 +119,10 @@ struct RecentKeys {
 
 impl RecentKeys {
     fn new() -> Self {
-        Self { set: HashSet::new(), order: VecDeque::new() }
+        Self {
+            set: HashSet::new(),
+            order: VecDeque::new(),
+        }
     }
 
     /// true = 这个 key 刚出现过，应当丢弃。
@@ -140,7 +150,11 @@ fn random_hex(bytes: usize) -> String {
     let mut out = String::new();
     for _ in 0..bytes / 8 {
         let mut h = RandomState::new().build_hasher();
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().subsec_nanos().hash(&mut h);
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .subsec_nanos()
+            .hash(&mut h);
         COUNTER.fetch_add(1, Ordering::Relaxed).hash(&mut h);
         out.push_str(&format!("{:016x}", h.finish()));
     }
@@ -154,7 +168,9 @@ fn loose_i64(v: Option<&Value>) -> Option<i64> {
         Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
         Value::String(s) => {
             let t = s.trim().trim_matches('"');
-            t.parse::<i64>().ok().or_else(|| t.parse::<f64>().ok().map(|f| f as i64))
+            t.parse::<i64>()
+                .ok()
+                .or_else(|| t.parse::<f64>().ok().map(|f| f as i64))
         }
         _ => None,
     }
@@ -175,7 +191,10 @@ fn elements_info(elements: &Value, self_uin: i64) -> (String, Vec<String>, Vec<i
         match kind {
             1 => {
                 let text_el = el.get("textElement");
-                let at = text_el.and_then(|v| v.get("atType")).and_then(Value::as_i64).unwrap_or(0);
+                let at = text_el
+                    .and_then(|v| v.get("atType"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
                 let content = text_el
                     .and_then(|v| v.get("content"))
                     .and_then(Value::as_str)
@@ -232,7 +251,11 @@ fn elements_info(elements: &Value, self_uin: i64) -> (String, Vec<String>, Vec<i
                         out.push_str("」");
                     }
                     if let Some(arr) = q.get("images").and_then(Value::as_array) {
-                        for p in arr.iter().filter_map(Value::as_str).filter(|s| !s.trim().is_empty()) {
+                        for p in arr
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .filter(|s| !s.trim().is_empty())
+                        {
                             images.push(p.to_string());
                         }
                     }
@@ -272,7 +295,10 @@ fn elements_to_segments(elements: &Value, self_uin: i64) -> Option<Value> {
         match kind {
             1 => {
                 let text_el = el.get("textElement");
-                let at = text_el.and_then(|v| v.get("atType")).and_then(Value::as_i64).unwrap_or(0);
+                let at = text_el
+                    .and_then(|v| v.get("atType"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
                 let content = text_el
                     .and_then(|v| v.get("content"))
                     .and_then(Value::as_str)
@@ -347,7 +373,11 @@ fn elements_to_segments(elements: &Value, self_uin: i64) -> Option<Value> {
                     .get("faceElement")
                     .and_then(|f| f.get("faceIndex"))
                     .and_then(Value::as_i64)
-                    .or_else(|| el.get("marketFaceElement").and_then(|f| f.get("emojiId")).and_then(Value::as_i64));
+                    .or_else(|| {
+                        el.get("marketFaceElement")
+                            .and_then(|f| f.get("emojiId"))
+                            .and_then(Value::as_i64)
+                    });
                 match id {
                     Some(id) => segs.push(Segment::new("face").with("id", id.to_string())),
                     None => segs.push(Segment::text("[表情]")),
@@ -372,7 +402,9 @@ fn elements_to_segments(elements: &Value, self_uin: i64) -> Option<Value> {
             }
             10 => segs.push(Segment::text("[卡片]")),
             16 => {
-                let reference = el.get("multiForwardMsgElement").and_then(|f| f.get("openqq"));
+                let reference = el
+                    .get("multiForwardMsgElement")
+                    .and_then(|f| f.get("openqq"));
                 match reference {
                     Some(r) => {
                         let id = r
@@ -394,7 +426,6 @@ fn elements_to_segments(elements: &Value, self_uin: i64) -> Option<Value> {
     }
     Some(segment::to_array(&segs))
 }
-
 
 /// 合并转发卡片：`elementType: 10` 且 app 是 `com.tencent.multimsg` 时，
 /// 原样返回 `arkElement.bytesData`。这段 JSON 就是卡片本身——标题、摘要行、
@@ -497,7 +528,11 @@ fn convert(frame: &Value) -> Option<UiEvent> {
                 .and_then(|els| elements_to_segments(els, self_id))
                 .unwrap_or(Value::Null);
             let card = msg.get("elements").map(card_of).unwrap_or_default();
-            let text = if text.is_empty() { "[无法解析的消息]".into() } else { text };
+            let text = if text.is_empty() {
+                "[无法解析的消息]".into()
+            } else {
+                text
+            };
             let time = loose_i64(msg.get("msgTime"))
                 .map(fmt_time)
                 .unwrap_or_else(|| "--:--:--".into());
@@ -511,7 +546,9 @@ fn convert(frame: &Value) -> Option<UiEvent> {
                 text,
                 mtype: if group { "group" } else { "private" }.into(),
                 id,
-                uid: loose_i64(msg.get("senderUin")).or_else(|| loose_i64(msg.get("senderUid"))).unwrap_or(0),
+                uid: loose_i64(msg.get("senderUin"))
+                    .or_else(|| loose_i64(msg.get("senderUid")))
+                    .unwrap_or(0),
                 self_id,
                 msg_id,
                 ats,
@@ -537,12 +574,25 @@ fn convert(frame: &Value) -> Option<UiEvent> {
                         obj.insert("time".into(), json!(t));
                     }
                 }
-                if let Some(key) = frame.get("key").and_then(Value::as_str).filter(|k| !k.is_empty()) {
+                if let Some(key) = frame
+                    .get("key")
+                    .and_then(Value::as_str)
+                    .filter(|k| !k.is_empty())
+                {
                     obj.insert("openqq_key".into(), json!(key));
                 }
                 obj.insert("post_type".into(), json!(kind));
                 // 原生帧里的群号 / QQ 号有时是字符串；OneBot 客户端普遍按整数解析。
-                for key in ["self_id", "time", "group_id", "user_id", "operator_id", "target_id", "message_id", "duration"] {
+                for key in [
+                    "self_id",
+                    "time",
+                    "group_id",
+                    "user_id",
+                    "operator_id",
+                    "target_id",
+                    "message_id",
+                    "duration",
+                ] {
                     if obj.get(key).and_then(Value::as_str).is_some() {
                         if let Some(n) = loose_i64(obj.get(key)) {
                             obj.insert(key.into(), json!(n));
@@ -617,7 +667,11 @@ fn publish_direct(ev: &UiEvent) {
             ..
         } => {
             let message_type = if mtype == "group" { "group" } else { "private" };
-            let sub_type = if message_type == "group" { "normal" } else { "friend" };
+            let sub_type = if message_type == "group" {
+                "normal"
+            } else {
+                "friend"
+            };
             let mid = ob.intern_msg_id(msg_id);
             if mid > 0 {
                 ob.remember_ref(mid, message_type, *id);
@@ -629,8 +683,12 @@ fn publish_direct(ev: &UiEvent) {
                     if seg.get("type").and_then(Value::as_str) != Some("forward") {
                         continue;
                     }
-                    let Some(data) = seg.get("data") else { continue };
-                    let id = data.get("id").map(|v| v.to_string().trim_matches('"').to_string());
+                    let Some(data) = seg.get("data") else {
+                        continue;
+                    };
+                    let id = data
+                        .get("id")
+                        .map(|v| v.to_string().trim_matches('"').to_string());
                     let r = data.get("openqq_ref");
                     if let (Some(id), Some(r)) = (id.filter(|s| !s.is_empty()), r) {
                         ob.remember_forward(&id, r.clone());
@@ -751,7 +809,10 @@ async fn run(
         let (log_tx, mut log_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
         std::thread::spawn(move || {
             use std::io::BufRead;
-            for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
+            for line in std::io::BufReader::new(stderr)
+                .lines()
+                .map_while(Result::ok)
+            {
                 if log_tx.send(line).is_err() {
                     break;
                 }
@@ -789,7 +850,9 @@ async fn run(
                     } else {
                         crate::bridge_record::line("in", &line);
                     }
-                    let Ok(v) = serde_json::from_str::<Value>(&line) else { continue; };
+                    let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                        continue;
+                    };
                     if v.get("type").and_then(Value::as_str) == Some("hello")
                         && v.get("token").and_then(Value::as_str) == Some(token.as_str())
                     {
@@ -1060,8 +1123,13 @@ async fn run_hot(
                 let (log_tx, lrx) = tokio::sync::mpsc::unbounded_channel::<String>();
                 std::thread::spawn(move || {
                     use std::io::BufRead;
-                    for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
-                        if log_tx.send(line).is_err() { break; }
+                    for line in std::io::BufReader::new(stderr)
+                        .lines()
+                        .map_while(Result::ok)
+                    {
+                        if log_tx.send(line).is_err() {
+                            break;
+                        }
                     }
                 });
                 *child = Some(c);
@@ -1083,7 +1151,9 @@ async fn run_hot(
     if agent_pid.is_none() {
         let _ = std::fs::remove_file(&agent_file);
         if auto_restart {
-            note.send(UiEvent::Status("热附着首次安装：正在重启 QQ 以注入常驻 hook…".into()));
+            note.send(UiEvent::Status(
+                "热附着首次安装：正在重启 QQ 以注入常驻 hook…".into(),
+            ));
             let _ = std::process::Command::new("taskkill")
                 .args(["/F", "/IM", "QQ.exe"])
                 .stdout(std::process::Stdio::null())
@@ -1091,8 +1161,12 @@ async fn run_hot(
                 .status();
             tokio::time::sleep(Duration::from_millis(1500)).await;
         }
-        note.send(UiEvent::Status(format!("QQ {version} 检查通过，正在注入常驻 hook…")));
-        if !spawn_launcher(&note, &mut child, &mut stdin, &mut log_rx) { return; }
+        note.send(UiEvent::Status(format!(
+            "QQ {version} 检查通过，正在注入常驻 hook…"
+        )));
+        if !spawn_launcher(&note, &mut child, &mut stdin, &mut log_rx) {
+            return;
+        }
         launched = true;
         if !auto_restart {
             // 运行中的 QQ 首次注入不一定能拿到 session hook；不强制杀 QQ，
@@ -1114,15 +1188,23 @@ async fn run_hot(
         // 若内核还占着名字，短暂重试，不能把整个桥接判死。
         let mut server = None;
         for _ in 0..20 {
-            match ServerOptions::new().first_pipe_instance(first_pipe).create(&pipe) {
-                Ok(s) => { server = Some(s); break; }
+            match ServerOptions::new()
+                .first_pipe_instance(first_pipe)
+                .create(&pipe)
+            {
+                Ok(s) => {
+                    server = Some(s);
+                    break;
+                }
                 Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
             }
         }
         let server = match server {
             Some(s) => s,
             None => {
-                note.send(UiEvent::Status("创建命名管道失败（可能另一个 RustQQ 实例在运行）".into()));
+                note.send(UiEvent::Status(
+                    "创建命名管道失败（可能另一个 RustQQ 实例在运行）".into(),
+                ));
                 break;
             }
         };
@@ -1192,7 +1274,9 @@ async fn run_hot(
         for _ in 0..3 {
             match tokio::time::timeout(Duration::from_secs(10), lines.next_line()).await {
                 Ok(Ok(Some(line))) => {
-                    let Ok(v) = serde_json::from_str::<Value>(&line) else { continue; };
+                    let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                        continue;
+                    };
                     if v.get("type").and_then(Value::as_str) == Some("hello")
                         && v.get("token").and_then(Value::as_str) == Some(token.as_str())
                     {
@@ -1374,7 +1458,6 @@ fn reap(mut child: std::process::Child) {
     });
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1405,7 +1488,8 @@ mod tests {
 
     #[test]
     fn elements_info_标注艾特自己() {
-        let els = json!([{"elementType":1,"textElement":{"content":"@猫猫","atType":2,"atUid":"999"}}]);
+        let els =
+            json!([{"elementType":1,"textElement":{"content":"@猫猫","atType":2,"atUid":"999"}}]);
         assert_eq!(elements_info(&els, 999).0, "[@我]");
         assert_eq!(elements_info(&els, 999).2, vec![999]);
         let els = json!([{"elementType":1,"textElement":{"content":"@全体成员","atType":1}}]);
@@ -1431,7 +1515,9 @@ mod tests {
             "chatType":"2","peerUin":"20002","senderUin":"10001","msgTime":"1700000000",
             "elements":[{"elementType":1,"textElement":{"content":"hi","atType":0}}]}});
         match convert(&frame) {
-            Some(UiEvent::Message { id, mtype, self_id, .. }) => {
+            Some(UiEvent::Message {
+                id, mtype, self_id, ..
+            }) => {
                 assert_eq!(id, 20002);
                 assert_eq!(mtype, "group");
                 assert_eq!(self_id, 999);
@@ -1446,7 +1532,9 @@ mod tests {
             "chatType":"1","senderUin":"10001","sendNickName":"小明","msgTime":"1700000000",
             "elements":[{"elementType":1,"textElement":{"content":"hi","atType":0}}]}});
         match convert(&frame) {
-            Some(UiEvent::Message { from, mtype, id, .. }) => {
+            Some(UiEvent::Message {
+                from, mtype, id, ..
+            }) => {
                 assert_eq!(from, "小明");
                 assert_eq!(mtype, "private");
                 assert_eq!(id, 10001);
@@ -1457,7 +1545,8 @@ mod tests {
 
     #[test]
     fn convert_会话就绪带账号() {
-        let frame = json!({"type":"session_ready","self_id":"123456","services":["message","send_msg"]});
+        let frame =
+            json!({"type":"session_ready","self_id":"123456","services":["message","send_msg"]});
         match convert(&frame) {
             Some(UiEvent::Account { user_id, nickname }) => {
                 assert_eq!(user_id, 123456);
@@ -1490,11 +1579,11 @@ mod tests {
     #[test]
     fn convert_消息带图片段不只占位文本() {
         let frame = json!({"type":"message","self":{"uin":"999"},"message":{
-            "chatType":"2","peerUin":"20002","senderUin":"10001","msgTime":"1700000000",
-            "elements":[
-                {"elementType":2,"picElement":{"sourcePath":"C:\\cache\\a.jpg"}},
-                {"elementType":1,"textElement":{"content":"@猫猫","atType":2,"atUid":"999"}}
-            ]}});
+        "chatType":"2","peerUin":"20002","senderUin":"10001","msgTime":"1700000000",
+        "elements":[
+            {"elementType":2,"picElement":{"sourcePath":"C:\\cache\\a.jpg"}},
+            {"elementType":1,"textElement":{"content":"@猫猫","atType":2,"atUid":"999"}}
+        ]}});
         match convert(&frame) {
             Some(UiEvent::Message { raw, .. }) => {
                 let arr = raw.as_array().unwrap();
@@ -1541,7 +1630,9 @@ mod tests {
         let frame = json!({"type":"request","self":{"uin":"999"},"time":"1796520000","key":"friend:u_x:123",
             "event":{"request_type":"friend","user_id":"30000003","comment":"hi","flag":"f:u_x:123"}});
         let ev = convert(&frame).unwrap();
-        let UiEvent::Raw(raw) = ev else { panic!("不是 Raw 事件") };
+        let UiEvent::Raw(raw) = ev else {
+            panic!("不是 Raw 事件")
+        };
         assert_eq!(raw["post_type"], "request");
         assert_eq!(raw["request_type"], "friend");
         assert_eq!(raw["user_id"], 30000003i64);
@@ -1557,7 +1648,9 @@ mod tests {
             "elements":[{"elementType":8}]
         }});
         let ev = convert(&frame).unwrap();
-        let UiEvent::Raw(raw) = ev else { panic!("不是 Raw 事件") };
+        let UiEvent::Raw(raw) = ev else {
+            panic!("不是 Raw 事件")
+        };
         assert_eq!(raw["notice_type"], "notify");
         assert_eq!(raw["sub_type"], "poke");
         assert_eq!(raw["user_id"].as_i64(), Some(30000003));
@@ -1570,7 +1663,9 @@ mod tests {
         let frame = json!({"type":"notice","self":{"uin":"999"},"time":"1796520000",
             "key":"recall:1","event":{"notice_type":"group_recall","group_id":"20000002","user_id":"10000001","operator_id":"30000003"}});
         let ev = convert(&frame).unwrap();
-        let UiEvent::Raw(raw) = ev else { panic!("不是 Raw 事件") };
+        let UiEvent::Raw(raw) = ev else {
+            panic!("不是 Raw 事件")
+        };
         assert_eq!(raw["post_type"], "notice");
         assert_eq!(raw["self_id"].as_i64(), Some(999));
         assert_eq!(raw["group_id"].as_i64(), Some(20000002));
@@ -1589,7 +1684,9 @@ mod tests {
             }}}]
         }});
         let ev = convert(&frame).unwrap();
-        let UiEvent::Message { raw, .. } = ev else { panic!("不是消息事件") };
+        let UiEvent::Message { raw, .. } = ev else {
+            panic!("不是消息事件")
+        };
         assert_eq!(raw[0]["type"], "forward");
         assert_eq!(raw[0]["data"]["id"], "666");
         assert_eq!(raw[0]["data"]["openqq_ref"]["root"], "555");

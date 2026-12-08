@@ -8,7 +8,9 @@
 use super::segment::{Segment, TEXT};
 
 pub fn escape_text(s: &str) -> String {
-    s.replace('&', "&amp;").replace('[', "&#91;").replace(']', "&#93;")
+    s.replace('&', "&amp;")
+        .replace('[', "&#91;")
+        .replace(']', "&#93;")
 }
 
 pub fn escape_param(s: &str) -> String {
@@ -101,7 +103,8 @@ fn parse_body(body: &str) -> Result<Segment, String> {
         let Some((k, v)) = kv.split_once('=') else {
             return Err(format!("CQ 参数格式不对：{kv}"));
         };
-        seg.data.insert(k.trim().to_string(), serde_json::Value::String(unescape(v)));
+        seg.data
+            .insert(k.trim().to_string(), serde_json::Value::String(unescape(v)));
     }
     Ok(seg)
 }

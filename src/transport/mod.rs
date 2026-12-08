@@ -50,7 +50,9 @@ pub struct Transport {
 
 impl std::fmt::Debug for Transport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Transport").field("chan", &self.chan()).finish()
+        f.debug_struct("Transport")
+            .field("chan", &self.chan())
+            .finish()
     }
 }
 
@@ -148,11 +150,21 @@ impl Transport {
         self.with(|i| {
             if let Some(tx) = &i.bridge {
                 return tx
-                    .send(qqbridge::BridgeCmd::Action { request, reply, data })
+                    .send(qqbridge::BridgeCmd::Action {
+                        request,
+                        reply,
+                        data,
+                    })
                     .is_ok();
             }
             if let Some(tx) = &i.ws {
-                return tx.send(WsCmd::Action { request, reply, data }).is_ok();
+                return tx
+                    .send(WsCmd::Action {
+                        request,
+                        reply,
+                        data,
+                    })
+                    .is_ok();
             }
             false
         })

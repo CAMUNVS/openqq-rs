@@ -4,9 +4,9 @@
 use crate::util::{clip, fmt_time};
 use cpui::Waker;
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Value};
-use std::sync::mpsc::{channel, Receiver, Sender};
-use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use serde_json::{Value, json};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio_tungstenite::tungstenite::Message;
 
 /// 发送 UiEvent 并唤醒 UI 重绘。
@@ -119,12 +119,7 @@ pub fn start(
     (rx, cmd_tx)
 }
 
-async fn run(
-    url: String,
-    token: String,
-    tx: Notifier,
-    mut cmd_rx: UnboundedReceiver<WsCmd>,
-) {
+async fn run(url: String, token: String, tx: Notifier, mut cmd_rx: UnboundedReceiver<WsCmd>) {
     // 断线期间缓存的待发消息：重连等待里收到的发送指令不能丢，连上后补发
     let mut queued: Vec<(&'static str, i64, String)> = Vec::new();
     'outer: loop {
@@ -164,7 +159,10 @@ async fn run(
                 // 带回执的动作：echo → 要回消息的会话。重连即失效，所以放在连接生命周期内
                 let mut pending: std::collections::HashMap<
                     String,
-                    (Option<(&'static str, i64, String)>, Option<tokio::sync::oneshot::Sender<Value>>),
+                    (
+                        Option<(&'static str, i64, String)>,
+                        Option<tokio::sync::oneshot::Sender<Value>>,
+                    ),
                 > = std::collections::HashMap::new();
                 let mut echo_seq: u64 = 0;
                 loop {
@@ -270,7 +268,10 @@ fn take_reply(
     raw: &str,
     pending: &mut std::collections::HashMap<
         String,
-        (Option<(&'static str, i64, String)>, Option<tokio::sync::oneshot::Sender<Value>>),
+        (
+            Option<(&'static str, i64, String)>,
+            Option<tokio::sync::oneshot::Sender<Value>>,
+        ),
     >,
 ) -> Option<UiEvent> {
     let v: Value = serde_json::from_str(raw).ok()?;
@@ -301,7 +302,13 @@ fn take_reply(
         .or_else(|| v.get("wording").and_then(Value::as_str))
         .unwrap_or(if ok { "" } else { "上游没有给原因" })
         .to_string();
-    Some(UiEvent::ActionReply { mtype, id, label, ok, message })
+    Some(UiEvent::ActionReply {
+        mtype,
+        id,
+        label,
+        ok,
+        message,
+    })
 }
 
 /// 解析 OneBot 事件并转发给 UI；心跳事件直接丢弃。
@@ -330,7 +337,11 @@ fn forward(tx: &Notifier, raw: &str) {
             .unwrap_or("private")
             .to_string();
         let id = v
-            .get(if mtype == "group" { "group_id" } else { "user_id" })
+            .get(if mtype == "group" {
+                "group_id"
+            } else {
+                "user_id"
+            })
             .and_then(Value::as_i64)
             .unwrap_or(0);
         let from = v
@@ -411,7 +422,10 @@ fn forward(tx: &Notifier, raw: &str) {
         // lifecycle 一类的 meta 事件带 self_id：顺手把登录账号交给宿主
         if post_type == "meta_event" {
             if let Some(sid) = v.get("self_id").and_then(Value::as_i64).filter(|s| *s > 0) {
-                tx.send(UiEvent::Account { user_id: sid, nickname: String::new() });
+                tx.send(UiEvent::Account {
+                    user_id: sid,
+                    nickname: String::new(),
+                });
             }
         }
         let kind = if post_type.is_empty() {
@@ -481,9 +495,8 @@ fn cq_extras(v: Option<&Value>) -> (Vec<i64>, Vec<String>) {
                 let body = &seg[..end];
                 let mut parts = body.split(',');
                 let kind = parts.next().unwrap_or("");
-                let params: std::collections::HashMap<&str, &str> = parts
-                    .filter_map(|p| p.split_once('='))
-                    .collect();
+                let params: std::collections::HashMap<&str, &str> =
+                    parts.filter_map(|p| p.split_once('=')).collect();
                 match kind {
                     "at" => {
                         if let Some(qq) = params.get("qq").and_then(|q| q.parse().ok()) {
@@ -559,7 +572,10 @@ mod tests {
         data: Option<tokio::sync::oneshot::Sender<Value>>,
     ) -> std::collections::HashMap<
         String,
-        (Option<(&'static str, i64, String)>, Option<tokio::sync::oneshot::Sender<Value>>),
+        (
+            Option<(&'static str, i64, String)>,
+            Option<tokio::sync::oneshot::Sender<Value>>,
+        ),
     > {
         let mut m = std::collections::HashMap::new();
         m.insert("openqq-1".to_string(), (None, data));
@@ -600,7 +616,10 @@ mod tests {
             other => panic!("notice 应当透传，得到 {other:?}"),
         }
         let req = serde_json::json!({"post_type": "request", "request_type": "friend"});
-        assert!(matches!(onebot_passthrough("request", &req), Some(UiEvent::Raw(_))));
+        assert!(matches!(
+            onebot_passthrough("request", &req),
+            Some(UiEvent::Raw(_))
+        ));
         assert!(onebot_passthrough("message", &v).is_none());
     }
 }

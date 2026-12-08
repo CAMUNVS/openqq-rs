@@ -4,8 +4,8 @@
 //! 走的是资源管理器同一套关联，不用自己解析快捷方式目标。
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone)]
 pub(crate) struct AppEntry {
@@ -91,7 +91,7 @@ fn launch_blocking(path: &Path) {
     {
         use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::System::Com::{
-            CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+            COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize,
         };
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
         use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -181,8 +181,8 @@ unsafe fn focus_own_window() {
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow, ShowWindow,
-        SW_RESTORE,
+        EnumWindows, GetWindowThreadProcessId, IsWindowVisible, SW_RESTORE, SetForegroundWindow,
+        ShowWindow,
     };
     unsafe extern "system" fn cb(hwnd: HWND, l: LPARAM) -> BOOL {
         let pid = unsafe { GetCurrentProcessId() };

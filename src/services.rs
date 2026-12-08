@@ -310,7 +310,10 @@ impl Manager {
             )
         {
             self.cfg.napcat.exe = p.display().to_string();
-            self.cfg.napcat.workdir = p.parent().map(|d| d.display().to_string()).unwrap_or_default();
+            self.cfg.napcat.workdir = p
+                .parent()
+                .map(|d| d.display().to_string())
+                .unwrap_or_default();
             out.push(format!("NapCat：{}", p.display()));
         }
 
@@ -330,7 +333,10 @@ impl Manager {
                     self.cfg.snowluma.webui = spec.webui;
                     self.cfg.snowluma.env = spec.env;
                     if changed {
-                        out.push(format!("SnowLuma：内置 {}", crate::runtime::SNOWLUMA_VERSION));
+                        out.push(format!(
+                            "SnowLuma：内置 {}",
+                            crate::runtime::SNOWLUMA_VERSION
+                        ));
                         for n in spec.notes {
                             self.note(n);
                         }
@@ -350,8 +356,10 @@ impl Manager {
             )
         {
             self.cfg.snowluma.exe = p.display().to_string();
-            self.cfg.snowluma.workdir =
-                p.parent().map(|d| d.display().to_string()).unwrap_or_default();
+            self.cfg.snowluma.workdir = p
+                .parent()
+                .map(|d| d.display().to_string())
+                .unwrap_or_default();
             out.push(format!("SnowLuma：{}", p.display()));
         }
 
@@ -731,7 +739,8 @@ fn find_astrbot() -> Option<(PathBuf, String, PathBuf)> {
     None
 }
 
-fn command_for(exe: &Path) -> Command {    let ext = exe
+fn command_for(exe: &Path) -> Command {
+    let ext = exe
         .extension()
         .and_then(|s| s.to_str())
         .map(|s| s.to_ascii_lowercase())

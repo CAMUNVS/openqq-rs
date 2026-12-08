@@ -4,8 +4,11 @@
 //! 原始 `message` 字段拿得到就用原始段（不丢 @ 和图片的位置）；
 //! 桥接通道只有渲染好的文本，退化成单个 text 段，别假装还原了原消息。
 
-use crate::message::{cq, segment::{self, Segment}};
-use serde_json::{json, Value};
+use crate::message::{
+    cq,
+    segment::{self, Segment},
+};
+use serde_json::{Value, json};
 
 pub struct Message<'a> {
     pub time: u64,

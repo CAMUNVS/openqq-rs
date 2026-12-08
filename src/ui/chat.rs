@@ -1,32 +1,186 @@
 //! 消息页：气泡列表、悬浮滚动条、回到底部 / 回到最新。
 use crate::*;
 
-impl OpenQq {
-    /// 悬浮滚动条指示 + 回到底部 / 回到最新按钮。`to_bottom` 表示最新消息在底部。
-    pub(crate) fn scroll_floats(&mut self, ui: &mut Ui<'_>, info: &ScrollInfo, to_bottom: bool) {
-        // 滚动条指示：悬停在视口上时淡入
-        let slot = if to_bottom { 0 } else { 1 };
-        self.scroll_thumb(ui, info, scroll::PAD, slot);
-        // 回到底部 / 回到最新：出现时从下方 8px 滑入
-        let need_jump = if to_bottom { !info.at_bottom } else { !info.at_top };
-        if !need_jump {
-            self.jump_since = None;
-            return;
+/// 滚动条视觉宽度（逻辑像素）。
+const THUMB_W: f32 = 4.0;
+/// 滚动条命中区宽度：比视觉条宽得多，4px 的条很难点中。
+const THUMB_HIT_W: f32 = 12.0;
+/// thumb 最短长度，内容再长也不会缩成看不见的一条线。
+const THUMB_MIN_H: f32 = 24.0;
+/// 平时（没悬停）的滚动条不透明度：0.20 在白底上只有 1.5:1，看着像分隔线。
+const THUMB_IDLE_ALPHA: f32 = 0.32;
+/// 悬停 / 拖拽时的滚动条不透明度。
+const THUMB_HOT_ALPHA: f32 = 0.62;
+/// scroll_thumb 的动画槽位（消息页）。每个页面的槽位必须唯一，
+/// 否则切页时悬停动画会从上一个页面继承过来。
+const MSG_THUMB_SLOT: usize = 0;
+
+/// 自绘滚动区的悬浮滚动条：可拖动、可点轨道翻页。
+///
+/// `pad` 与对应滚动区的内边距一致，`slot` 区分同页的多个滚动区（动画状态按槽位分开）。
+/// `avoid` 是压在轨道上的按钮矩形，那一块不参与滚动条命中，避免抢点击。
+pub(crate) fn scroll_thumb(
+    ui: &mut Ui<'_>,
+    scroll: &mut ChatScroll,
+    info: &ScrollInfo,
+    pad: f32,
+    slot: usize,
+    avoid: Option<cpui::Rect>,
+) {
+    // 内容没超出视口：没有滚动条；万一正在拖（比如内容突然变短）就收尾。
+    if info.max_y <= 0.5 {
+        scroll.end_drag();
+        return;
+    }
+    let track_top = info.view.1 + pad;
+    let track = (info.view.3 - 2.0 * pad).max(1.0);
+    let thumb_h = (track * track / info.content_h.max(1.0))
+        .max(THUMB_MIN_H)
+        .min(track);
+    let travel = (track - thumb_h).max(0.0);
+    let thumb_top = travel * (info.y / info.max_y).clamp(0.0, 1.0);
+
+    let hit_x0 = info.view.0 + info.view.2 - THUMB_HIT_W;
+    let hit_x1 = info.view.0 + info.view.2;
+    let pointer = ui.input().pointer;
+    let pressed = ui.input().pressed;
+    let down = ui.input().down;
+    // 指针出窗口时是 None：命中测试一律按"不在"处理，绝不拿占位值去算比例。
+    let py = pointer.map(|(_, y)| y);
+    let in_x = pointer.is_some_and(|(px, _)| px >= hit_x0 && px <= hit_x1);
+    let in_track = in_x && py.is_some_and(|y| y >= track_top && y <= track_top + track);
+    let in_thumb = in_track
+        && py.is_some_and(|y| y >= track_top + thumb_top && y <= track_top + thumb_top + thumb_h);
+    let blocked = avoid.is_some_and(|r| {
+        pointer.is_some_and(|(px, ppy)| {
+            px >= r.x && px <= r.right() && ppy >= r.y && ppy <= r.bottom()
+        })
+    });
+
+    if scroll.dragging() {
+        if !down {
+            // 松开（指针在不在窗口里都算松开）才结束拖拽。
+            scroll.end_drag();
+        } else {
+            // 指针离开窗口时保持最后位置，不跳顶；回来之后接着跟。
+            scroll.drag_to_opt(py, track_top, travel, info.max_y);
         }
-        let since = *self.jump_since.get_or_insert_with(std::time::Instant::now);
-        let t = appear_t(since, APPEAR_SEC);
-        if t < 1.0 {
-            ui.request_repaint();
-        }
-        let label = if to_bottom { "回到底部 ↓" } else { "回到最新 ↑" };
-        let bx = info.view.0 + info.view.2 - 150.0;
-        let by = info.view.1 + info.view.3 - 64.0 + (1.0 - ease_out(t)) * 8.0;
-        let mut clicked = false;
-        ui.overlay(Place::At(bx, by)).children(|ui| {
-            if ui.button(label).primary().clicked() {
-                clicked = true;
+        ui.request_repaint();
+    } else if pressed && !blocked {
+        if in_thumb {
+            if let Some(y) = py {
+                scroll.begin_drag(y - (track_top + thumb_top));
+                ui.request_repaint();
             }
+        } else if in_track {
+            if let Some(y) = py {
+                scroll.page_by(if y < track_top + thumb_top { -1.0 } else { 1.0 });
+                ui.request_repaint();
+            }
+        }
+    }
+
+    // 悬停 / 拖拽时加深加宽；平时留一条淡的，不看鼠标位置也知道这里能滚。
+    let hot = scroll.dragging() || (in_track && !blocked);
+    let t = ui.animate(("scroll_thumb", slot), if hot { 1.0 } else { 0.0 });
+    if hot {
+        ui.set_cursor(if scroll.dragging() {
+            cpui::CursorIcon::Grabbing
+        } else {
+            cpui::CursorIcon::Grab
         });
+    }
+    let theme = ui.theme();
+    let width = THUMB_W + 2.0 * t;
+    // 悬停时给轨道一层淡底：thumb 在哪、还有多长，一眼能看出来。
+    if t > 0.01 {
+        ui.overlay(Place::At(hit_x0, track_top))
+            .w(THUMB_HIT_W)
+            .h(track)
+            .bg(theme.foreground.alpha(0.06 * t))
+            .rounded_full()
+            .children(|_| {});
+    }
+    ui.overlay(Place::At(
+        info.view.0 + info.view.2 - 6.0 - (width - THUMB_W),
+        track_top + thumb_top,
+    ))
+    .w(width)
+    .h(thumb_h)
+    .bg(theme
+        .foreground
+        .alpha(THUMB_IDLE_ALPHA + (THUMB_HOT_ALPHA - THUMB_IDLE_ALPHA) * t))
+    .rounded_full()
+    .children(|_| {});
+}
+
+/// 悬浮「回到底部 / 回到最新」按钮：消息页和日志页共用同一套尺寸、位置和滑入动画。
+///
+/// `since` 记录出现时刻（同一个滚动区一个槽位），不需要时调用方置 `None`。
+/// 返回 `(按钮矩形, 是否点中)`：矩形给滚动条避让用，避免互相抢点击。
+pub(crate) fn float_jump_button(
+    ui: &mut Ui<'_>,
+    info: &ScrollInfo,
+    label: &str,
+    since: &mut Option<std::time::Instant>,
+) -> (Option<cpui::Rect>, bool) {
+    let t = appear_t(
+        *since.get_or_insert_with(std::time::Instant::now),
+        APPEAR_SEC,
+    );
+    if t < 1.0 {
+        ui.request_repaint();
+    }
+    let bx = info.view.0 + info.view.2 - 150.0;
+    let by = info.view.1 + info.view.3 - 64.0 + (1.0 - ease_out(t)) * 8.0;
+    let mut rect = None;
+    let mut clicked = false;
+    ui.overlay(Place::At(bx, by)).children(|ui| {
+        let resp = ui.button(label).primary().response();
+        rect = Some(resp.rect());
+        if resp.clicked() {
+            clicked = true;
+        }
+    });
+    (rect, clicked)
+}
+
+impl OpenQq {
+    /// 悬浮滚动条 + 回到底部 / 回到最新按钮。`to_bottom` 表示最新消息在底部。
+    pub(crate) fn scroll_floats(&mut self, ui: &mut Ui<'_>, info: &ScrollInfo, to_bottom: bool) {
+        // 回到底部 / 回到最新：出现时从下方 8px 滑入。先画按钮，滚动条要让开它的位置。
+        let need_jump = if to_bottom {
+            !info.at_bottom
+        } else {
+            !info.at_top
+        };
+        let mut clicked = false;
+        let mut btn = None;
+        if need_jump {
+            let label = if to_bottom {
+                "回到底部 ↓"
+            } else {
+                "回到最新 ↑"
+            };
+            let (rect, hit) = float_jump_button(ui, info, label, &mut self.jump_since);
+            btn = rect;
+            clicked = hit;
+        } else {
+            self.jump_since = None;
+        }
+        if to_bottom {
+            scroll_thumb(
+                ui,
+                &mut self.msg_scroll,
+                info,
+                scroll::PAD,
+                MSG_THUMB_SLOT,
+                btn,
+            );
+        } else {
+            // 历史视图（回到最新）的独立槽位，别和日志页的 1 撞。
+            scroll_thumb(ui, &mut self.ev_scroll, info, scroll::PAD, 8, btn);
+        }
         if clicked {
             self.jump_since = None;
             if to_bottom {
@@ -35,34 +189,6 @@ impl OpenQq {
                 self.ev_scroll.jump_to_top();
             }
         }
-    }
-
-    /// 自绘滚动区的悬浮滚动条指示（`pad` 与对应滚动区的内边距一致）。
-    /// `slot` 区分同页的多个滚动区，用于记录淡入起始帧。
-    pub(crate) fn scroll_thumb(&mut self, ui: &mut Ui<'_>, info: &ScrollInfo, pad: f32, slot: usize) {
-        let on = info.max_y > 0.5 && info.hover;
-        if !on {
-            self.thumb_since[slot] = None;
-            return;
-        }
-        let since = *self.thumb_since[slot].get_or_insert_with(std::time::Instant::now);
-        let t = appear_t(since, APPEAR_SEC);
-        if t < 1.0 {
-            ui.request_repaint();
-        }
-        let track = (info.view.3 - 2.0 * pad).max(1.0);
-        let view_h = (info.view.3 - 2.0 * pad).max(0.0);
-        let thumb_h = (track * view_h / info.content_h).max(24.0).min(track);
-        let top = (track - thumb_h) * (info.y / info.max_y).clamp(0.0, 1.0);
-        // 淡入 + 由细到正常宽度，悬停时"长出来"
-        let e = ease_out(t);
-        let theme = ui.theme();
-        ui.overlay(Place::At(info.view.0 + info.view.2 - 6.0 - (1.0 - e) * 2.0, info.view.1 + pad + top))
-            .w(4.0)
-            .h(thumb_h * (0.7 + 0.3 * e))
-            .bg(theme.foreground.alpha(0.35 * e))
-            .rounded_full()
-            .children(|_| {});
     }
 
     pub(crate) fn messages_page(&mut self, ui: &mut Ui<'_>) {
@@ -116,8 +242,7 @@ impl OpenQq {
         let (_r, info) = self.msg_scroll.show(ui, auto, 10.0, |ui| {
             for m in self.messages.iter().filter(|m| {
                 let visible = m.sess.is_none() || m.sess == eff;
-                let startup_tip = m.from == "系统"
-                    && m.text.starts_with("RustQQ 消息区已就绪");
+                let startup_tip = m.from == "系统" && m.text.starts_with("RustQQ 消息区已就绪");
                 visible && !(has_real && startup_tip)
             }) {
                 // 新消息滑入：从下方 14px 上浮到位，时长固定 0.26s（约 16 级）
@@ -132,16 +257,15 @@ impl OpenQq {
                 } else {
                     theme.border
                 };
-                let mut card = ui
-                    .container(
-                        card_style(theme)
-                            .p(10)
-                            .gap(4)
-                            .bg(bg)
-                            .border(1, border)
-                            .offset(0.0, dy)
-                            .opacity(0.55 + 0.45 * ease_out(t)),
-                    );
+                let mut card = ui.container(
+                    card_style(theme)
+                        .p(10)
+                        .gap(4)
+                        .bg(bg)
+                        .border(1, border)
+                        .offset(0.0, dy)
+                        .opacity(0.55 + 0.45 * ease_out(t)),
+                );
                 if m.mine {
                     card = card.w(420);
                 }
@@ -180,5 +304,4 @@ impl OpenQq {
         }
         self.scroll_floats(ui, &info, true);
     }
-
 }

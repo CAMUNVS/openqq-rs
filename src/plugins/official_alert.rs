@@ -3,11 +3,11 @@
 //! 监控线程独立于 UI 帧；即使设置页没开，只要插件启用就会跑。官方 bot 的
 //! Gateway 与 RustQQ 主链路完全分开，避免主链路掉线时把告警也一起带走。
 
-use super::config::{boolean, int, secret, slider, text, Cfg, Field};
+use super::config::{Cfg, Field, boolean, int, secret, slider, text};
 use super::official_bot::{self, AlertConfig, Runtime, Shared};
 use super::{Out, Plugin};
 use cpui::Ui;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
 const ID: &str = "qq-official-alert";
@@ -285,7 +285,11 @@ impl Plugin for OfficialAlert {
 
         ui.text(format!(
             "官方通道：{}　本月主动消息：{}/{}　被动窗口：{}",
-            if ui_state.gateway_online { "在线" } else { "离线" },
+            if ui_state.gateway_online {
+                "在线"
+            } else {
+                "离线"
+            },
             ui_state.quota_used,
             ui_state.quota_limit,
             ui_state
@@ -323,7 +327,8 @@ impl Plugin for OfficialAlert {
                     self.note = format!("已填入群 openid：{g}");
                 } else {
                     self.note =
-                        "还没收到群事件：先把机器人拉进群，在群里 @它 发一句话，再回来点这里".into();
+                        "还没收到群事件：先把机器人拉进群，在群里 @它 发一句话，再回来点这里"
+                            .into();
                 }
             }
         });
@@ -336,15 +341,22 @@ impl Plugin for OfficialAlert {
                 .text_sm()
                 .muted();
         } else {
-            let preview = groups.iter().take(4).cloned().collect::<Vec<_>>().join("、");
+            let preview = groups
+                .iter()
+                .take(4)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("、");
             let suffix = if groups.len() > 4 {
                 format!(" …共 {} 个", groups.len())
             } else {
                 String::new()
             };
-            ui.text(format!("最近从 Gateway 看到的群 openid（最后 @ 的排最前）：{preview}{suffix}"))
-                .text_sm()
-                .muted();
+            ui.text(format!(
+                "最近从 Gateway 看到的群 openid（最后 @ 的排最前）：{preview}{suffix}"
+            ))
+            .text_sm()
+            .muted();
         }
         ui.text("group_openid 不是群号；官方 bot 必须先被拉进告警群，并让群主打开「机器人主动在群聊内发言」。")
             .text_sm()
@@ -420,7 +432,13 @@ impl Plugin for OfficialAlert {
             }
         }
         self.cfg.remove("client_secret_dpapi");
-        for k in ["quota_month", "quota_active", "last_alert", "last_sent", "recent_groups"] {
+        for k in [
+            "quota_month",
+            "quota_active",
+            "last_alert",
+            "last_sent",
+            "recent_groups",
+        ] {
             self.cfg.remove(k);
         }
         let recent: Vec<String> = v
@@ -444,7 +462,11 @@ impl Plugin for OfficialAlert {
             .and_then(Value::as_str)
             .unwrap_or_else(|| "")
             .to_string();
-        let sent = v.get("quota_active").and_then(Value::as_i64).unwrap_or(0).max(0) as u32;
+        let sent = v
+            .get("quota_active")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            .max(0) as u32;
         if !month.is_empty() {
             self.shared.set_quota(month, sent);
         }
@@ -504,8 +526,14 @@ fn dpapi_protect(text: &str) -> Result<String, String> {
         return Ok(String::new());
     }
     let mut data = text.as_bytes().to_vec();
-    let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_mut_ptr() };
-    let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: data.len() as u32,
+        pbData: data.as_mut_ptr(),
+    };
+    let mut out = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: std::ptr::null_mut(),
+    };
     let ok = unsafe {
         CryptProtectData(
             &input,
@@ -543,8 +571,14 @@ fn dpapi_unprotect(hex: &str) -> Result<String, String> {
     if data.is_empty() {
         return Ok(String::new());
     }
-    let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_mut_ptr() };
-    let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: data.len() as u32,
+        pbData: data.as_mut_ptr(),
+    };
+    let mut out = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: std::ptr::null_mut(),
+    };
     let ok = unsafe {
         CryptUnprotectData(
             &input,
@@ -633,7 +667,11 @@ mod tests {
         let v = p.save();
         let s = v.to_string();
         assert!(!s.contains("very-secret-value"));
-        assert!(v.get("client_secret_dpapi").and_then(Value::as_str).is_some());
+        assert!(
+            v.get("client_secret_dpapi")
+                .and_then(Value::as_str)
+                .is_some()
+        );
 
         let mut q = OfficialAlert::default();
         q.load(&v);
@@ -645,7 +683,8 @@ mod tests {
     #[test]
     fn 最近群能落盘并恢复() {
         let p = OfficialAlert::default();
-        p.shared.restore_groups(&["GROUP_A".to_string(), "GROUP_B".to_string()]);
+        p.shared
+            .restore_groups(&["GROUP_A".to_string(), "GROUP_B".to_string()]);
         let v = p.save();
         assert_eq!(v["recent_groups"], json!(["GROUP_A", "GROUP_B"]));
 
@@ -654,4 +693,3 @@ mod tests {
         assert_eq!(q.shared.recent_groups(), vec!["GROUP_A", "GROUP_B"]);
     }
 }
-

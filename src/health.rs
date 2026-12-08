@@ -115,7 +115,16 @@ mod tests {
         let after = snapshot();
         assert!(after.main_tick >= before.main_tick);
 
-        publish("native", true, 12345, "bridge", true, true, "QQ 会话就绪", "已就绪");
+        publish(
+            "native",
+            true,
+            12345,
+            "bridge",
+            true,
+            true,
+            "QQ 会话就绪",
+            "已就绪",
+        );
         let s = snapshot();
         assert_eq!(s.mode, "native");
         assert!(s.qq_ready);

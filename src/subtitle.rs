@@ -91,7 +91,11 @@ pub(crate) fn fmt_time(t: f64) -> String {
     let m = (t % 3600.0 / 60.0) as u32;
     let s = (t % 60.0) as u32;
     let ms = ((t - t.floor()) * 1000.0).round() as u32;
-    let (s, ms) = if ms >= 1000 { (s + 1, ms - 1000) } else { (s, ms) };
+    let (s, ms) = if ms >= 1000 {
+        (s + 1, ms - 1000)
+    } else {
+        (s, ms)
+    };
     format!("{h:02}:{m:02}:{s:02},{ms:03}")
 }
 
@@ -276,7 +280,8 @@ mod tests {
 
     #[test]
     fn srt_往返不丢条目() {
-        let s = "1\n00:00:01,000 --> 00:00:02,500\n你好\n\n2\n00:00:03,000 --> 00:00:04,000\n第二句\n";
+        let s =
+            "1\n00:00:01,000 --> 00:00:02,500\n你好\n\n2\n00:00:03,000 --> 00:00:04,000\n第二句\n";
         let cues = parse_srt(s);
         assert_eq!(cues.len(), 2);
         assert!((cues[0].start - 1.0).abs() < 1e-6);

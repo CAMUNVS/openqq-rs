@@ -54,7 +54,9 @@ fn exec(sql: &str) -> bool {
 }
 
 fn migrate(conn: &Mutex<Connection>) -> rusqlite::Result<()> {
-    let conn = conn.lock().map_err(|_| rusqlite::Error::ExecuteReturnedResults)?;
+    let conn = conn
+        .lock()
+        .map_err(|_| rusqlite::Error::ExecuteReturnedResults)?;
     let ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if ver < 1 {
         conn.execute_batch(
@@ -134,9 +136,9 @@ pub(crate) fn mem_add(session: &str, who: &str, text: &str, auto: bool, ts: i64)
 pub(crate) fn mem_all(session: &str) -> Vec<MemRow> {
     let Some(m) = db() else { return vec![] };
     let Ok(conn) = m.lock() else { return vec![] };
-    let mut stmt = match conn.prepare(
-        "SELECT id, who, text, ts, auto FROM memories WHERE session = ?1 ORDER BY id ASC",
-    ) {
+    let mut stmt = match conn
+        .prepare("SELECT id, who, text, ts, auto FROM memories WHERE session = ?1 ORDER BY id ASC")
+    {
         Ok(s) => s,
         Err(_) => return vec![],
     };
@@ -245,7 +247,14 @@ pub(crate) struct EventRow {
     pub ts: i64,
 }
 
-pub(crate) fn event_add(source: &str, kind: &str, session: &str, title: &str, body: &str, ts: i64) -> Option<i64> {
+pub(crate) fn event_add(
+    source: &str,
+    kind: &str,
+    session: &str,
+    title: &str,
+    body: &str,
+    ts: i64,
+) -> Option<i64> {
     let m = db()?;
     let conn = m.lock().ok()?;
     conn.execute(
@@ -292,8 +301,11 @@ pub(crate) fn event_prune(days: i64, now: i64) -> usize {
     let Some(m) = db() else { return 0 };
     let Ok(conn) = m.lock() else { return 0 };
     let cut = now - days.max(1) * 86400;
-    conn.execute("DELETE FROM events WHERE ts < ?1 AND handled = 1", params![cut])
-        .unwrap_or(0)
+    conn.execute(
+        "DELETE FROM events WHERE ts < ?1 AND handled = 1",
+        params![cut],
+    )
+    .unwrap_or(0)
 }
 
 // ---------------- 订阅去重 ----------------
@@ -316,11 +328,15 @@ pub(crate) fn seen_exists(src: &str, key: &str) -> bool {
 pub(crate) fn seen_any(src: &str) -> bool {
     let Some(m) = db() else { return false };
     let Ok(conn) = m.lock() else { return false };
-    conn.query_row("SELECT 1 FROM seen WHERE src = ?1 LIMIT 1", params![src], |_| Ok(()))
-        .optional()
-        .ok()
-        .flatten()
-        .is_some()
+    conn.query_row(
+        "SELECT 1 FROM seen WHERE src = ?1 LIMIT 1",
+        params![src],
+        |_| Ok(()),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .is_some()
 }
 
 pub(crate) fn seen_add(src: &str, key: &str, ts: i64) {
@@ -336,7 +352,8 @@ pub(crate) fn seen_prune(days: i64, now: i64) -> usize {
     let Some(m) = db() else { return 0 };
     let Ok(conn) = m.lock() else { return 0 };
     let cut = now - days.max(1) * 86400;
-    conn.execute("DELETE FROM seen WHERE ts < ?1", params![cut]).unwrap_or(0)
+    conn.execute("DELETE FROM seen WHERE ts < ?1", params![cut])
+        .unwrap_or(0)
 }
 
 #[cfg(test)]

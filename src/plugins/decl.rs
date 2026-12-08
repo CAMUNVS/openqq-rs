@@ -54,8 +54,7 @@ fn leak(s: &str) -> &'static str {
 
 impl DeclPlugin {
     pub fn from_json(text: &str) -> Result<DeclPlugin, String> {
-        let v: Value =
-            serde_json::from_str(text).map_err(|e| format!("JSON 解析失败：{e}"))?;
+        let v: Value = serde_json::from_str(text).map_err(|e| format!("JSON 解析失败：{e}"))?;
         let s = |k: &str| {
             v.get(k)
                 .and_then(|x| x.as_str())
@@ -272,7 +271,16 @@ mod tests {
         assert_eq!(p.id(), "hello");
         assert_eq!(p.commands().len(), 1);
         assert!(p.commands()[0].matches("hi"));
-        let outs = p.on_command(&ctx(), "问好", "", &HostView { cmds: &[], last_image: None, chan: "" });
+        let outs = p.on_command(
+            &ctx(),
+            "问好",
+            "",
+            &HostView {
+                cmds: &[],
+                last_image: None,
+                chan: "",
+            },
+        );
         match &outs[0] {
             Out::Msg(segs) => match &segs[0] {
                 Segment::Text(t) => assert_eq!(t, "你好，小明（456）"),

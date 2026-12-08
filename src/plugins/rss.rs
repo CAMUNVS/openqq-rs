@@ -41,7 +41,12 @@ pub struct Rss {
 
 impl Default for Rss {
     fn default() -> Self {
-        Self { enabled: true, cfg: Cfg::default(), last: 0, note: String::new() }
+        Self {
+            enabled: true,
+            cfg: Cfg::default(),
+            last: 0,
+            note: String::new(),
+        }
     }
 }
 
@@ -55,9 +60,27 @@ static RSS_FIELDS: &[Field] = &[
     ),
     int("every", "检查间隔", "到点抓一次", 30, 5, 1440, "分钟"),
     text("room", "推到哪个群", "填群号；留空只记录不推送", ""),
-    boolean("ai", "让 AI 写摘要", "开：把几条新内容交给大模型合并成一段；关：原样列标题和链接", true),
-    int("max", "每次每源最多", "一轮里一个源最多推几条，防刷屏", 3, 1, 10, "条"),
-    boolean("first", "首次抓取也推送", "关：第一次只记基线，不把历史文章全推出来", false),
+    boolean(
+        "ai",
+        "让 AI 写摘要",
+        "开：把几条新内容交给大模型合并成一段；关：原样列标题和链接",
+        true,
+    ),
+    int(
+        "max",
+        "每次每源最多",
+        "一轮里一个源最多推几条，防刷屏",
+        3,
+        1,
+        10,
+        "条",
+    ),
+    boolean(
+        "first",
+        "首次抓取也推送",
+        "关：第一次只记基线，不把历史文章全推出来",
+        false,
+    ),
 ];
 
 static RSS_CMDS: &[Cmd] = &[
@@ -114,7 +137,10 @@ fn flog(msg: &str) {
 fn http(url: &str) -> Result<String, String> {
     let resp = ureq::get(url)
         .set("User-Agent", "RustQQ/0.2 (RSS reader)")
-        .set("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml, */*")
+        .set(
+            "Accept",
+            "application/rss+xml, application/atom+xml, application/xml, text/xml, */*",
+        )
         // 不让服务器压缩：省得自己解 gzip
         .set("Accept-Encoding", "identity")
         .timeout(Duration::from_secs(15))
@@ -215,7 +241,9 @@ fn blocks(xml: &str) -> Vec<&str> {
         let mut idx = 0;
         while let Some(p) = xml[idx..].find(open) {
             let start = idx + p;
-            let Some(e) = xml[start..].find(close) else { break };
+            let Some(e) = xml[start..].find(close) else {
+                break;
+            };
             let end = start + e + close.len();
             out.push(&xml[start..end]);
             idx = end;
@@ -233,21 +261,39 @@ pub fn parse(xml: &str) -> Vec<Item> {
     for b in blocks(xml) {
         let title = tag_text(b, "title").unwrap_or_default();
         // RSS 的 <link> 是文本，Atom 的是 <link href="..."/>
-        let link = tag_text(b, "link").or_else(|| attr(b, "link", "href")).unwrap_or_default();
+        let link = tag_text(b, "link")
+            .or_else(|| attr(b, "link", "href"))
+            .unwrap_or_default();
         let desc = tag_text(b, "description")
             .or_else(|| tag_text(b, "summary"))
             .or_else(|| tag_text(b, "content"))
             .unwrap_or_default();
         let key = tag_text(b, "guid")
             .or_else(|| tag_text(b, "id"))
-            .or_else(|| if link.is_empty() { None } else { Some(link.clone()) })
-            .or_else(|| if title.is_empty() { None } else { Some(title.clone()) })
+            .or_else(|| {
+                if link.is_empty() {
+                    None
+                } else {
+                    Some(link.clone())
+                }
+            })
+            .or_else(|| {
+                if title.is_empty() {
+                    None
+                } else {
+                    Some(title.clone())
+                }
+            })
             .unwrap_or_default();
         if key.is_empty() {
             continue;
         }
         out.push(Item {
-            title: if title.is_empty() { "(无标题)".into() } else { title },
+            title: if title.is_empty() {
+                "(无标题)".into()
+            } else {
+                title
+            },
             link,
             desc,
             key,
@@ -272,7 +318,13 @@ fn feeds_of(s: &str) -> Vec<(String, String)> {
             continue;
         }
         let name = if name.is_empty() {
-            url.split("//").nth(1).unwrap_or(&url).split('/').next().unwrap_or("订阅").to_string()
+            url.split("//")
+                .nth(1)
+                .unwrap_or(&url)
+                .split('/')
+                .next()
+                .unwrap_or("订阅")
+                .to_string()
         } else {
             name
         };
@@ -315,7 +367,10 @@ impl Rss {
                 };
                 let items = parse(&xml);
                 let baseline = !crate::store::seen_any(&url);
-                flog(&format!("{name} 解析出 {} 条，baseline={baseline}", items.len()));
+                flog(&format!(
+                    "{name} 解析出 {} 条，baseline={baseline}",
+                    items.len()
+                ));
                 let mut fresh = 0;
                 for it in items.into_iter().take(30) {
                     if crate::store::seen_exists(&url, &it.key) {
@@ -404,7 +459,10 @@ impl Plugin for Rss {
                 }
                 cur.push_str(url);
                 self.cfg_mut().set("feeds", json!(cur));
-                vec![Out::text(format!("加上了。下一次检查在 {} 分钟内。", self.cfg.i("every").max(5)))]
+                vec![Out::text(format!(
+                    "加上了。下一次检查在 {} 分钟内。",
+                    self.cfg.i("every").max(5)
+                ))]
             }
             "订阅列表" | "subs" => {
                 let feeds = feeds_of(&self.cfg.s("feeds"));
@@ -412,7 +470,11 @@ impl Plugin for Rss {
                     return vec![Out::text("还没订东西。发「/订阅 <RSS 地址>」")];
                 }
                 let room = self.cfg.s("room");
-                let mut s = format!("订了 {} 个源，每 {} 分钟检查一次", feeds.len(), self.cfg.i("every").max(5));
+                let mut s = format!(
+                    "订了 {} 个源，每 {} 分钟检查一次",
+                    feeds.len(),
+                    self.cfg.i("every").max(5)
+                );
                 if room.trim().is_empty() {
                     s.push_str("；没配推送群，只记录不推");
                 } else {
@@ -441,7 +503,13 @@ impl Plugin for Rss {
                         Some(k) => *i + 1 != k,
                         None => !((n.contains(arg) || u.contains(arg)) && !arg.is_empty()),
                     })
-                    .map(|(_, (n, u))| if n.is_empty() { u.clone() } else { format!("{n}|{u}") })
+                    .map(|(_, (n, u))| {
+                        if n.is_empty() {
+                            u.clone()
+                        } else {
+                            format!("{n}|{u}")
+                        }
+                    })
                     .collect();
                 if keep.len() == feeds.len() {
                     return vec![Out::text("没找到这一条，发「/订阅列表」看序号")];
@@ -466,7 +534,10 @@ impl Plugin for Rss {
         let every = self.cfg.i("every").max(5) * 60;
         if self.last == 0 {
             let n = feeds_of(&self.cfg.s("feeds")).len();
-            flog(&format!("心跳首跳：enabled={} feeds={n} every={every}s，等 30 秒再抓", self.enabled));
+            flog(&format!(
+                "心跳首跳：enabled={} feeds={n} every={every}s，等 30 秒再抓",
+                self.enabled
+            ));
             // 启动后先等半分钟，别和开机抢网络
             self.last = now - every + 30;
             return;
@@ -498,7 +569,14 @@ impl Plugin for Rss {
                 用中文写两三句话，说清楚这几条讲了什么、值不值得点开，别用列表，别复述原文。"
                 .to_string();
             let user = format!("{}\n\n{}", ev.title, ev.body);
-            return vec![(room, Out::Llm { label: "订阅摘要".into(), system, user })];
+            return vec![(
+                room,
+                Out::Llm {
+                    label: "订阅摘要".into(),
+                    system,
+                    user,
+                },
+            )];
         }
         let mut s = format!("【{}】\n{}", ev.title, ev.body);
         if s.chars().count() > 400 {
@@ -510,7 +588,9 @@ impl Plugin for Rss {
     fn extra_ui(&mut self, ui: &mut Ui<'_>) {
         let feeds = feeds_of(&self.cfg.s("feeds"));
         let pending = crate::store::event_pending(99).len();
-        ui.text(format!("{} 个订阅源 · 待推 {pending} 条", feeds.len())).text_sm().muted();
+        ui.text(format!("{} 个订阅源 · 待推 {pending} 条", feeds.len()))
+            .text_sm()
+            .muted();
         if !self.note.is_empty() {
             ui.text(self.note.clone()).text_sm().muted();
         }
@@ -534,7 +614,11 @@ impl Plugin for Rss {
     fn load(&mut self, v: &Value) {
         self.cfg.absorb(v);
         self.last = v.get("last").and_then(Value::as_i64).unwrap_or(0);
-        self.note = v.get("note").and_then(Value::as_str).unwrap_or("").to_string();
+        self.note = v
+            .get("note")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
     }
 }
 
@@ -590,7 +674,8 @@ mod tests {
 
     #[test]
     fn 订阅行解析() {
-        let f = feeds_of("少数派|https://sspai.com/feed\n\n# 注释\nhttps://example.com/rss\n乱写的行");
+        let f =
+            feeds_of("少数派|https://sspai.com/feed\n\n# 注释\nhttps://example.com/rss\n乱写的行");
         assert_eq!(f.len(), 2);
         assert_eq!(f[0].0, "少数派");
         assert_eq!(f[1].0, "example.com");

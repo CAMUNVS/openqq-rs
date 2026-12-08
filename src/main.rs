@@ -6,17 +6,17 @@
 // 窗口程序：双击运行不弹 cmd 黑框
 #![windows_subsystem = "windows"]
 
-pub(crate) mod audio;
 pub(crate) mod astrbot;
+pub(crate) mod audio;
 pub(crate) mod bridge_record;
 pub(crate) mod health;
 pub(crate) mod imgtool;
 pub(crate) mod launcher;
 pub(crate) mod llm;
 pub(crate) mod logs;
+pub(crate) mod look;
 pub(crate) mod message;
 pub(crate) mod onebot;
-pub(crate) mod look;
 pub(crate) mod plugins;
 pub(crate) mod runtime;
 pub(crate) mod scroll;
@@ -25,18 +25,21 @@ pub(crate) mod store;
 pub(crate) mod subtitle;
 pub(crate) mod sysmon;
 pub(crate) mod transport;
+pub(crate) mod ui;
 pub(crate) mod util;
 pub(crate) mod window_state;
 pub(crate) mod workbench;
 pub(crate) mod ws;
-pub(crate) mod ui;
 
-pub(crate) use transport::Transport;
 pub(crate) use cpui::{App, Bitmap, IconName, Options, Place, Style, Ui, Waker};
-pub(crate) use plugins::{form, segs_display, split_alias, Cfg, MsgCtx, Out, OutMsg, PluginHost, Segment};
+pub(crate) use plugins::{
+    Cfg, MsgCtx, Out, OutMsg, PluginHost, Segment, form, segs_display, split_alias,
+};
 pub(crate) use scroll::{ChatScroll, ScrollInfo, ScrollOpts};
 pub(crate) use std::collections::{HashMap, VecDeque};
 pub(crate) use std::sync::mpsc::{Receiver, Sender};
+pub(crate) use transport::Transport;
+pub(crate) use ui::chat::{float_jump_button, scroll_thumb};
 pub(crate) use ws::UiEvent;
 
 /// 当前发送通道（0=无 1=桥接 2=WS）。插件构造动作时要按通道选拆参格式，
@@ -85,20 +88,6 @@ pub(crate) enum Page {
 }
 
 impl Page {
-    /// 侧栏顺序（设置在工作台后面），用于决定切页时从左边还是右边滑入。
-    pub(crate) fn nav_index(self) -> u8 {
-        match self {
-            Page::Messages => 0,
-            Page::Events => 1,
-            Page::Plugins => 2,
-            Page::Persona => 3,
-            Page::Look => 4,
-            Page::Connections => 5,
-            Page::Workbench => 6,
-            Page::Settings => 7,
-            Page::About => 8,
-        }
-    }
 
     /// 演示 / 自测用的下一页（RUSTQQ_DEMO_CYCLE=1 时自动轮播）。
     pub(crate) fn next(self) -> Page {
@@ -209,14 +198,32 @@ pub(crate) fn load_settings(app: &mut OpenQq) -> Result<(), String> {
     };
     let v = serde_json::from_str::<serde_json::Value>(&text)
         .map_err(|e| format!("settings.json 解析失败（已用默认配置）：{e}"))?;
-    let get = |k: &str| v.get(k).and_then(serde_json::Value::as_str).map(str::to_string);
-    if let Some(s) = get("persona_name") { app.persona_name = s; }
-    if let Some(s) = get("persona_prompt") { app.persona_prompt = s; }
-    if let Some(s) = get("llm_base") { app.llm_base = s; }
-    if let Some(s) = get("llm_key") { app.llm_key = s; }
-    if let Some(s) = get("llm_model") { app.llm_model = s; }
-    if let Some(s) = get("qq_root") { app.qq_root = s; }
-    if let Some(s) = get("qq_account") { app.qq_account = s; }
+    let get = |k: &str| {
+        v.get(k)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+    };
+    if let Some(s) = get("persona_name") {
+        app.persona_name = s;
+    }
+    if let Some(s) = get("persona_prompt") {
+        app.persona_prompt = s;
+    }
+    if let Some(s) = get("llm_base") {
+        app.llm_base = s;
+    }
+    if let Some(s) = get("llm_key") {
+        app.llm_key = s;
+    }
+    if let Some(s) = get("llm_model") {
+        app.llm_model = s;
+    }
+    if let Some(s) = get("qq_root") {
+        app.qq_root = s;
+    }
+    if let Some(s) = get("qq_account") {
+        app.qq_account = s;
+    }
     if let Some(b) = v.get("qq_auto_attach").and_then(serde_json::Value::as_bool) {
         app.qq_auto_attach = b;
     }
@@ -224,7 +231,10 @@ pub(crate) fn load_settings(app: &mut OpenQq) -> Result<(), String> {
     if let Some(b) = v.get("llm_wake_name").and_then(serde_json::Value::as_bool) {
         app.llm_wake_name = b;
     }
-    if let Some(arr) = v.get("custom_presets").and_then(serde_json::Value::as_array) {
+    if let Some(arr) = v
+        .get("custom_presets")
+        .and_then(serde_json::Value::as_array)
+    {
         app.custom_presets = arr
             .iter()
             .filter_map(|o| {
@@ -347,14 +357,6 @@ pub(crate) fn ease_out(t: f32) -> f32 {
     1.0 - u * u * u
 }
 
-/// easeOutBack：冲过终点一点点再落回，带一点回弹，进场更灵动（幅度小，不晃眼）。
-pub(crate) fn ease_back(t: f32) -> f32 {
-    const C1: f32 = 1.4;
-    const C3: f32 = C1 + 1.0;
-    let u = t.clamp(0.0, 1.0) - 1.0;
-    1.0 + C3 * u * u * u + C1 * u * u
-}
-
 /// 出现动效时长（秒）：新元素在这段时间内滑入 / 淡入到位。
 /// 按时间算而不是按帧数，帧率高低都保持同样的级数；0.26s 在 60fps 下约 16 级。
 pub(crate) const APPEAR_SEC: f32 = 0.26;
@@ -375,6 +377,23 @@ pub(crate) fn card_style(theme: cpui::Theme) -> Style {
         .border(1, theme.border)
         .rounded(theme.radius_lg)
         .shadow(12, 2, theme.shadow)
+}
+
+/// 内容页统一铺一张不透明白纸：壁纸只留在标题栏和侧栏。
+///
+/// 设置页（自带白底滚动区）和工作台（自带白底内容区）已经自己处理，
+/// 其余表单 / 列表页走这里，避免有的页透壁纸、有的页不透，切换时像换了个软件。
+fn page_sheet(ui: &mut Ui<'_>, body: impl FnOnce(&mut Ui<'_>)) {
+    let t = ui.theme();
+    ui.container(
+        Style::column()
+            .w_fill()
+            .fill()
+            .bg(look::content_surface(&t))
+            .border(1, t.border)
+            .rounded(t.radius_lg),
+    )
+    .children(|ui| body(ui));
 }
 
 /// 截断到 n 个字（用于日志里的长文本）。
@@ -442,7 +461,11 @@ pub(crate) fn segs_to_cq(segs: &OutMsg) -> String {
         match s {
             Segment::Text(t) => out.push_str(&cq_escape(t)),
             Segment::At(q) => {
-                let qq = if *q == -1 { "all".to_string() } else { q.to_string() };
+                let qq = if *q == -1 {
+                    "all".to_string()
+                } else {
+                    q.to_string()
+                };
                 out.push_str(&format!("[CQ:at,qq={qq}]"));
             }
             Segment::Image(p) => {
@@ -666,7 +689,8 @@ pub(crate) struct CmdEdit {
 }
 
 #[derive(Default)]
-pub(crate) struct OpenQq {    page: Page,
+pub(crate) struct OpenQq {
+    page: Page,
     /// 帧计数：驱动自绘动效（滑入 / 淡入 / 页面切换过渡）
     frame: u64,
     /// 帧率探针（RUSTQQ_FPS=1 时开启）
@@ -675,8 +699,6 @@ pub(crate) struct OpenQq {    page: Page,
     last_page: Option<Page>,
     /// 切页发生的帧号
     page_born: Option<std::time::Instant>,
-    /// 切页横向方向：按侧栏顺序，+1 从右侧进，-1 从左侧进
-    page_dir: f32,
     /// 自测轮播的上次切页时刻（RUSTQQ_DEMO_CYCLE）
     demo_at: Option<std::time::Instant>,
     /// 自测轮播的唤醒线程是否已起（只起一次）
@@ -793,11 +815,13 @@ pub(crate) struct OpenQq {    page: Page,
     prompt_scroll: ChatScroll,
     /// 上一帧提示词视口测量（用于滚轮在输入框/整页之间的衔接）
     prompt_info: Option<ScrollInfo>,
-    /// 滚动条指示开始显示的帧（淡入用），每个滚动区一个槽位：
-    /// 0 消息 / 1 日志 / 2 人格 / 3 外观 / 4 设置 / 5 插件 / 6 关于
-    thumb_since: [Option<std::time::Instant>; 7],
     /// 「回到底部」按钮开始显示的时刻（滑入 + 淡入用）
     jump_since: Option<std::time::Instant>,
+    /// 日志页「回到底部」按钮的入场时刻（和消息页分开记，切页不互相继承）
+    ev_jump_since: Option<std::time::Instant>,
+    /// 日志页「清空」的撤销栈：每层是（被清掉的行, 清空时刻），新的在后面。
+    /// 连续清空不会顶掉上一批，UNDO_SEC 内可以一层层撤销。
+    log_undo: Vec<(Vec<String>, std::time::Instant)>,
     /// 「添加预设」表单的展开 / 收起进度（0 闭合，1 完全展开）
     preset_anim: Anim,
     /// 切换预设时提示词卡片的入场过渡
@@ -863,7 +887,11 @@ impl OpenQq {
     /// 拉起扫码登录窗口（qzone-login.exe，和主程序同目录）。
     /// 登录成功后它把 cookie 写到 data/qzone_cookie.json，说说 / 签到从这里取。
     pub(crate) fn start_qzone_login(&mut self) {
-        let name = if cfg!(windows) { "qzone-login.exe" } else { "qzone-login" };
+        let name = if cfg!(windows) {
+            "qzone-login.exe"
+        } else {
+            "qzone-login"
+        };
         let exe = util::app_dir().join(name);
         if !exe.exists() {
             self.status = format!("找不到 {}（和主程序放同一目录）", exe.display());
@@ -913,7 +941,8 @@ impl OpenQq {
         }
     }
 
-    pub(crate) fn mock() -> Self {        OpenQq {
+    pub(crate) fn mock() -> Self {
+        OpenQq {
             ws_url: "ws://127.0.0.1:8080".into(),
             qq_root: r"C:\Program Files\Tencent\QQNT".into(),
             qq_account: "10000001".into(),
@@ -931,12 +960,21 @@ impl OpenQq {
             llm_model: "gpt-4o-mini".into(),
             ev_scroll: ChatScroll::new(true),
             log_follow: true,
-            messages: vec![
-                Msg { from: "系统".into(), time: "--:--".into(), text: "RustQQ 消息区已就绪，连接 QQ 或 OneBot 后真实消息会显示在这里。".into(), images: vec![], mine: false, sess: None, born: std::time::Instant::now() },
-            ],
-            events: vec![
-                Event { time: "--:--:--".into(), kind: "lifecycle".into(), detail: "界面就绪，等待连接".into(), born: std::time::Instant::now() },
-            ],
+            messages: vec![Msg {
+                from: "系统".into(),
+                time: "--:--".into(),
+                text: "RustQQ 消息区已就绪，连接 QQ 或 OneBot 后真实消息会显示在这里。".into(),
+                images: vec![],
+                mine: false,
+                sess: None,
+                born: std::time::Instant::now(),
+            }],
+            events: vec![Event {
+                time: "--:--:--".into(),
+                kind: "lifecycle".into(),
+                detail: "界面就绪，等待连接".into(),
+                born: std::time::Instant::now(),
+            }],
             // 插件设置弹窗默认 720 宽（窗口逻辑宽约 957，够放两栏）
             pwin_w: 720.0,
             ..Default::default()
@@ -951,7 +989,10 @@ impl OpenQq {
                 let ep = self.svc.cfg.endpoint;
                 let ep_state = self.svc.status(ep.kind()).label();
                 let ab = self.svc.status(services::Kind::AstrBot).label();
-                format!("{}：{ep_state} · AstrBot：{ab}；RustQQ 只托管，不参与回复。", ep.name())
+                format!(
+                    "{}：{ep_state} · AstrBot：{ab}；RustQQ 只托管，不参与回复。",
+                    ep.name()
+                )
             }
             services::Mode::Direct => {
                 let ab = if self.astrbot_connected {
@@ -983,8 +1024,7 @@ impl OpenQq {
 
     fn start_service_if_needed(&mut self, kind: services::Kind) {
         if !self.svc.configured(kind) {
-            self.svc
-                .note(format!("{}：未检测到，跳过", kind.name()));
+            self.svc.note(format!("{}：未检测到，跳过", kind.name()));
             return;
         }
         if self.svc.status(kind).running() {
@@ -1168,8 +1208,10 @@ impl OpenQq {
                         self.astrbot_connected = on;
                     }
                     astrbot::Event::Action { action, ok } => {
-                        self.astrbot_status =
-                            format!("AstrBot action {action}：{}", if ok { "成功" } else { "失败" });
+                        self.astrbot_status = format!(
+                            "AstrBot action {action}：{}",
+                            if ok { "成功" } else { "失败" }
+                        );
                         if !ok {
                             self.svc.note(format!("AstrBot action {action} 失败"));
                         }
@@ -1223,7 +1265,9 @@ impl OpenQq {
                         ab.set_account(user_id, nickname.clone());
                         ab.set_online(true);
                         if !nickname.is_empty() {
-                            self.names.entry(("private", user_id)).or_insert_with(|| nickname.clone());
+                            self.names
+                                .entry(("private", user_id))
+                                .or_insert_with(|| nickname.clone());
                         }
                     }
                     self.qq_ready = true;
@@ -1246,12 +1290,19 @@ impl OpenQq {
                         .map(|ob| ob.account_id())
                         .filter(|id| *id > 0)
                         .unwrap_or_else(|| astrbot::state().account_id());
-                    if v.get("self_id").and_then(serde_json::Value::as_i64).unwrap_or(0) == 0
+                    if v.get("self_id")
+                        .and_then(serde_json::Value::as_i64)
+                        .unwrap_or(0)
+                        == 0
                         && known > 0
                     {
                         v["self_id"] = serde_json::json!(known);
                     }
-                    if v.get("time").and_then(serde_json::Value::as_i64).unwrap_or(0) == 0 {
+                    if v.get("time")
+                        .and_then(serde_json::Value::as_i64)
+                        .unwrap_or(0)
+                        == 0
+                    {
                         v["time"] = serde_json::json!(onebot::unix_now());
                     }
                     if let Some(ob) = onebot::state() {
@@ -1259,7 +1310,20 @@ impl OpenQq {
                     }
                     astrbot::state().publish(v);
                 }
-                UiEvent::Message { time, from, text, mtype, id, uid, self_id, msg_id, ats, images, card, raw } => {
+                UiEvent::Message {
+                    time,
+                    from,
+                    text,
+                    mtype,
+                    id,
+                    uid,
+                    self_id,
+                    msg_id,
+                    ats,
+                    images,
+                    card,
+                    raw,
+                } => {
                     // 多账号同时在线时只接管固定账号。self_id 来自 QQ 会话本身，
                     // 比 PID / 昵称可靠；留空保持旧的“单账号不限制”行为。
                     let target = self.qq_account.trim().parse::<i64>().ok();
@@ -1338,7 +1402,9 @@ impl OpenQq {
                     // 纯数字的 from 是兜底的 QQ 号不是名字，别学——
                     // 否则私聊会话显示成「1234567 (1234567)」。
                     if uid > 0 && from.chars().any(|c| !c.is_ascii_digit()) {
-                        self.names.entry(("private", uid)).or_insert_with(|| from.clone());
+                        self.names
+                            .entry(("private", uid))
+                            .or_insert_with(|| from.clone());
                     }
                     // 自己发的消息（AI 回复经 OneBot 回显）不再当成"别人说的话"
                     let is_self = self_id != 0 && uid == self_id;
@@ -1385,7 +1451,13 @@ impl OpenQq {
                         self.touch_session(mtype, id);
                     }
                 }
-                UiEvent::ActionReply { mtype, id, label, ok, message } => {
+                UiEvent::ActionReply {
+                    mtype,
+                    id,
+                    label,
+                    ok,
+                    message,
+                } => {
                     // 静默动作（签到 / 点赞 / 发说说）的回执：成败都要让发起人看见
                     let text = if ok {
                         format!("✅ {label}成功")
@@ -1401,7 +1473,12 @@ impl OpenQq {
                     self.touch_session(mtype, id);
                     self.dispatch_outs(mtype, id, vec![Out::text(text)], "插件");
                 }
-                UiEvent::Event { time, kind, detail, target } => {
+                UiEvent::Event {
+                    time,
+                    kind,
+                    detail,
+                    target,
+                } => {
                     if kind == "session_ready" {
                         self.qq_ready = true;
                     }
@@ -1420,7 +1497,10 @@ impl OpenQq {
                                     self.push_event(Event {
                                         time: "--:--:--".into(),
                                         kind: "plugin".into(),
-                                        detail: format!("（无会话目标，未发送）{}", segs_display(&segs)),
+                                        detail: format!(
+                                            "（无会话目标，未发送）{}",
+                                            segs_display(&segs)
+                                        ),
                                         born: std::time::Instant::now(),
                                     });
                                 }
@@ -1453,7 +1533,12 @@ impl OpenQq {
         }
         for ev in llm_events {
             match ev {
-                llm::LlmEvent::Reply { mtype, id, text, label } => {
+                llm::LlmEvent::Reply {
+                    mtype,
+                    id,
+                    text,
+                    label,
+                } => {
                     // 人格接话才记历史；插件翻译没登记 pending，这里自然跳过
                     if let Some(q) = self.llm_pending.remove(&(mtype, id)) {
                         self.push_llm_history(mtype, id, q, text.clone());
@@ -1510,14 +1595,22 @@ impl OpenQq {
                         detail: format!("{}：{}", job.label, e),
                         born: std::time::Instant::now(),
                     });
-                    let msg = format!("{}失败：{}", job.label.split(':').next().unwrap_or("操作"), e);
+                    let msg = format!(
+                        "{}失败：{}",
+                        job.label.split(':').next().unwrap_or("操作"),
+                        e
+                    );
                     self.dispatch_outs(job.mtype, job.id, vec![Out::text(msg)], "插件");
                 }
             }
         }
         // 后台脉搏：不管有没有连上 QQ 都跳。输入源（RSS 之类）要一直抓，
         // 抓到的东西先落库，等连上了再由 tick 推出去。
-        if self.last_beat.map(|t| t.elapsed().as_secs() >= 5).unwrap_or(true) {
+        if self
+            .last_beat
+            .map(|t| t.elapsed().as_secs() >= 5)
+            .unwrap_or(true)
+        {
             self.last_beat = Some(std::time::Instant::now());
             self.host.heartbeat();
         }
@@ -1525,7 +1618,11 @@ impl OpenQq {
         // 没挂接 QQ、也没有 OneBot 通道时先不跑：插件会把"今天已经自动签到"记下来，
         // 在没连上的空窗里跑一次，等于白白用掉当天的机会。
         let link_up = self.qq_ready || self.tx.ws_up();
-        let tick_due = link_up && self.last_tick.map(|t| t.elapsed().as_secs() >= 5).unwrap_or(true);
+        let tick_due = link_up
+            && self
+                .last_tick
+                .map(|t| t.elapsed().as_secs() >= 5)
+                .unwrap_or(true);
         if tick_due {
             self.last_tick = Some(std::time::Instant::now());
             for (room, out) in self.host.tick() {
@@ -1590,7 +1687,14 @@ impl OpenQq {
         wake_name && !persona_name.trim().is_empty() && text.contains(persona_name)
     }
 
-    pub(crate) fn maybe_llm_reply(&mut self, mtype: &'static str, id: i64, user_text: &str, at_me: bool, images: &[String]) {
+    pub(crate) fn maybe_llm_reply(
+        &mut self,
+        mtype: &'static str,
+        id: i64,
+        user_text: &str,
+        at_me: bool,
+        images: &[String],
+    ) {
         if self.llm_key.trim().is_empty() || user_text.trim().is_empty() {
             return;
         }
@@ -1636,7 +1740,13 @@ impl OpenQq {
 
     /// 把插件输出分发出去：消息直接发，动作走通道，
     /// 大模型 / 后台任务进各自的线程，结果再回这里。
-    pub(crate) fn dispatch_outs(&mut self, mtype: &'static str, id: i64, outs: Vec<Out>, from: &str) {
+    pub(crate) fn dispatch_outs(
+        &mut self,
+        mtype: &'static str,
+        id: i64,
+        outs: Vec<Out>,
+        from: &str,
+    ) {
         for out in outs {
             match out {
                 Out::Msg(segs) => {
@@ -1694,7 +1804,11 @@ impl OpenQq {
                         born: std::time::Instant::now(),
                     });
                 }
-                Out::Llm { label, system, user } => {
+                Out::Llm {
+                    label,
+                    system,
+                    user,
+                } => {
                     // 插件没带 system（关键词回复留空 = 让 AI 自己接）时用当前人格提示词
                     let system = if system.trim().is_empty() {
                         self.persona_prompt.clone()
@@ -1714,7 +1828,12 @@ impl OpenQq {
                     let waker = self.waker.clone();
                     std::thread::spawn(move || {
                         let result = job();
-                        let _ = tx.send(JobResult { mtype, id, label, result });
+                        let _ = tx.send(JobResult {
+                            mtype,
+                            id,
+                            label,
+                            result,
+                        });
                         if let Some(w) = waker {
                             w.wake();
                         }
@@ -1735,7 +1854,14 @@ impl OpenQq {
     }
 
     /// 发一次大模型调用（人格接话 / 插件翻译等共用）。with_history 版才带上下文。
-    pub(crate) fn llm_call(&mut self, mtype: &'static str, id: i64, system: String, user: String, label: String) {
+    pub(crate) fn llm_call(
+        &mut self,
+        mtype: &'static str,
+        id: i64,
+        system: String,
+        user: String,
+        label: String,
+    ) {
         self.llm_call_hist(mtype, id, system, user, label, Vec::new(), Vec::new());
     }
 
@@ -1774,7 +1900,11 @@ impl OpenQq {
         self.push_event(Event {
             time: "--:--:--".into(),
             kind: "llm.request".into(),
-            detail: format!("{} · {} · {label}", self.llm_model, clip(self.llm_base.trim(), 60)),
+            detail: format!(
+                "{} · {} · {label}",
+                self.llm_model,
+                clip(self.llm_base.trim(), 60)
+            ),
             born: std::time::Instant::now(),
         });
         llm::spawn(
@@ -1796,7 +1926,13 @@ impl OpenQq {
     }
 
     /// 把一轮问答写进会话历史，按轮数与总字数裁剪（成对裁，不留孤立的半轮）。
-    pub(crate) fn push_llm_history(&mut self, mtype: &'static str, id: i64, question: String, answer: String) {
+    pub(crate) fn push_llm_history(
+        &mut self,
+        mtype: &'static str,
+        id: i64,
+        question: String,
+        answer: String,
+    ) {
         let d = self.llm_hist.entry((mtype, id)).or_default();
         d.push_back((true, question));
         d.push_back((false, answer));
@@ -1887,18 +2023,24 @@ impl OpenQq {
                     arr.push(serde_json::json!({"type": "text", "data": {"text": t}}));
                 }
                 Segment::At(q) => {
-                    let qq = if *q == -1 { "all".to_string() } else { q.to_string() };
+                    let qq = if *q == -1 {
+                        "all".to_string()
+                    } else {
+                        q.to_string()
+                    };
                     arr.push(serde_json::json!({"type": "at", "data": {"qq": qq}}));
                 }
-                Segment::Image(p) => match imgtool::media_desc(p) {
-                    Ok(desc) => {
-                        arr.push(serde_json::json!({"type": "image", "data": {"openqq_media": desc}}));
+                Segment::Image(p) => {
+                    match imgtool::media_desc(p) {
+                        Ok(desc) => {
+                            arr.push(serde_json::json!({"type": "image", "data": {"openqq_media": desc}}));
+                        }
+                        Err(e) => {
+                            errors.push(format!("图片发送失败: {e}"));
+                            arr.push(serde_json::json!({"type": "text", "data": {"text": "[图片发送失败]"}}));
+                        }
                     }
-                    Err(e) => {
-                        errors.push(format!("图片发送失败: {e}"));
-                        arr.push(serde_json::json!({"type": "text", "data": {"text": "[图片发送失败]"}}));
-                    }
-                },
+                }
             }
         }
         let params = if mtype == "group" {
@@ -1993,7 +2135,6 @@ impl OpenQq {
             None => "暂无会话".into(),
         }
     }
-
 }
 
 impl App for OpenQq {
@@ -2020,7 +2161,10 @@ impl App for OpenQq {
         // 让过渡动画连续跑，方便不用鼠标也能量帧率（自动化测帧只认这个）。
         if util::env_os("DEMO_CYCLE").is_some() {
             let now = std::time::Instant::now();
-            if self.demo_at.is_none_or(|t| now.duration_since(t).as_millis() >= 700) {
+            if self
+                .demo_at
+                .is_none_or(|t| now.duration_since(t).as_millis() >= 700)
+            {
                 self.demo_at = Some(now);
                 self.page = self.page.next();
             }
@@ -2044,9 +2188,11 @@ impl App for OpenQq {
         if !self.tick_waker_started {
             self.tick_waker_started = true;
             let w = ui.waker();
-            std::thread::spawn(move || loop {
-                std::thread::sleep(std::time::Duration::from_secs(3));
-                w.wake();
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    w.wake();
+                }
             });
         }
         if self.pending_connect {
@@ -2078,22 +2224,40 @@ impl App for OpenQq {
         }
         self.drain();
         ui.row().fill().children(|ui| {
-            // 侧边栏
-            let side_bg = ui.theme().background.alpha(if self.look.has_wall() { 0.55 } else { 1.0 });
-            ui.column().w(200).h_fill().p(8).gap(2).bg(side_bg).children(|ui| {
-                ui.sidebar_label("RustQQ");
-                ui.sidebar_item(&mut self.page, Page::Messages, "消息").icon(IconName::MessageSquare);
-                ui.sidebar_item(&mut self.page, Page::Events, "日志").icon(IconName::Terminal);
-                ui.sidebar_item(&mut self.page, Page::Plugins, "插件").icon(IconName::Braces);
-                ui.sidebar_item(&mut self.page, Page::Persona, "人格").icon(IconName::User);
-                ui.sidebar_item(&mut self.page, Page::Look, "外观").icon(IconName::Palette);
-                ui.sidebar_item(&mut self.page, Page::Connections, "连接").icon(IconName::Link);
-                ui.sidebar_item(&mut self.page, Page::Workbench, "工作台").icon(IconName::Zap);
-                ui.sidebar_item(&mut self.page, Page::Settings, "设置").icon(IconName::Settings);
-                ui.sidebar_item(&mut self.page, Page::About, "关于").icon(IconName::Info);
-                ui.spacer();
-                ui.sidebar_label(format!("状态：{}", self.status));
-            });
+            // 侧边栏：壁纸模式下别太透，非选中项的文字要压得住背景图。
+            let side_bg =
+                ui.theme()
+                    .background
+                    .alpha(if self.look.has_wall() { 0.72 } else { 1.0 });
+            ui.column()
+                .w(200)
+                .h_fill()
+                .p(8)
+                .gap(2)
+                .bg(side_bg)
+                .children(|ui| {
+                    ui.sidebar_label("RustQQ");
+                    ui.sidebar_item(&mut self.page, Page::Messages, "消息")
+                        .icon(IconName::MessageSquare);
+                    ui.sidebar_item(&mut self.page, Page::Events, "日志")
+                        .icon(IconName::Terminal);
+                    ui.sidebar_item(&mut self.page, Page::Plugins, "插件")
+                        .icon(IconName::Braces);
+                    ui.sidebar_item(&mut self.page, Page::Persona, "人格")
+                        .icon(IconName::User);
+                    ui.sidebar_item(&mut self.page, Page::Look, "外观")
+                        .icon(IconName::Palette);
+                    ui.sidebar_item(&mut self.page, Page::Connections, "连接")
+                        .icon(IconName::Link);
+                    ui.sidebar_item(&mut self.page, Page::Workbench, "工作台")
+                        .icon(IconName::Zap);
+                    ui.sidebar_item(&mut self.page, Page::Settings, "设置")
+                        .icon(IconName::Settings);
+                    ui.sidebar_item(&mut self.page, Page::About, "关于")
+                        .icon(IconName::Info);
+                    ui.spacer();
+                    ui.sidebar_label(format!("状态：{}", self.status));
+                });
             // 主区域
             ui.column().fill().children(|ui| {
                 ui.row().w_fill().px(16).py(10).gap(10).children(|ui| {
@@ -2130,47 +2294,37 @@ impl App for OpenQq {
                     }
                 });
                 ui.separator();
-                // 页面切换过渡：按侧栏顺序决定横向方向，新页面横向滑入 + 轻微上浮 + 淡入。
+                // 页面切换过渡：只沿 y 轴滑一小段 + 淡入，走一条直线。
+                // 原来横竖两轴各配一条曲线（横 12px + 上浮回弹 18px），合成出来是条斜线，
+                // 起手先横向偏出去、纵向再出溜一下，看着像脱离主轨道；横向那点位移还会
+                // 让页面白纸和侧栏之间闪出一条壁纸缝。页面的"轨道"就是这条竖轴，别横着晃。
                 if self.last_page != Some(self.page) {
-                    self.page_dir = self.last_page.map_or(0.0, |old| {
-                        if self.page.nav_index() > old.nav_index() {
-                            1.0
-                        } else {
-                            -1.0
-                        }
-                    });
                     self.last_page = Some(self.page);
                     self.page_born = Some(std::time::Instant::now());
                 }
-                let pt = self
-                    .page_born
-                    .map_or(1.0, |t| appear_t(t, APPEAR_SEC));
+                let pt = self.page_born.map_or(1.0, |t| appear_t(t, APPEAR_SEC));
                 if pt < 1.0 {
                     ui.request_repaint();
                 }
                 let pe = ease_out(pt);
-                // 轻微回弹的上浮：比纯 cubic 多一点"落定"的手感
-                let pdy = (1.0 - ease_back(pt)) * 18.0;
-                let pdx = (1.0 - pe) * 12.0 * self.page_dir;
+                let pdy = (1.0 - pe) * 14.0;
                 let popacity = 0.55 + 0.45 * pe;
                 let page = self.page;
                 ui.column()
                     .fill()
-                    .offset(pdx, pdy)
+                    .offset(0.0, pdy)
                     .opacity(popacity)
-                    .children(|ui| {
-                    match page {
+                    .children(|ui| match page {
                         Page::Messages => self.messages_page(ui),
                         Page::Events => self.events_page(ui),
-                        Page::Plugins => self.plugins_page(ui),
-                        Page::Persona => self.persona_page(ui),
-                        Page::Look => self.look_page(ui),
-                        Page::Connections => self.connections_page(ui),
+                        Page::Plugins => page_sheet(ui, |ui| self.plugins_page(ui)),
+                        Page::Persona => page_sheet(ui, |ui| self.persona_page(ui)),
+                        Page::Look => page_sheet(ui, |ui| self.look_page(ui)),
+                        Page::Connections => page_sheet(ui, |ui| self.connections_page(ui)),
                         Page::Workbench => self.workbench_page(ui),
                         Page::Settings => self.settings_page(ui),
-                        Page::About => self.about_page(ui),
-                    }
-                });
+                        Page::About => page_sheet(ui, |ui| self.about_page(ui)),
+                    });
                 ui.separator();
                 // 消息输入栏（仅消息页）
                 if self.page == Page::Messages {
@@ -2210,7 +2364,9 @@ impl App for OpenQq {
                         }
                     }
                     ui.row().w_fill().px(16).py(10).gap(8).children(|ui| {
-                        ui.text(format!("→ {}", self.target_label())).text_sm().muted();
+                        ui.text(format!("→ {}", self.target_label()))
+                            .text_sm()
+                            .muted();
                         let submitted = ui
                             .text_input(&mut self.draft)
                             .placeholder("输入消息，回车发送…")
@@ -2231,8 +2387,11 @@ impl App for OpenQq {
                         for p in picked {
                             if let Some((mtype, id)) = self.effective_target() {
                                 let path = p.to_string_lossy().to_string();
-                                let ok = self
-                                    .enqueue_segs(mtype, id, &vec![Segment::Image(path.clone())]);
+                                let ok = self.enqueue_segs(
+                                    mtype,
+                                    id,
+                                    &vec![Segment::Image(path.clone())],
+                                );
                                 self.push_msg(Msg {
                                     from: "我".into(),
                                     time: "现在".into(),
@@ -2389,7 +2548,11 @@ impl Drop for ExitLog {
 fn append_exit(msg: &str) {
     use std::io::Write;
     let path = util::app_dir().join("rustqq-exit.log");
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
         let _ = writeln!(
             f,
             "{} {}",
@@ -2536,7 +2699,12 @@ mod wake_tests {
         // 真 @ 了机器人：回
         assert!(OpenQq::group_wake(true, false, "大肥鱼", "随便说点"));
         // 没 @ 机器人，只是消息里有 [CQ:at（@ 的别人）：不回
-        assert!(!OpenQq::group_wake(false, false, "大肥鱼", "[CQ:at,qq=123] 你好"));
+        assert!(!OpenQq::group_wake(
+            false,
+            false,
+            "大肥鱼",
+            "[CQ:at,qq=123] 你好"
+        ));
         // 喊名字但开关关着：不回
         assert!(!OpenQq::group_wake(false, false, "大肥鱼", "大肥鱼在吗"));
         // 喊名字且开关开着：回
@@ -2581,7 +2749,8 @@ mod wake_tests {
         // 禁言带群号：白名单群照常执行，别的群拦下
         let mute = serde_json::json!({"action": "set_group_ban", "params": {"group_id": 20000002}});
         assert!(app.action_allowed(&mute));
-        let mute_other = serde_json::json!({"action": "set_group_ban", "params": {"group_id": 20003}});
+        let mute_other =
+            serde_json::json!({"action": "set_group_ban", "params": {"group_id": 20003}});
         assert!(!app.action_allowed(&mute_other));
         // 发说说没有目标会话，测试期一律拦
         let qzone = serde_json::json!({"action": "qzone_publish", "params": {"content": "hi"}});

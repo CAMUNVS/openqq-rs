@@ -5,7 +5,7 @@
 use super::*;
 use crate::util::clip;
 use cpui::Ui;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 /// 从事件 detail 文本里宽松抠一个数字字段（detail 是 JSON 文本的截断片段，
@@ -15,7 +15,10 @@ fn pick_i64(text: &str, key: &str) -> Option<i64> {
     let i = text.find(&pat)?;
     let rest = &text[i + pat.len()..];
     let s = rest.trim_start().trim_start_matches('"');
-    let num: String = s.chars().take_while(|c| c.is_ascii_digit() || *c == '-').collect();
+    let num: String = s
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '-')
+        .collect();
     num.parse().ok()
 }
 
@@ -40,7 +43,11 @@ fn today() -> String {
     let mut y = 1970;
     let mut d = days;
     loop {
-        let len = if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 { 366 } else { 365 };
+        let len = if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 {
+            366
+        } else {
+            365
+        };
         if d < len {
             break;
         }
@@ -48,7 +55,24 @@ fn today() -> String {
         y += 1;
     }
     let mut m = 1;
-    let md = [31, if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let md = [
+        31,
+        if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 {
+            29
+        } else {
+            28
+        },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
     for len in md {
         if d < len {
             break;
@@ -106,13 +130,31 @@ fn reply_out(v: &str, text: &str) -> Out {
 static KEYWORD_FIELDS: &[Field] = &[
     select("mode", "匹配方式", "", "包含", &["包含", "全等", "前缀"]),
     boolean("case", "区分大小写", "", false),
-    select("multi", "多条命中", "一句话里有多个关键词时", "只回第一条", &["只回第一条", "全部回复", "随机一条"]),
+    select(
+        "multi",
+        "多条命中",
+        "一句话里有多个关键词时",
+        "只回第一条",
+        &["只回第一条", "全部回复", "随机一条"],
+    ),
     int("cooldown", "冷却", "同一会话同一人", 0, 0, 600, "秒"),
 ];
 
 static KEYWORD_CMDS: &[Cmd] = &[
-    Cmd { name: "关键词", aliases: &["kw"], usage: "/关键词 加 <词>|<回复> · /关键词 删 <词> · /关键词 列表", desc: "管理关键词自动回复", cooldown: 1 },
-    Cmd { name: "回复", aliases: &[], usage: "/回复 你好|喵～", desc: "加一条关键词回复（同 /关键词 加）", cooldown: 1 },
+    Cmd {
+        name: "关键词",
+        aliases: &["kw"],
+        usage: "/关键词 加 <词>|<回复> · /关键词 删 <词> · /关键词 列表",
+        desc: "管理关键词自动回复",
+        cooldown: 1,
+    },
+    Cmd {
+        name: "回复",
+        aliases: &[],
+        usage: "/回复 你好|喵～",
+        desc: "加一条关键词回复（同 /关键词 加）",
+        cooldown: 1,
+    },
 ];
 
 impl Plugin for KeywordReply {
@@ -170,12 +212,19 @@ impl Plugin for KeywordReply {
                     let mut s = String::from("关键词规则：\n");
                     for (i, r) in rows.iter().enumerate() {
                         let off = if r.on { "" } else { " (已停用)" };
-                        s.push_str(&format!("{}. {} → {}{off}\n", i + 1, r.cell(0), clip(r.cell(1), 30)));
+                        s.push_str(&format!(
+                            "{}. {} → {}{off}\n",
+                            i + 1,
+                            r.cell(0),
+                            clip(r.cell(1), 30)
+                        ));
                     }
                     out.push(Out::text(s.trim_end().to_string()));
                 }
             }
-            _ => out.push(Out::text("用法：/关键词 加 <词>|<回复> · /关键词 删 <词> · /关键词 列表")),
+            _ => out.push(Out::text(
+                "用法：/关键词 加 <词>|<回复> · /关键词 删 <词> · /关键词 列表",
+            )),
         }
         out
     }
@@ -186,14 +235,22 @@ impl Plugin for KeywordReply {
         }
         let mode = self.cfg.s("mode");
         let case = self.cfg.b("case");
-        let hay = if case { text.to_string() } else { text.to_lowercase() };
+        let hay = if case {
+            text.to_string()
+        } else {
+            text.to_lowercase()
+        };
         // 命中的回复（保持规则添加顺序）；停用或关键词为空的行不参与
         let rows = self.rules_now();
         let hits: Vec<&str> = rows
             .iter()
             .filter(|r| r.on && !r.cell(0).trim().is_empty())
             .filter(|r| {
-                let k = if case { r.cell(0).to_string() } else { r.cell(0).to_lowercase() };
+                let k = if case {
+                    r.cell(0).to_string()
+                } else {
+                    r.cell(0).to_lowercase()
+                };
                 match mode {
                     "全等" => hay == k,
                     "前缀" => hay.starts_with(&k),
@@ -395,12 +452,22 @@ static WELCOME_FIELDS: &[Field] = &[
     boolean("at_new", "同时 @ 新成员", "", true),
     int("delay", "延迟发送", "防刷屏，0 表示立即", 0, 0, 60, "秒"),
     boolean("bye", "退群通知", "", false),
-    multi("bye_template", "退群文案", "{name} {qq} {group} 可用", "{name} 离开了本群", 2),
+    multi(
+        "bye_template",
+        "退群文案",
+        "{name} {qq} {group} 可用",
+        "{name} 离开了本群",
+        2,
+    ),
 ];
 
-static WELCOME_CMDS: &[Cmd] = &[
-    Cmd { name: "欢迎语", aliases: &["welcome"], usage: "/欢迎语 设置 <模板> · 加 <模板> · 删 <序号> · 查看", desc: "管理入群欢迎语（{name} {qq} {group} 可用）", cooldown: 1 },
-];
+static WELCOME_CMDS: &[Cmd] = &[Cmd {
+    name: "欢迎语",
+    aliases: &["welcome"],
+    usage: "/欢迎语 设置 <模板> · 加 <模板> · 删 <序号> · 查看",
+    desc: "管理入群欢迎语（{name} {qq} {group} 可用）",
+    cooldown: 1,
+}];
 
 impl Plugin for Welcome {
     fn id(&self) -> &'static str {
@@ -480,7 +547,9 @@ impl Plugin for Welcome {
                 s.push_str("（{name} {qq} {group} 会被替换，多条时随机挑）");
                 vec![Out::text(s)]
             }
-            _ => vec![Out::text("用法：/欢迎语 设置|加 <模板> · /欢迎语 删 <序号> · /欢迎语 查看")],
+            _ => vec![Out::text(
+                "用法：/欢迎语 设置|加 <模板> · /欢迎语 删 <序号> · /欢迎语 查看",
+            )],
         }
     }
     fn on_event(&mut self, kind: &str, detail: &str) -> Vec<Out> {
@@ -493,7 +562,11 @@ impl Plugin for Welcome {
         }
         let uid = pick_i64(detail, "user_id").unwrap_or(0);
         let gid = pick_i64(detail, "group_id").unwrap_or(0);
-        let tpl = if joined { self.tpl() } else { self.cfg.s("bye_template").to_string() };
+        let tpl = if joined {
+            self.tpl()
+        } else {
+            self.cfg.s("bye_template").to_string()
+        };
         let text = tpl
             .replace("{name}", &format!("[{uid}]"))
             .replace("{qq}", &uid.to_string())
@@ -546,7 +619,9 @@ impl Plugin for Welcome {
             .unwrap_or(DEFAULT_WELCOME);
         let n = rows.iter().filter(|r| r.on).count();
         if n > 1 {
-            ui.text(format!("预览（{n} 套随机）：{first}")).text_sm().muted();
+            ui.text(format!("预览（{n} 套随机）：{first}"))
+                .text_sm()
+                .muted();
         } else {
             ui.text(format!("预览：{first}")).text_sm().muted();
         }
@@ -711,9 +786,18 @@ impl Plugin for Stats {
         let mut top: Vec<(i64, u64)> = users.iter().map(|(u, c)| (*u, *c)).collect();
         top.sort_by(|a, b| b.1.cmp(&a.1));
         let mut s = if self.cfg.b("show_chars") {
-            format!("📊 本会话：{} 条消息 / {} 字 / {} 位发言人\n发言榜：\n", msgs, chars, users.len())
+            format!(
+                "📊 本会话：{} 条消息 / {} 字 / {} 位发言人\n发言榜：\n",
+                msgs,
+                chars,
+                users.len()
+            )
         } else {
-            format!("📊 本会话：{} 条消息 / {} 位发言人\n发言榜：\n", msgs, users.len())
+            format!(
+                "📊 本会话：{} 条消息 / {} 位发言人\n发言榜：\n",
+                msgs,
+                users.len()
+            )
         };
         for (i, (u, c)) in top.iter().take(top_n).enumerate() {
             s.push_str(&format!("{}. [{}] {} 条\n", i + 1, u, c));
@@ -758,14 +842,22 @@ pub struct Help {
 
 impl Default for Help {
     fn default() -> Self {
-        Self { enabled: true, cfg: Cfg::default() }
+        Self {
+            enabled: true,
+            cfg: Cfg::default(),
+        }
     }
 }
 
 static HELP_FIELDS: &[Field] = &[
     text("prefix", "命令前缀", "帮助里展示的前缀", "/"),
     boolean("show_alias", "显示别名", "例：/签到（打卡、sign）", false),
-    boolean("show_version", "显示版本号", "每组命令后面标插件版本", false),
+    boolean(
+        "show_version",
+        "显示版本号",
+        "每组命令后面标插件版本",
+        false,
+    ),
 ];
 
 static HELP_CMDS: &[Cmd] = &[Cmd {
@@ -826,7 +918,11 @@ impl Plugin for Help {
         let mut last_plugin = "";
         for e in view.cmds {
             if e.plugin != last_plugin {
-                let ver = if show_version { format!(" v{}", e.version) } else { String::new() };
+                let ver = if show_version {
+                    format!(" v{}", e.version)
+                } else {
+                    String::new()
+                };
                 s.push_str(&format!("\n【{}】{ver}\n", e.plugin));
                 last_plugin = e.plugin;
             }
@@ -856,7 +952,10 @@ pub struct Jrrp {
 
 impl Default for Jrrp {
     fn default() -> Self {
-        Self { enabled: true, cfg: Cfg::default() }
+        Self {
+            enabled: true,
+            cfg: Cfg::default(),
+        }
     }
 }
 
@@ -938,7 +1037,10 @@ impl Plugin for Jrrp {
         if self.cfg.b("color") || self.cfg.b("num") {
             let h = hash64(&format!("lucky:{uid}:{today}", uid = ctx.uid));
             if self.cfg.b("color") {
-                s.push_str(&format!("\n幸运色：{}", LUCKY_COLORS[(h % LUCKY_COLORS.len() as u64) as usize]));
+                s.push_str(&format!(
+                    "\n幸运色：{}",
+                    LUCKY_COLORS[(h % LUCKY_COLORS.len() as u64) as usize]
+                ));
             }
             if self.cfg.b("num") {
                 let last = if self.cfg.b("color") { " · " } else { "\n" };
@@ -966,15 +1068,41 @@ pub struct Sign {
 
 static SIGN_FIELDS: &[Field] = &[
     int("base", "基础积分", "每次签到固定给", 10, 1, 1000, "分"),
-    int("rand", "随机浮动", "0 表示不随机；实际再加 0..rand", 20, 0, 100, "分"),
+    int(
+        "rand",
+        "随机浮动",
+        "0 表示不随机；实际再加 0..rand",
+        20,
+        0,
+        100,
+        "分",
+    ),
     int("streak", "连签加成", "每天连签额外加", 2, 0, 100, "分/天"),
     int("top_n", "排行榜条数", "", 10, 1, 50, "人"),
 ];
 
 static SIGN_CMDS: &[Cmd] = &[
-    Cmd { name: "签到", aliases: &["打卡", "sign"], usage: "/签到", desc: "每日签到攒积分", cooldown: 3 },
-    Cmd { name: "积分", aliases: &["我的积分"], usage: "/积分", desc: "查看我的签到积分", cooldown: 3 },
-    Cmd { name: "签到榜", aliases: &["积分榜"], usage: "/签到榜", desc: "积分排行榜", cooldown: 5 },
+    Cmd {
+        name: "签到",
+        aliases: &["打卡", "sign"],
+        usage: "/签到",
+        desc: "每日签到攒积分",
+        cooldown: 3,
+    },
+    Cmd {
+        name: "积分",
+        aliases: &["我的积分"],
+        usage: "/积分",
+        desc: "查看我的签到积分",
+        cooldown: 3,
+    },
+    Cmd {
+        name: "签到榜",
+        aliases: &["积分榜"],
+        usage: "/签到榜",
+        desc: "积分排行榜",
+        cooldown: 5,
+    },
 ];
 
 impl Plugin for Sign {
@@ -1031,7 +1159,9 @@ impl Plugin for Sign {
                 let prev = self.users.get(&ctx.uid).cloned();
                 match prev {
                     Some((d, streak, points, _days)) if d == today => {
-                        vec![Out::text(format!("今天已经签过啦！当前积分 {points}，连签 {streak} 天"))]
+                        vec![Out::text(format!(
+                            "今天已经签过啦！当前积分 {points}，连签 {streak} 天"
+                        ))]
                     }
                     prev => {
                         let (streak, points, days) = match prev {
@@ -1043,11 +1173,13 @@ impl Plugin for Sign {
                             None => (1, 0, 0),
                         };
                         let gain = self.cfg.i("base").max(1) as u64
-                            + (hash64(&format!("sign:{}:{}", ctx.uid, today)) % (self.cfg.i("rand").max(0) as u64 + 1))
+                            + (hash64(&format!("sign:{}:{}", ctx.uid, today))
+                                % (self.cfg.i("rand").max(0) as u64 + 1))
                             + streak.saturating_mul(self.cfg.i("streak").max(0) as u64);
                         let points = points + gain;
                         let days = days + 1;
-                        self.users.insert(ctx.uid, (today.clone(), streak, points, days));
+                        self.users
+                            .insert(ctx.uid, (today.clone(), streak, points, days));
                         self.dirty = true;
                         vec![Out::text(format!(
                             "✅ 签到成功！积分 +{gain}（共 {points}）\n连续签到 {streak} 天，累计 {days} 天"
@@ -1112,9 +1244,30 @@ fn day_num(date: &str) -> i64 {
     let d: i64 = it.next().and_then(|s| s.parse().ok()).unwrap_or(1);
     let mut days = d;
     for yy in 1970..y {
-        days += if (yy % 4 == 0 && yy % 100 != 0) || yy % 400 == 0 { 366 } else { 365 };
+        days += if (yy % 4 == 0 && yy % 100 != 0) || yy % 400 == 0 {
+            366
+        } else {
+            365
+        };
     }
-    let md = [31, if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let md = [
+        31,
+        if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 {
+            29
+        } else {
+            28
+        },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
     for mm in 0..(m - 1).clamp(0, 11) as usize {
         days += md[mm];
     }
@@ -1133,12 +1286,30 @@ static TOOLBOX_FIELDS: &[Field] = &[
     text("city", "默认城市", "发 /天气 不带城市时用它", "资阳"),
     select("unit", "温度单位", "", "摄氏度", &["摄氏度", "华氏度"]),
     int("days", "预报天数", "今天起算", 3, 1, 7, "天"),
-    select("lang", "翻译方向", "", "中↔英", &["中↔英", "中→日", "中→韩", "自动识别"]),
+    select(
+        "lang",
+        "翻译方向",
+        "",
+        "中↔英",
+        &["中↔英", "中→日", "中→韩", "自动识别"],
+    ),
 ];
 
 static TOOLBOX_CMDS: &[Cmd] = &[
-    Cmd { name: "翻译", aliases: &["fy", "translate"], usage: "/翻译 <要翻译的内容>", desc: "中英互译（走大模型）", cooldown: 5 },
-    Cmd { name: "天气", aliases: &["weather"], usage: "/天气 <城市>", desc: "查天气（wttr.in）", cooldown: 5 },
+    Cmd {
+        name: "翻译",
+        aliases: &["fy", "translate"],
+        usage: "/翻译 <要翻译的内容>",
+        desc: "中英互译（走大模型）",
+        cooldown: 5,
+    },
+    Cmd {
+        name: "天气",
+        aliases: &["weather"],
+        usage: "/天气 <城市>",
+        desc: "查天气（wttr.in）",
+        cooldown: 5,
+    },
 ];
 
 impl Plugin for ToolBox {
@@ -1175,8 +1346,12 @@ impl Plugin for ToolBox {
                 let system = match self.cfg.s("lang") {
                     "中→日" => "你是翻译引擎。把用户消息翻译成日语。只输出译文，不解释。",
                     "中→韩" => "你是翻译引擎。把用户消息翻译成韩语。只输出译文，不解释。",
-                    "自动识别" => "你是翻译引擎。自动判断用户消息的语言：不是中文就翻成中文，是中文就翻成英文。只输出译文，不解释。",
-                    _ => "你是翻译引擎。把用户消息在中文和英文之间互译：输入是中文就翻成英文，是英文就翻成中文。只输出译文，不解释。",
+                    "自动识别" => {
+                        "你是翻译引擎。自动判断用户消息的语言：不是中文就翻成中文，是中文就翻成英文。只输出译文，不解释。"
+                    }
+                    _ => {
+                        "你是翻译引擎。把用户消息在中文和英文之间互译：输入是中文就翻成英文，是英文就翻成中文。只输出译文，不解释。"
+                    }
                 };
                 vec![Out::Llm {
                     label: "翻译".into(),
@@ -1226,25 +1401,40 @@ fn fetch_weather(city: &str, unit: &str, days: usize) -> Result<Out, String> {
         .timeout(std::time::Duration::from_secs(15))
         .call()
         .map_err(|e| format!("天气查询失败: {e}"))?;
-    let text = resp.into_string().map_err(|e| format!("读取天气失败: {e}"))?;
+    let text = resp
+        .into_string()
+        .map_err(|e| format!("读取天气失败: {e}"))?;
     let v: Value = serde_json::from_str(&text).map_err(|e| format!("天气数据解析失败: {e}"))?;
     let cur = v
         .pointer("/current_condition/0")
         .ok_or("天气数据里没有当前状况")?;
     let fahrenheit = unit == "华氏度";
-    let (tc, tf) = if fahrenheit { ("temp_F", "FeelsLikeF") } else { ("temp_C", "FeelsLikeC") };
+    let (tc, tf) = if fahrenheit {
+        ("temp_F", "FeelsLikeF")
+    } else {
+        ("temp_C", "FeelsLikeC")
+    };
     let degree = if fahrenheit { "°F" } else { "°C" };
     let get = |p: &str, alt: &str| -> String {
-        cur.pointer(p).and_then(Value::as_str).unwrap_or(alt).to_string()
+        cur.pointer(p)
+            .and_then(Value::as_str)
+            .unwrap_or(alt)
+            .to_string()
     };
     let temp = get(&format!("/{tc}"), "?");
     let feels = get(&format!("/{tf}"), "?");
     let desc = get("/weatherDesc/0/value", "未知");
     let hum = get("/humidity", "?");
     let wind = get("/windspeedKmph", "?");
-    let mut s = format!("🌤 {city} 现在：{desc} {temp}{degree}（体感 {feels}{degree}）\n湿度 {hum}% · 风 {wind}km/h\n");
+    let mut s = format!(
+        "🌤 {city} 现在：{desc} {temp}{degree}（体感 {feels}{degree}）\n湿度 {hum}% · 风 {wind}km/h\n"
+    );
     if let Some(list) = v.get("weather").and_then(Value::as_array) {
-        let (max_key, min_key) = if fahrenheit { ("maxtempF", "test_userempF") } else { ("maxtempC", "test_userempC") };
+        let (max_key, min_key) = if fahrenheit {
+            ("maxtempF", "test_userempF")
+        } else {
+            ("maxtempC", "test_userempC")
+        };
         for (i, d) in list.iter().take(days.clamp(1, 7)).enumerate() {
             let label = ["今天", "明天", "后天"].get(i).copied().unwrap_or("之后");
             let max = d.get(max_key).and_then(Value::as_str).unwrap_or("?");
@@ -1284,19 +1474,79 @@ pub struct ModTool {
 }
 
 static MOD_FIELDS: &[Field] = &[
-    int("mute", "默认禁言时长", "不带分钟数时用", 10, 1, 1440, "分钟"),
-    int("mute_max", "禁言上限", "超过按上限算", 43200, 1, 43200, "分钟"),
-    int("recall", "撤回时间窗", "超过就不让撤；0 表示不限", 0, 0, 86400, "秒"),
+    int(
+        "mute",
+        "默认禁言时长",
+        "不带分钟数时用",
+        10,
+        1,
+        1440,
+        "分钟",
+    ),
+    int(
+        "mute_max",
+        "禁言上限",
+        "超过按上限算",
+        43200,
+        1,
+        43200,
+        "分钟",
+    ),
+    int(
+        "recall",
+        "撤回时间窗",
+        "超过就不让撤；0 表示不限",
+        0,
+        0,
+        86400,
+        "秒",
+    ),
     boolean("receipt", "操作回执", "禁言 / 踢人后在群里回一句", true),
 ];
 
 static MOD_CMDS: &[Cmd] = &[
-    Cmd { name: "禁言", aliases: &["mute"], usage: "/禁言 @某人|QQ号 [分钟]", desc: "禁言群成员（默认 10 分钟）", cooldown: 1 },
-    Cmd { name: "解禁", aliases: &["unmute"], usage: "/解禁 @某人|QQ号", desc: "解除禁言", cooldown: 1 },
-    Cmd { name: "踢人", aliases: &["kick"], usage: "/踢人 @某人|QQ号", desc: "移出群聊", cooldown: 1 },
-    Cmd { name: "全员禁言", aliases: &["wholeban"], usage: "/全员禁言 开|关", desc: "开关全员禁言", cooldown: 1 },
-    Cmd { name: "撤回", aliases: &["recall", "del"], usage: "/撤回 [@某人|QQ号]", desc: "撤回某人最近消息（不带参数=撤回命令本身）", cooldown: 1 },
-    Cmd { name: "谁艾特我", aliases: &["whoat"], usage: "/谁艾特我", desc: "看看谁最近 @ 过我", cooldown: 3 },
+    Cmd {
+        name: "禁言",
+        aliases: &["mute"],
+        usage: "/禁言 @某人|QQ号 [分钟]",
+        desc: "禁言群成员（默认 10 分钟）",
+        cooldown: 1,
+    },
+    Cmd {
+        name: "解禁",
+        aliases: &["unmute"],
+        usage: "/解禁 @某人|QQ号",
+        desc: "解除禁言",
+        cooldown: 1,
+    },
+    Cmd {
+        name: "踢人",
+        aliases: &["kick"],
+        usage: "/踢人 @某人|QQ号",
+        desc: "移出群聊",
+        cooldown: 1,
+    },
+    Cmd {
+        name: "全员禁言",
+        aliases: &["wholeban"],
+        usage: "/全员禁言 开|关",
+        desc: "开关全员禁言",
+        cooldown: 1,
+    },
+    Cmd {
+        name: "撤回",
+        aliases: &["recall", "del"],
+        usage: "/撤回 [@某人|QQ号]",
+        desc: "撤回某人最近消息（不带参数=撤回命令本身）",
+        cooldown: 1,
+    },
+    Cmd {
+        name: "谁艾特我",
+        aliases: &["whoat"],
+        usage: "/谁艾特我",
+        desc: "看看谁最近 @ 过我",
+        cooldown: 3,
+    },
 ];
 
 impl Plugin for ModTool {
@@ -1353,11 +1603,15 @@ impl Plugin for ModTool {
                     None => Some((ctx.msg_id.clone(), std::time::Instant::now())),
                 };
                 let Some((msg_id, at)) = found.filter(|(m, _)| !m.is_empty()) else {
-                    return vec![Out::text("没找到可撤回的消息（只能撤回本次运行期间收到的）")];
+                    return vec![Out::text(
+                        "没找到可撤回的消息（只能撤回本次运行期间收到的）",
+                    )];
                 };
                 let window = self.cfg.i("recall").max(0) as u64;
                 if window > 0 && at.elapsed().as_secs() > window {
-                    return vec![Out::text(format!("这条消息超过 {window} 秒了，按当前设置不让撤回"))];
+                    return vec![Out::text(format!(
+                        "这条消息超过 {window} 秒了，按当前设置不让撤回"
+                    ))];
                 }
                 return vec![self.delete_request(ctx, &msg_id, view.chan)];
             }
@@ -1370,7 +1624,12 @@ impl Plugin for ModTool {
                 let mins: i64 = args
                     .split_whitespace()
                     .filter(|t| t.trim_start_matches('@').parse::<i64>().ok() != Some(target))
-                    .find_map(|t| t.trim_start_matches('@').parse().ok().filter(|n: &i64| (1..=43200).contains(n)))
+                    .find_map(|t| {
+                        t.trim_start_matches('@')
+                            .parse()
+                            .ok()
+                            .filter(|n: &i64| (1..=43200).contains(n))
+                    })
                     .unwrap_or_else(|| self.cfg.i("mute").clamp(1, max))
                     .min(max);
                 let receipt = self.cfg.b("receipt");
@@ -1488,14 +1747,22 @@ pub struct Music {
 
 impl Default for Music {
     fn default() -> Self {
-        Self { enabled: true, cfg: Cfg::default() }
+        Self {
+            enabled: true,
+            cfg: Cfg::default(),
+        }
     }
 }
 
 static MUSIC_FIELDS: &[Field] = &[
     int("limit", "搜索条数", "从结果里取前几条", 5, 1, 20, "首"),
     boolean("all", "列出全部结果", "关掉只发第一首", false),
-    text("fallback", "搜不到时的提示", "", "没搜到这首歌，换个关键词试试"),
+    text(
+        "fallback",
+        "搜不到时的提示",
+        "",
+        "没搜到这首歌，换个关键词试试",
+    ),
 ];
 
 static MUSIC_CMDS: &[Cmd] = &[Cmd {
@@ -1575,7 +1842,9 @@ fn search_music(kw: &str, limit: usize, all: bool, fallback: &str) -> Result<Out
         .timeout(std::time::Duration::from_secs(12))
         .call()
         .map_err(|e| format!("搜索失败: {e}"))?;
-    let text = resp.into_string().map_err(|e| format!("读取搜索结果失败: {e}"))?;
+    let text = resp
+        .into_string()
+        .map_err(|e| format!("读取搜索结果失败: {e}"))?;
     let v: Value = serde_json::from_str(&text).map_err(|e| format!("搜索结果解析失败: {e}"))?;
     let songs = v
         .pointer("/result/songs")
@@ -1583,7 +1852,11 @@ fn search_music(kw: &str, limit: usize, all: bool, fallback: &str) -> Result<Out
         .filter(|a| !a.is_empty())
         .ok_or_else(|| fallback.to_string())?;
     let name_of = |song: &Value| -> (String, String, i64) {
-        let name = song.get("name").and_then(Value::as_str).unwrap_or("未知歌曲").to_string();
+        let name = song
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("未知歌曲")
+            .to_string();
         let artists = song
             .get("artists")
             .or_else(|| song.get("ar"))
@@ -1596,14 +1869,25 @@ fn search_music(kw: &str, limit: usize, all: bool, fallback: &str) -> Result<Out
             })
             .unwrap_or_default();
         let id = song.get("id").and_then(Value::as_i64).unwrap_or(0);
-        (name, if artists.is_empty() { "未知歌手".into() } else { artists }, id)
+        (
+            name,
+            if artists.is_empty() {
+                "未知歌手".into()
+            } else {
+                artists
+            },
+            id,
+        )
     };
     let total = songs.len();
     if all {
         let mut s = format!("🎵 搜到 {total} 首：\n");
         for (i, song) in songs.iter().take(limit).enumerate() {
             let (name, artists, id) = name_of(song);
-            s.push_str(&format!("{}. 《{name}》- {artists}\n   https://music.163.com/m/song/{id}\n", i + 1));
+            s.push_str(&format!(
+                "{}. 《{name}》- {artists}\n   https://music.163.com/m/song/{id}\n",
+                i + 1
+            ));
         }
         return Ok(Out::text(s.trim_end().to_string()));
     }
@@ -1738,7 +2022,9 @@ mod tests {
     #[test]
     fn 关键词_群覆盖独立且持久() {
         let mut p = KeywordReply::default();
-        p.load(&serde_json::json!({ "rules": [{ "kw": "全局词", "reply": "全局回复", "on": true }] }));
+        p.load(
+            &serde_json::json!({ "rules": [{ "kw": "全局词", "reply": "全局回复", "on": true }] }),
+        );
 
         // 群 20002 单独改成一套
         p.cfg.set_group(20002);
@@ -1790,10 +2076,28 @@ mod tests {
         sign.enabled = true;
         let c = ctx(10001);
         // 第一次签到
-        let out = sign.on_command(&c, "签到", "", &HostView { cmds: &[], last_image: None, chan: "" });
+        let out = sign.on_command(
+            &c,
+            "签到",
+            "",
+            &HostView {
+                cmds: &[],
+                last_image: None,
+                chan: "",
+            },
+        );
         assert_eq!(out.len(), 1);
         // 同一天再签被拒
-        let out2 = sign.on_command(&c, "签到", "", &HostView { cmds: &[], last_image: None, chan: "" });
+        let out2 = sign.on_command(
+            &c,
+            "签到",
+            "",
+            &HostView {
+                cmds: &[],
+                last_image: None,
+                chan: "",
+            },
+        );
         assert!(sign.users.get(&10001).unwrap().1 >= 1);
         assert_eq!(out2.len(), 1);
     }

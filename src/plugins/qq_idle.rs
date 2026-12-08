@@ -11,10 +11,10 @@
 //! - 多开 QQ 不猜账号：自动模式发现多个窗口时直接报错，要求填 PID；
 //! - 不做定时轮询，不启动 qq-idle-input 的 8765 面板。
 
-use super::config::{boolean, int, multi, text, Cfg, Field};
-use super::{Plugin};
+use super::Plugin;
+use super::config::{Cfg, Field, boolean, int, multi, text};
 use cpui::Ui;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 const ID: &str = "qq-idle-fallback";
@@ -186,11 +186,23 @@ impl QqIdleFallback {
         let (tx, rx) = std::sync::mpsc::channel();
         self.rx = Some(rx);
         self.busy = true;
-        self.note = if action == Action::Send { "发送中…".into() } else { "读取中…".into() };
+        self.note = if action == Action::Send {
+            "发送中…".into()
+        } else {
+            "读取中…".into()
+        };
         let spawned = std::thread::Builder::new()
             .name("rustqq-qq-idle".into())
             .spawn(move || {
-                let result = run(action, pid, &session, max, show_time, &send_text, min_idle_ms);
+                let result = run(
+                    action,
+                    pid,
+                    &session,
+                    max,
+                    show_time,
+                    &send_text,
+                    min_idle_ms,
+                );
                 let _ = tx.send(result);
             });
         if spawned.is_err() {
@@ -283,7 +295,11 @@ impl QqIdleFallback {
                                     x.w,
                                     x.h,
                                     if x.visible { "可见" } else { "隐藏" },
-                                    if x.title.is_empty() { "（无标题）" } else { &x.title }
+                                    if x.title.is_empty() {
+                                        "（无标题）"
+                                    } else {
+                                        &x.title
+                                    }
                                 )
                             })
                             .collect();
@@ -307,7 +323,11 @@ impl QqIdleFallback {
                             .collect();
                         self.note = format!("读到 {} 个会话", s.len());
                     }
-                    IdleResult::Messages { session, items, opened } => {
+                    IdleResult::Messages {
+                        session,
+                        items,
+                        opened,
+                    } => {
                         self.lines = items
                             .iter()
                             .map(|m| {
@@ -326,7 +346,11 @@ impl QqIdleFallback {
                         self.note = format!(
                             "{}「{}」读到 {} 条消息",
                             if opened { "已打开" } else { "当前会话" },
-                            if session.is_empty() { "未命名" } else { &session },
+                            if session.is_empty() {
+                                "未命名"
+                            } else {
+                                &session
+                            },
                             items.len()
                         );
                     }
@@ -432,9 +456,12 @@ impl Plugin for QqIdleFallback {
             ui.text(line.clone()).text_sm();
         }
         if self.lines.len() > max {
-            ui.text(format!("……还有 {} 条，先只显示前 {max} 条", self.lines.len() - max))
-                .text_sm()
-                .muted();
+            ui.text(format!(
+                "……还有 {} 条，先只显示前 {max} 条",
+                self.lines.len() - max
+            ))
+            .text_sm()
+            .muted();
         }
         if self.lines.is_empty() && !self.busy {
             ui.text("点上面的按钮开始；会话名可以留空，先「刷新会话」看名字。")
@@ -508,7 +535,6 @@ impl Plugin for QqIdleFallback {
             .muted();
     }
 
-
     fn take_dirty(&mut self) -> bool {
         std::mem::take(&mut self.dirty)
     }
@@ -527,7 +553,11 @@ impl Plugin for QqIdleFallback {
 
     fn load(&mut self, v: &Value) {
         self.cfg.absorb(v);
-        self.last = v.get("last").and_then(Value::as_str).unwrap_or("").to_string();
+        self.last = v
+            .get("last")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let mut out: Vec<String> = Vec::new();
         if let Some(a) = v.get("whitelist").and_then(Value::as_array) {
             for s in a.iter().filter_map(Value::as_str).map(str::trim) {
@@ -596,7 +626,8 @@ mod uia {
     use super::*;
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::{
-        CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+        CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+        CoUninitialize,
     };
     use windows::Win32::UI::Accessibility::{
         CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationElementArray,
@@ -604,22 +635,21 @@ mod uia {
         TreeScope_Children, TreeScope_Descendants, UIA_CONTROLTYPE_ID, UIA_GroupControlTypeId,
         UIA_InvokePatternId, UIA_TextControlTypeId, UIA_TextPatternId,
     };
-    use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HWND as SysHwnd, LPARAM, RECT};
+    use windows_sys::Win32::Foundation::{BOOL, CloseHandle, HWND as SysHwnd, LPARAM, RECT};
     use windows_sys::Win32::System::SystemInformation::GetTickCount;
     use windows_sys::Win32::System::Threading::{
-        AttachThreadInput, GetCurrentThreadId, OpenProcess,
-        PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+        AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
     };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetLastInputInfo, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
-        KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, LASTINPUTINFO, SendInput, VIRTUAL_KEY, VK_A, VK_CONTROL,
-        VK_DELETE,
+        GetLastInputInfo, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
+        KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, LASTINPUTINFO, SendInput, VIRTUAL_KEY, VK_A,
+        VK_CONTROL, VK_DELETE,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowPlacement, GetWindowRect,
-        GetWindowTextW, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic,
-        IsWindowVisible, SW_RESTORE, SW_SHOWNOACTIVATE, SetForegroundWindow, ShowWindow,
-        WINDOWPLACEMENT,
+        GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+        SW_RESTORE, SW_SHOWNOACTIVATE, SetForegroundWindow, ShowWindow, WINDOWPLACEMENT,
     };
 
     pub fn run(
@@ -640,7 +670,10 @@ mod uia {
         }
         // 最小化的 Chromium 窗口会把无障碍树收成 9 个壳节点；
         // 读会话/打开会话前先“不激活地恢复”，否则会误读成空列表。
-        if matches!(action, Action::Sessions | Action::OpenAndRead | Action::Send) {
+        if matches!(
+            action,
+            Action::Sessions | Action::OpenAndRead | Action::Send
+        ) {
             wake_minimized(pid);
         }
         let win = pick_window(pid)?;
@@ -662,7 +695,11 @@ mod uia {
                 }
                 uia.open_session(target)?;
                 let items = uia.messages(max, show_time)?;
-                Ok(IdleResult::Messages { session: target.to_string(), items, opened: true })
+                Ok(IdleResult::Messages {
+                    session: target.to_string(),
+                    items,
+                    opened: true,
+                })
             }
             Action::Send => {
                 let target = session.trim();
@@ -685,7 +722,12 @@ mod uia {
     pub(super) fn debug_tree(hwnd: isize) -> Result<String, String> {
         let u = Uia::new(hwnd)?;
         let all = u.descendants(&u.root)?;
-        let mut s = format!("root {} / {}；后代 {}\n", class(&u.root), name(&u.root), all.len());
+        let mut s = format!(
+            "root {} / {}；后代 {}\n",
+            class(&u.root),
+            name(&u.root),
+            all.len()
+        );
         for e in all.iter().take(40) {
             s.push_str(&format!(
                 "ct={} class={} name={}\n",
@@ -769,10 +811,18 @@ mod uia {
                 uia.ElementFromHandle(HWND(hwnd as *mut core::ffi::c_void))
                     .map_err(|e| format!("拿到 QQ 窗口的 UIA 根节点失败：{e}"))?
             };
-            Ok(Self { _com: com, uia, root, hwnd })
+            Ok(Self {
+                _com: com,
+                uia,
+                root,
+                hwnd,
+            })
         }
 
-        fn descendants(&self, e: &IUIAutomationElement) -> Result<Vec<IUIAutomationElement>, String> {
+        fn descendants(
+            &self,
+            e: &IUIAutomationElement,
+        ) -> Result<Vec<IUIAutomationElement>, String> {
             let cond = unsafe { self.uia.CreateTrueCondition().map_err(|e| e.to_string())? };
             let arr = unsafe {
                 e.FindAll(TreeScope_Descendants, &cond)
@@ -799,7 +849,9 @@ mod uia {
         /// 并跳过“1条未读”后面的数字角标。
         fn row_content_texts(&self, e: &IUIAutomationElement) -> Vec<String> {
             let mut out = Vec::new();
-            let Ok(kids) = self.children(e) else { return out };
+            let Ok(kids) = self.children(e) else {
+                return out;
+            };
             for k in kids {
                 let ct = control_type(&k);
                 if ct == UIA_TextControlTypeId {
@@ -841,7 +893,10 @@ mod uia {
                 let Some(s) = parse_session_texts(&self.row_texts(e)) else {
                     continue;
                 };
-                if !out.iter().any(|x| x.name == s.name && x.preview == s.preview) {
+                if !out
+                    .iter()
+                    .any(|x| x.name == s.name && x.preview == s.preview)
+                {
                     out.push(s);
                 }
                 if out.len() >= 200 {
@@ -858,7 +913,10 @@ mod uia {
                     let Some(s) = parse_session_texts(&self.row_texts(e)) else {
                         continue;
                     };
-                    if !out.iter().any(|x| x.name == s.name && x.preview == s.preview) {
+                    if !out
+                        .iter()
+                        .any(|x| x.name == s.name && x.preview == s.preview)
+                    {
                         out.push(s);
                     }
                 }
@@ -868,10 +926,9 @@ mod uia {
 
         /// 会话列表在左侧栏；消息气泡也是 Group，不能把气泡当会话行。
         fn in_left_sidebar(&self, e: &IUIAutomationElement) -> bool {
-            let (Ok(root), Ok(r)) = (
-                unsafe { self.root.CurrentBoundingRectangle() },
-                unsafe { e.CurrentBoundingRectangle() },
-            ) else {
+            let (Ok(root), Ok(r)) = (unsafe { self.root.CurrentBoundingRectangle() }, unsafe {
+                e.CurrentBoundingRectangle()
+            }) else {
                 return false;
             };
             let width = root.right - root.left;
@@ -938,7 +995,9 @@ mod uia {
                 }
             }
             let Some(row) = row else {
-                return Err(format!("会话列表里没有「{target}」（只认会话行，不认同名元素）"));
+                return Err(format!(
+                    "会话列表里没有「{target}」（只认会话行，不认同名元素）"
+                ));
             };
             let walker = self.walker()?;
             let mut cur = Some(row);
@@ -1015,7 +1074,11 @@ mod uia {
                     continue;
                 }
                 out.push(Message {
-                    time: if show_time { last_time.clone() } else { String::new() },
+                    time: if show_time {
+                        last_time.clone()
+                    } else {
+                        String::new()
+                    },
                     who: if mine { "我".into() } else { "对方".into() },
                     content: body.join("\n"),
                 });
@@ -1035,10 +1098,9 @@ mod uia {
 
         fn editor_text(&self) -> Option<String> {
             let ed = self.editor().ok()?;
-            let pat = unsafe {
-                ed.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
-            }
-            .ok()?;
+            let pat =
+                unsafe { ed.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) }
+                    .ok()?;
             let range = unsafe { pat.DocumentRange() }.ok()?;
             let text = unsafe { range.GetText(600) }.ok()?;
             Some(text.to_string())
@@ -1151,7 +1213,10 @@ mod uia {
                 return Err("字还留在输入框里，这条没发出去".into());
             }
             let preview: String = text.chars().take(40).collect();
-            Ok(IdleResult::Sent { session: target.to_string(), preview })
+            Ok(IdleResult::Sent {
+                session: target.to_string(),
+                preview,
+            })
         }
     }
 
@@ -1166,7 +1231,10 @@ mod uia {
     }
 
     fn idle_ms() -> u32 {
-        let mut li = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        let mut li = LASTINPUTINFO {
+            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
         if unsafe { GetLastInputInfo(&mut li) } != 0 {
             unsafe { GetTickCount().wrapping_sub(li.dwTime) }
         } else {
@@ -1183,8 +1251,9 @@ mod uia {
         let mut fg_pid = 0u32;
         let fg_thread = unsafe { GetWindowThreadProcessId(fg, &mut fg_pid) };
         let me = unsafe { GetCurrentThreadId() };
-        let attached =
-            fg_thread != 0 && fg_thread != me && unsafe { AttachThreadInput(me, fg_thread, 1) } != 0;
+        let attached = fg_thread != 0
+            && fg_thread != me
+            && unsafe { AttachThreadInput(me, fg_thread, 1) } != 0;
         if unsafe { IsIconic(target) } != 0 {
             unsafe { ShowWindow(target, SW_RESTORE) };
             std::thread::sleep(std::time::Duration::from_millis(150));
@@ -1265,14 +1334,22 @@ mod uia {
     }
 
     fn class(e: &IUIAutomationElement) -> String {
-        unsafe { e.CurrentClassName().map(|s| s.to_string()).unwrap_or_default() }
+        unsafe {
+            e.CurrentClassName()
+                .map(|s| s.to_string())
+                .unwrap_or_default()
+        }
     }
 
     fn control_type(e: &IUIAutomationElement) -> UIA_CONTROLTYPE_ID {
         unsafe { e.CurrentControlType().unwrap_or(UIA_CONTROLTYPE_ID(0)) }
     }
 
-    fn ancestor_has_class(walker: &IUIAutomationTreeWalker, e: &IUIAutomationElement, prefix: &str) -> bool {
+    fn ancestor_has_class(
+        walker: &IUIAutomationTreeWalker,
+        e: &IUIAutomationElement,
+        prefix: &str,
+    ) -> bool {
         let mut cur = unsafe { walker.GetParentElement(e).ok() };
         for _ in 0..12 {
             let Some(p) = cur else { return false };
@@ -1338,7 +1415,9 @@ mod uia {
             let slot = best.entry(w.pid).or_insert((0, w.clone()));
             let better = score > slot.0
                 || (score == slot.0 && w.visible && !slot.1.visible)
-                || (score == slot.0 && w.visible == slot.1.visible && w.w * w.h > slot.1.w * slot.1.h);
+                || (score == slot.0
+                    && w.visible == slot.1.visible
+                    && w.w * w.h > slot.1.w * slot.1.h);
             if better {
                 *slot = (score, w);
             }
@@ -1346,14 +1425,24 @@ mod uia {
         if best.len() > 1 {
             let list = best
                 .values()
-                .map(|(_, w)| format!("PID {} {}", w.pid, if w.title.is_empty() { "QQ" } else { &w.title }))
+                .map(|(_, w)| {
+                    format!(
+                        "PID {} {}",
+                        w.pid,
+                        if w.title.is_empty() { "QQ" } else { &w.title }
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join("；");
             return Err(format!(
                 "同时找到多个 QQ 账号窗口，不猜账号：{list}。请在设置里填 QQ 进程 PID。"
             ));
         }
-        Ok(best.into_values().next().map(|(_, w)| w).expect("至少一个窗口"))
+        Ok(best
+            .into_values()
+            .next()
+            .map(|(_, w)| w)
+            .expect("至少一个窗口"))
     }
 
     fn tree_size(hwnd: isize) -> usize {
@@ -1397,9 +1486,18 @@ mod uia {
         }
         let mut title_buf = vec![0u16; unsafe { GetWindowTextLengthW(hwnd) as usize + 1 }];
         let tn = unsafe { GetWindowTextW(hwnd, title_buf.as_mut_ptr(), title_buf.len() as i32) };
-        let title = if tn > 0 { String::from_utf16_lossy(&title_buf[..tn as usize]) } else { String::new() };
+        let title = if tn > 0 {
+            String::from_utf16_lossy(&title_buf[..tn as usize])
+        } else {
+            String::new()
+        };
 
-        let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
         if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
             return None;
         }
@@ -1530,7 +1628,11 @@ mod tests {
 
     #[test]
     fn 结果行会把时间放在前面() {
-        let m = Message { time: "18:21".into(), who: "对方".into(), content: "在吗".into() };
+        let m = Message {
+            time: "18:21".into(),
+            who: "对方".into(),
+            content: "在吗".into(),
+        };
         let mut line = String::new();
         if !m.time.is_empty() {
             line.push('[');
@@ -1571,7 +1673,9 @@ mod tests {
         #[cfg(windows)]
         {
             let scan = uia::run(Action::Scan, 0, "", 1, true, "", 0).expect("扫描 QQ 窗口");
-            let IdleResult::Windows(wins) = scan else { panic!("scan 返回类型不对") };
+            let IdleResult::Windows(wins) = scan else {
+                panic!("scan 返回类型不对")
+            };
             eprintln!("QQ 窗口：{wins:#?}");
             assert!(!wins.is_empty());
             let pid = wins[0].pid;
@@ -1582,7 +1686,11 @@ mod tests {
                 }
             }
             match uia::run(Action::Sessions, pid, "", 1, true, "", 0) {
-                Ok(IdleResult::Sessions(s)) => eprintln!("会话 {} 个：{:?}", s.len(), s.iter().take(5).collect::<Vec<_>>()),
+                Ok(IdleResult::Sessions(s)) => eprintln!(
+                    "会话 {} 个：{:?}",
+                    s.len(),
+                    s.iter().take(5).collect::<Vec<_>>()
+                ),
                 Ok(_) => panic!("sessions 返回类型不对"),
                 Err(e) => eprintln!("会话读取失败（可能 QQ 主窗未渲染）：{e}"),
             }

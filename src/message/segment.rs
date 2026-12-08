@@ -18,7 +18,10 @@ pub struct Segment {
 
 impl Segment {
     pub fn new(kind: impl Into<String>) -> Self {
-        Self { kind: kind.into(), data: BTreeMap::new() }
+        Self {
+            kind: kind.into(),
+            data: BTreeMap::new(),
+        }
     }
 
     pub fn with(mut self, key: &str, value: impl Into<Value>) -> Self {
@@ -144,7 +147,9 @@ mod tests {
 
     #[test]
     fn scalar_types() {
-        let seg = Segment::new("image").with("file", "a.png").with("size", 1024);
+        let seg = Segment::new("image")
+            .with("file", "a.png")
+            .with("size", 1024);
         assert_eq!(seg.get_scalar("file").as_deref(), Some("a.png"));
         assert_eq!(seg.get_scalar("size").as_deref(), Some("1024"));
         assert_eq!(seg.get_scalar("missing"), None);

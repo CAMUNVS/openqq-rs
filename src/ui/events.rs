@@ -8,6 +8,14 @@ use crate::*;
 
 /// 日志面板内边距；滚动条和视口共用，保证滑轨贴边。
 const LOG_PAD: f32 = 10.0;
+/// 右侧给滚动条留的槽位：和其余页面同一个常量，切页时正文右边界不跳。
+const LOG_GUTTER: f32 = scroll::GUTTER;
+/// 清空后「撤销」提示保留多久。
+const UNDO_SEC: f32 = 6.0;
+/// 撤销栈最多几层：连续清空不静默丢上一批，再多就只留最近几批。
+const UNDO_MAX: usize = 3;
+/// scroll_thumb 的动画槽位（日志页）。
+const LOG_THUMB_SLOT: usize = 1;
 
 impl OpenQq {
     pub(crate) fn events_page(&mut self, ui: &mut Ui<'_>) {
@@ -16,61 +24,130 @@ impl OpenQq {
         if !self.log_waker_started {
             self.log_waker_started = true;
             let w = ui.waker();
-            std::thread::spawn(move || loop {
-                std::thread::sleep(std::time::Duration::from_secs(1));
-                w.wake();
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    w.wake();
+                }
             });
         }
         let theme = ui.theme();
         let follow_before = self.log_follow;
         let mut clear = false;
+        let mut undo = false;
         let mut jump_bottom = false;
+        let mut search_focused = false;
 
-        ui.row().w_fill().gap(10).pb(8).items_center().children(|ui| {
-            ui.text("事件 / 服务 / 应用输出 · 从上往下")
-                .text_sm()
-                .muted();
-            ui.spacer();
-            ui.text_input(&mut self.log_filter)
-                .placeholder("搜索日志")
-                .w(240);
-            ui.checkbox(&mut self.log_follow, "自动滚动");
-            if ui.button("清空").small().ghost().clicked() {
-                clear = true;
-            }
+        // 计数行在工具条里，先读一次日志；点了清空 / 撤销之后再重读。
+        let q = self.log_filter.trim().to_lowercase();
+        let mut lines = logs::tail(logs::CAP);
+        let total_count = lines.len();
+        let shown_count = lines
+            .iter()
+            .filter(|line| q.is_empty() || line.to_lowercase().contains(&q))
+            .count();
+
+        // 工具条也压在壁纸上：浅灰字配粉色背景读不清，整条给一层实心底。
+        ui.container(
+            Style::column()
+                .w_fill()
+                .gap(6)
+                .p(10.0)
+                .bg(look::content_surface(&theme))
+                .border(1, theme.border)
+                .rounded(theme.radius_lg),
+        )
+        .children(|ui| {
+            ui.row().w_fill().gap(10).items_center().children(|ui| {
+                ui.text("事件 / 服务 / 应用输出 · 从上往下")
+                    .text_sm()
+                    .text_color(theme.foreground.alpha(0.72));
+                ui.spacer();
+                search_focused = ui
+                    .text_input(&mut self.log_filter)
+                    .placeholder("搜索日志")
+                    .w(240)
+                    .response()
+                    .focused();
+                ui.checkbox(&mut self.log_follow, "自动滚动");
+                if ui.button("清空").small().ghost().clicked() {
+                    clear = true;
+                }
+                // 清空后的撤销提示：几秒内点「撤销」把日志放回去。
+                if let Some((removed, at)) = self.log_undo.last() {
+                    if at.elapsed().as_secs_f32() < UNDO_SEC {
+                        let layers = self.log_undo.len();
+                        let text = if layers > 1 {
+                            format!("已清空 {} 行（可撤销 {layers} 批）", removed.len())
+                        } else {
+                            format!("已清空 {} 行", removed.len())
+                        };
+                        ui.text(text).text_sm().muted();
+                        if ui.button("撤销").small().ghost().clicked() {
+                            undo = true;
+                        }
+                    }
+                }
+            });
+
+            ui.row().w_fill().gap(8).items_center().children(|ui| {
+                ui.text(format!("{shown_count} 行"))
+                    .text_sm()
+                    .text_color(theme.foreground.alpha(0.72));
+                if !q.is_empty() {
+                    ui.text(format!("筛选自 {total_count} 行"))
+                        .text_sm()
+                        .text_color(theme.foreground.alpha(0.72));
+                }
+                ui.spacer();
+                ui.text("Home / End 跳到首 / 尾")
+                    .text_sm()
+                    .text_color(theme.foreground.alpha(0.72));
+            });
         });
+        // 工具条和日志面板之间留 8px（Style 没有 margin，用一条定高空白顶一下）。
+        ui.container(Style::column().w_fill().h(8.0))
+            .children(|_| {});
 
         // 从关到开时立即吸底；否则用户可能停在历史里以为按钮没生效。
         if self.log_follow && !follow_before {
             self.ev_scroll.jump_to_bottom();
         }
+        // 清空可撤销：快照压栈，UNDO_SEC 内点「撤销」把最近一批放回去。
         if clear {
-            logs::clear();
+            let removed = logs::drain();
+            if !removed.is_empty() {
+                self.log_undo.push((removed, std::time::Instant::now()));
+                if self.log_undo.len() > UNDO_MAX {
+                    self.log_undo.remove(0);
+                }
+            }
             self.ev_scroll.jump_to_bottom();
         }
+        if undo {
+            if let Some((removed, _)) = self.log_undo.pop() {
+                logs::restore(removed);
+                self.ev_scroll.jump_to_bottom();
+            }
+        }
+        // 过期的快照直接丢，不占内存。
+        self.log_undo
+            .retain(|(_, at)| at.elapsed().as_secs_f32() < UNDO_SEC);
 
-        let lines = logs::tail(logs::CAP);
-        let q = self.log_filter.trim().to_lowercase();
+        if clear || undo {
+            // 计数行已经画完了，这里只把面板要用的行换成最新状态。
+            lines = logs::tail(logs::CAP);
+        }
         let shown: Vec<&String> = lines
             .iter()
             .filter(|line| q.is_empty() || line.to_lowercase().contains(&q))
             .collect();
 
-        ui.row().w_fill().gap(8).pb(6).items_center().children(|ui| {
-            ui.text(format!("{} 行", shown.len())).text_sm().muted();
-            if !q.is_empty() {
-                ui.text(format!("筛选自 {} 行", lines.len()))
-                    .text_sm()
-                    .muted();
-            }
-            ui.spacer();
-            ui.text("Home / End").text_sm().muted();
-        });
-
         let mut panel = Style::column()
             .w_fill()
             .fill()
-            .bg(theme.surface)
+            // 日志是高信息密度区域：壁纸模式下也用不透明底色，背景图不能透进正文列。
+            .bg(look::content_surface(&theme))
             .border(1, theme.border)
             .rounded(theme.radius_lg)
             .shadow(12, 2, theme.shadow);
@@ -93,7 +170,10 @@ impl OpenQq {
                     auto: self.log_follow,
                     gap: 0.0,
                     pad: LOG_PAD,
+                    gutter: LOG_GUTTER,
                     align_end: false,
+                    // 搜索框聚焦时 Home / End / PageUp / PageDown 归输入框，别抢。
+                    keys: !search_focused,
                     ..scroll::ScrollOpts::default()
                 },
                 |ui| {
@@ -102,19 +182,22 @@ impl OpenQq {
                     }
                 },
             );
-            // 和消息页同一套滚动条，槽位 1 是日志。
-            self.scroll_thumb(ui, &info, LOG_PAD, 1);
+            // 先画「回到底部」，滚动条要让开它的位置；和消息页共用同一套规格。
+            let mut btn = None;
             if !info.at_bottom {
-                let bx = info.view.0 + info.view.2 - 132.0;
-                let by = info.view.1 + info.view.3 - 52.0;
-                ui.overlay(Place::At(bx, by)).children(|ui| {
-                    if ui.button("回到底部 ↓").small().primary().clicked() {
-                        jump_bottom = true;
-                    }
-                });
+                let (rect, clicked) =
+                    float_jump_button(ui, &info, "回到底部 ↓", &mut self.ev_jump_since);
+                btn = rect;
+                if clicked {
+                    jump_bottom = true;
+                }
+            } else {
+                self.ev_jump_since = None;
             }
+            scroll_thumb(ui, &mut self.ev_scroll, &info, LOG_PAD, LOG_THUMB_SLOT, btn);
         });
         if jump_bottom {
+            self.ev_jump_since = None;
             self.ev_scroll.jump_to_bottom();
         }
     }
@@ -129,30 +212,42 @@ fn log_row(ui: &mut Ui<'_>, line: &str, theme: Theme) {
         || lower.contains("error")
         || lower.contains("panic")
         || lower.contains("failed");
+    // 正文原来 0.86 的灰在白底上只有 4.1:1；来源标签直接用装饰粉只有 1.3:1。
+    // 标签改用数据色（往前景混 35%），正文提到 0.95。
     let text_color = if danger {
         theme.danger
     } else {
-        theme.foreground.alpha(0.86)
+        theme.foreground.alpha(0.95)
     };
-    ui.row().w_fill().gap(10).py(1.0).items_start().children(|ui| {
-        ui.text(if time.is_empty() { "" } else { &time })
-            .mono()
-            .text_sm()
-            .muted()
-            .w(58)
-            .truncate();
-        ui.text(&tag)
-            .mono()
-            .text_sm()
-            .text_color(if danger { theme.danger } else { theme.accent })
-            .w(82)
-            .truncate();
-        ui.text(text)
-            .mono()
-            .text_sm()
-            .text_color(text_color)
-            .w_fill();
-    });
+    let tag_color = if danger {
+        theme.danger
+    } else {
+        look::data_accent(&theme)
+    };
+    ui.row()
+        .w_fill()
+        .gap(10)
+        .py(1.0)
+        .items_start()
+        .children(|ui| {
+            ui.text(if time.is_empty() { "" } else { &time })
+                .mono()
+                .text_sm()
+                .text_color(theme.foreground.alpha(0.62))
+                .w(58)
+                .truncate();
+            ui.text(&tag)
+                .mono()
+                .text_sm()
+                .text_color(tag_color)
+                .w(82)
+                .truncate();
+            ui.text(text)
+                .mono()
+                .text_sm()
+                .text_color(text_color)
+                .w_fill();
+        });
 }
 
 /// 尽量从各种日志格式里拆出 `(时间, 来源, 正文)`：

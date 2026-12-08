@@ -22,6 +22,9 @@ pub(crate) const BASE_NAMES: [&str; 5] = ["中性", "石板", "灰", "锌", "暖
 /// 缩放模式的名字（下标就是 `Look::bg_fit` 的存值）。
 pub(crate) const FIT_NAMES: [&str; 4] = ["铺满", "完整", "拉伸", "平铺"];
 
+/// 卡面材质的名字（下标就是 `Look::material` 的存值）。
+pub(crate) const MATERIAL_NAMES: [&str; 2] = ["白纸", "毛玻璃"];
+
 /// 主题色调色板：(名字, 色值)。够用就好，想要别的可以自己填十六进制。
 pub(crate) const PRESETS: [(&str, &str); 10] = [
     ("蓝", "#2563eb"),
@@ -58,6 +61,8 @@ pub(crate) struct Look {
     pub bg_blur: f32,
     /// 背景强度 0–100：越大图越清楚、面板越透
     pub bg_opacity: f32,
+    /// 卡面材质下标，见 [`MATERIAL_NAMES`]：0 白纸（不透明实色），1 毛玻璃（糊过的壁纸透上来）
+    pub material: u8,
 }
 
 impl Default for Look {
@@ -72,6 +77,7 @@ impl Default for Look {
             bg_fit: 0,
             bg_blur: 12.0,
             bg_opacity: 50.0,
+            material: 0,
         }
     }
 }
@@ -86,17 +92,35 @@ impl Look {
             4 => BaseColor::Stone,
             _ => BaseColor::Zinc,
         };
-        let mut t = if self.dark { Theme::dark() } else { Theme::light() };
+        let mut t = if self.dark {
+            Theme::dark()
+        } else {
+            Theme::light()
+        };
         t = t
             .with_base_color(base)
             .with_accent(parse_color(&self.accent))
             .with_font_size(self.font.clamp(12.0, 18.0))
             .with_radius(self.radius.clamp(0.0, 16.0));
         // 有壁纸时把面色调透一点，图才能从卡片里透出来，像毛玻璃。
-        if self.has_wall() {
+        // 毛玻璃材质走另一条路：面保持不透明，由 cpui 从「糊过的壁纸」里取色（`Theme::frost`），
+        // 既有纹路又压得住字。两条路不能叠 —— 半透明的面再盖玻璃，只会又糊又灰。
+        let glass = self.material == 1 && self.has_wall();
+        if glass {
+            t.frost = 1.0;
+            t.surface = t.surface.alpha(1.0);
+            // 玻璃面比纯白暗一点，辅助文字只微调，调多了会像蒙了层灰。
+            let k = (self.bg_opacity / 100.0).clamp(0.0, 1.0);
+            t.muted_foreground = t.muted_foreground.mix(t.foreground, 0.10 * k);
+            t.muted = t.muted.mix(t.foreground, 0.06 * k);
+        } else if self.has_wall() {
             let k = (self.bg_opacity / 100.0).clamp(0.0, 1.0);
             let depth = if self.dark { 0.36 } else { 0.50 };
             t.surface = t.surface.alpha(1.0 - depth * k);
+            // 半透明卡片下面的底色不再稳定：辅助文字 / 弱色块要往前景压一档，
+            // 否则 12px 的灰色副标题叠在透明白上只有 4.0:1，读起来发虚。
+            t.muted_foreground = t.muted_foreground.mix(t.foreground, 0.22 * k);
+            t.muted = t.muted.mix(t.foreground, 0.10 * k);
         }
         t
     }
@@ -108,7 +132,10 @@ impl Look {
         }
         format!(
             "{}|{}|{}|{}",
-            self.bg_image, self.bg_fit, self.bg_blur.round() as i32, self.bg_opacity.round() as i32
+            self.bg_image,
+            self.bg_fit,
+            self.bg_blur.round() as i32,
+            self.bg_opacity.round() as i32
         )
     }
 
@@ -116,6 +143,25 @@ impl Look {
     pub(crate) fn has_wall(&self) -> bool {
         !self.bg_image.is_empty()
     }
+}
+
+/// 内容面板底色：日志正文、图表这类高信息密度区域用。
+///
+/// 壁纸模式下 [`Look::theme`] 会把 `theme.surface` 调透（默认约 0.75 alpha），
+/// 背景图会直接透进正文和网格里，对比度掉到读不清。这里把 alpha 拉回不透明，
+/// **rgb 不变**，所以没配壁纸时和 `theme.surface` 是同一个颜色。
+///
+/// 侧栏、卡片、输入框继续用 `theme.surface` 保留毛玻璃，别把全局 surface 改成不透明。
+pub(crate) fn content_surface(theme: &Theme) -> Color {
+    theme.surface.alpha(1.0)
+}
+
+/// 数据色：日志来源标签、图表曲线、磁盘占用条这类**承载数值**的元素用。
+///
+/// 主题色（装饰粉）直接当文字或细线用时，在白底上只有 1.3:1 左右，几乎看不见。
+/// 往前景色混 35% 把它压深一档，仍然是同一个色相，但能读清了。
+pub(crate) fn data_accent(theme: &Theme) -> Color {
+    theme.accent.mix(theme.foreground, 0.35)
 }
 
 /// `#rrggbb` / `rrggbb` / `#rgb` → 颜色；看不懂就用编辑器蓝，别让界面变成黑板。
@@ -200,7 +246,9 @@ pub(crate) fn build_wallpaper_cached(
             target_w = target_w.min(BLUR_W);
         }
         let (w, h, px) = if target_w < w0 {
-            let th = ((h0 as f32) * (target_w as f32 / w0 as f32)).round().max(1.0) as u32;
+            let th = ((h0 as f32) * (target_w as f32 / w0 as f32))
+                .round()
+                .max(1.0) as u32;
             let small = image::imageops::thumbnail(src, target_w, th);
             let mut px = small.into_raw();
             if blur >= 1.0 {
@@ -212,7 +260,12 @@ pub(crate) fn build_wallpaper_cached(
         } else {
             let mut px = src.as_raw().clone();
             if blur >= 1.0 {
-                blur_rgba(&mut px, w0 as usize, h0 as usize, (blur / 2.0).round() as usize);
+                blur_rgba(
+                    &mut px,
+                    w0 as usize,
+                    h0 as usize,
+                    (blur / 2.0).round() as usize,
+                );
             }
             (w0, h0, px)
         };
@@ -334,5 +387,34 @@ mod tests {
         let a = l.wall_key();
         l.bg_blur += 10.0;
         assert_ne!(a, l.wall_key());
+    }
+
+    #[test]
+    fn 毛玻璃要有壁纸才亮() {
+        let mut l = Look {
+            material: 1,
+            ..Look::default()
+        };
+        // 没有背景图：玻璃后面是空的，别把面调透，否则卡片会变成半透明灰。
+        let no_wall = l.theme();
+        assert_eq!(no_wall.frost, 0.0);
+        assert_eq!(no_wall.surface.a, 1.0);
+
+        l.bg_image = "C:/a.png".into();
+        let glass = l.theme();
+        assert_eq!(glass.frost, 1.0);
+        // 面必须不透明：毛玻璃的纹路来自糊过的壁纸，不是从半透明的面透出来的两层。
+        assert_eq!(glass.surface.a, 1.0);
+
+        l.material = 0;
+        let paper = l.theme();
+        assert_eq!(paper.frost, 0.0);
+    }
+
+    #[test]
+    fn 老配置没有材质字段就是白纸() {
+        let l: Look = serde_json::from_str(r##"{"accent":"#16a34a","dark":false}"##).unwrap();
+        assert_eq!(l.material, 0);
+        assert_eq!(l.accent, "#16a34a");
     }
 }

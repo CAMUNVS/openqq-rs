@@ -44,6 +44,8 @@ pub enum WallpaperFit {
 /// ```
 pub struct Wallpaper {
     pub(crate) px: Vec<u32>,
+    /// `px` blurred: what surfaces draw with when they ask for frosted glass.
+    pub(crate) frost: Vec<u32>,
     pub(crate) width: usize,
     height: usize,
     opacity: f32,
@@ -52,6 +54,72 @@ pub struct Wallpaper {
 
 /// Image column of each canvas column and image row of each canvas row.
 pub(crate) type Map = (Vec<u32>, Vec<u32>);
+
+/// 玻璃后面留多少图（其余还给面色）。不压这一档，壁纸不透明度拉满时卡片就是「一块糊图」。
+pub(crate) const FROST_GAIN: f32 = 0.3;
+
+/// 毛玻璃底：把（已按不透明度预乘的）图做两轮可分离盒式模糊，再乘 [`FROST_GAIN`]。
+///
+/// 通道值本来就不超过不透明度×255，各通道独立相加不会进位，所以直接按 0xRRGGBB 处理。
+/// 半径跟着图幅走（1920×1080 约 19 px，800×600 约 9 px），换壁纸分辨率时观感一致。
+fn frost_of(px: &[u32], w: usize, h: usize) -> Vec<u32> {
+    let radius = (((w + h) / 90).max(8)).min(w.max(h) / 4);
+    let mut buf = px.to_vec();
+    for _ in 0..2 {
+        buf = box_pass(&buf, w, h, radius, true);
+        buf = box_pass(&buf, w, h, radius, false);
+    }
+    for v in &mut buf {
+        let scale = |c: u32| (c as f32 * FROST_GAIN) as u32;
+        *v = (scale((*v >> 16) & 0xff) << 16) | (scale((*v >> 8) & 0xff) << 8) | scale(*v & 0xff);
+    }
+    buf
+}
+
+fn box_pass(src: &[u32], w: usize, h: usize, radius: usize, horizontal: bool) -> Vec<u32> {
+    let mut out = vec![0u32; src.len()];
+    let (outer, inner) = if horizontal { (h, w) } else { (w, h) };
+    if inner == 0 {
+        return out;
+    }
+    let at = |o: usize, i: usize| if horizontal { o * w + i } else { i * w + o };
+    let window = 2 * radius + 1;
+    // 多留一格：最后一个像素算完还要把窗口往前推，推的那一格落在行尾外。
+    let mut line: Vec<u32> = vec![0; inner + 2 * radius + 1];
+    for o in 0..outer {
+        let first = src[at(o, 0)];
+        let last = src[at(o, inner - 1)];
+        line[..radius].fill(first);
+        for i in 0..inner {
+            line[radius + i] = src[at(o, i)];
+        }
+        line[radius + inner..].fill(last);
+
+        let mut sum = [0u32; 3];
+        for &v in &line[..window] {
+            add(&mut sum, v);
+        }
+        for i in 0..inner {
+            let n = window as u32;
+            out[at(o, i)] = ((sum[0] / n) << 16) | ((sum[1] / n) << 8) | (sum[2] / n);
+            sub(&mut sum, line[i]);
+            add(&mut sum, line[i + window]);
+        }
+    }
+    out
+}
+
+fn add(sum: &mut [u32; 3], v: u32) {
+    sum[0] += (v >> 16) & 0xff;
+    sum[1] += (v >> 8) & 0xff;
+    sum[2] += v & 0xff;
+}
+
+fn sub(sum: &mut [u32; 3], v: u32) {
+    sum[0] -= (v >> 16) & 0xff;
+    sum[1] -= (v >> 8) & 0xff;
+    sum[2] -= v & 0xff;
+}
 
 impl Wallpaper {
     /// Creates an image from `width` × `height` non-premultiplied RGBA pixels, shown at
@@ -83,15 +151,18 @@ impl Wallpaper {
         // Rounded down: added to the rounded surface term (`tint`), no channel passes 255.
         let weight = (opacity * 256.0) as u32;
         let pixels = rgba.as_chunks::<4>().0.iter().take(w * h);
-        let px = pixels
+        let px: Vec<u32> = pixels
             .map(|&[r, g, b, a]| {
                 let weight = weight * u32::from(a) / 255;
                 let part = |c: u8| (u32::from(c) * weight) >> 8;
                 (part(r) << 16) | (part(g) << 8) | part(b)
             })
             .collect();
+        // 毛玻璃用的模糊副本：预乘后的图本身就能直接相加，糊完还是同一套映射坐标。
+        let frost = frost_of(&px, w, h);
         Some(Wallpaper {
             px,
+            frost,
             width: w,
             height: h,
             opacity,

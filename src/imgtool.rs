@@ -3,7 +3,7 @@
 //! 不许在 UI 线程上做（CPU 光栅界面锁 60Hz）。
 
 use image::{Rgba, RgbaImage};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::Path;
 
 /// 图片基本信息：宽、高、格式（QQ 桥接 openqq_media 要求的取值）。
@@ -23,7 +23,11 @@ pub fn probe(path: &str) -> Result<ImgInfo, String> {
 fn probe_bytes(d: &[u8]) -> Result<ImgInfo, String> {
     // PNG: 魔数 + IHDR 的宽高（大端）
     if d.len() >= 24 && d.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
-        return Ok(ImgInfo { w: be32(d, 16), h: be32(d, 20), format: "png" });
+        return Ok(ImgInfo {
+            w: be32(d, 16),
+            h: be32(d, 20),
+            format: "png",
+        });
     }
     // JPEG: 扫描 SOFn 段拿宽高
     if d.len() >= 4 && d.starts_with(&[0xFF, 0xD8, 0xFF]) {
@@ -40,8 +44,13 @@ fn probe_bytes(d: &[u8]) -> Result<ImgInfo, String> {
             }
             let seg = be16(d, i + 2) as usize;
             // SOF0~SOF15 里 C4/C8/CC 不是帧头
-            if (0xC0..=0xCF).contains(&marker) && marker != 0xC4 && marker != 0xC8 && marker != 0xCC {
-                return Ok(ImgInfo { w: be16(d, i + 7) as u32, h: be16(d, i + 5) as u32, format: "jpeg" });
+            if (0xC0..=0xCF).contains(&marker) && marker != 0xC4 && marker != 0xC8 && marker != 0xCC
+            {
+                return Ok(ImgInfo {
+                    w: be16(d, i + 7) as u32,
+                    h: be16(d, i + 5) as u32,
+                    format: "jpeg",
+                });
             }
             i += 2 + seg.max(2);
         }
@@ -49,7 +58,11 @@ fn probe_bytes(d: &[u8]) -> Result<ImgInfo, String> {
     }
     // GIF
     if d.len() >= 10 && (d.starts_with(b"GIF87a") || d.starts_with(b"GIF89a")) {
-        return Ok(ImgInfo { w: le16(d, 6) as u32, h: le16(d, 8) as u32, format: "gif" });
+        return Ok(ImgInfo {
+            w: le16(d, 6) as u32,
+            h: le16(d, 8) as u32,
+            format: "gif",
+        });
     }
     // WebP：VP8X / VP8L / VP8 三种块的尺寸位置不同
     if d.len() >= 30 && d.starts_with(b"RIFF") && &d[8..12] == b"WEBP" {
@@ -63,20 +76,38 @@ fn probe_bytes(d: &[u8]) -> Result<ImgInfo, String> {
             b"VP8 " => ((le16(d, 26) & 0x3FFF) as u32, (le16(d, 28) & 0x3FFF) as u32),
             _ => return Err("WebP 块类型不认识".into()),
         };
-        return Ok(ImgInfo { w, h, format: "webp" });
+        return Ok(ImgInfo {
+            w,
+            h,
+            format: "webp",
+        });
     }
     // BMP（高度可能是负数，取绝对值）
     if d.len() >= 26 && d.starts_with(b"BM") {
-        return Ok(ImgInfo { w: le32(d, 18), h: (le32(d, 22) as i32).unsigned_abs(), format: "bmp" });
+        return Ok(ImgInfo {
+            w: le32(d, 18),
+            h: (le32(d, 22) as i32).unsigned_abs(),
+            format: "bmp",
+        });
     }
     Err("不认识的图片格式".into())
 }
 
-fn be16(d: &[u8], i: usize) -> u16 { u16::from_be_bytes([d[i], d[i + 1]]) }
-fn be32(d: &[u8], i: usize) -> u32 { u32::from_be_bytes([d[i], d[i + 1], d[i + 2], d[i + 3]]) }
-fn le16(d: &[u8], i: usize) -> u16 { u16::from_le_bytes([d[i], d[i + 1]]) }
-fn le24(d: &[u8], i: usize) -> u32 { u32::from_le_bytes([d[i], d[i + 1], d[i + 2], 0]) }
-fn le32(d: &[u8], i: usize) -> u32 { u32::from_le_bytes([d[i], d[i + 1], d[i + 2], d[i + 3]]) }
+fn be16(d: &[u8], i: usize) -> u16 {
+    u16::from_be_bytes([d[i], d[i + 1]])
+}
+fn be32(d: &[u8], i: usize) -> u32 {
+    u32::from_be_bytes([d[i], d[i + 1], d[i + 2], d[i + 3]])
+}
+fn le16(d: &[u8], i: usize) -> u16 {
+    u16::from_le_bytes([d[i], d[i + 1]])
+}
+fn le24(d: &[u8], i: usize) -> u32 {
+    u32::from_le_bytes([d[i], d[i + 1], d[i + 2], 0])
+}
+fn le32(d: &[u8], i: usize) -> u32 {
+    u32::from_le_bytes([d[i], d[i + 1], d[i + 2], d[i + 3]])
+}
 
 /// 生成 QQ 桥接 image 段需要的 `openqq_media` 描述符。
 /// 路径转绝对路径、name 只留文件名（协议禁 `/` `\`），格式归一到协议允许集合。
@@ -149,9 +180,7 @@ pub fn media_desc_source(src: &str) -> Result<Value, String> {
     }
     let info = probe_bytes(&bytes)?;
     let name = name_hint
-        .filter(|n| {
-            !n.is_empty() && !n.contains('/') && !n.contains('\\') && n.len() <= 255
-        })
+        .filter(|n| !n.is_empty() && !n.contains('/') && !n.contains('\\') && n.len() <= 255)
         .unwrap_or_else(|| format!("image.{}", info.format));
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -170,7 +199,7 @@ pub fn media_desc_source(src: &str) -> Result<Value, String> {
 
 // ---------------- 字体 ----------------
 
-use ab_glyph::{point, Font, FontArc, FontRef, PxScale, ScaleFont};
+use ab_glyph::{Font, FontArc, FontRef, PxScale, ScaleFont, point};
 
 fn load_font() -> Option<FontArc> {
     use std::sync::OnceLock;
@@ -184,8 +213,14 @@ fn load_font() -> Option<FontArc> {
         }
         candidates.push(crate::util::app_dir().join("assets").join("font.ttf"));
         for f in [
-            "simhei.ttf", "msyh.ttc", "msyhl.ttc", "simkai.ttf", "Deng.ttf", "simsun.ttc",
-            "segoeui.ttf", "arial.ttf",
+            "simhei.ttf",
+            "msyh.ttc",
+            "msyhl.ttc",
+            "simkai.ttf",
+            "Deng.ttf",
+            "simsun.ttc",
+            "segoeui.ttf",
+            "arial.ttf",
         ] {
             candidates.push(std::path::PathBuf::from(r"C:\Windows\Fonts").join(f));
         }
@@ -240,7 +275,13 @@ fn draw_line(
                     if px < 0 || py < 0 || px >= img.width() as i32 || py >= img.height() as i32 {
                         return;
                     }
-                    blend(img, px as u32, py as u32, color, cov * color[3] as f32 / 255.0);
+                    blend(
+                        img,
+                        px as u32,
+                        py as u32,
+                        color,
+                        cov * color[3] as f32 / 255.0,
+                    );
                 });
             }
             x += scaled.h_advance(font.glyph_id(ch));
@@ -248,7 +289,14 @@ fn draw_line(
     };
     if let Some((ocolor, r)) = outline {
         for (dx, dy) in [
-            (-r, -r), (0.0, -r), (r, -r), (-r, 0.0), (r, 0.0), (-r, r), (0.0, r), (r, r),
+            (-r, -r),
+            (0.0, -r),
+            (r, -r),
+            (-r, 0.0),
+            (r, 0.0),
+            (-r, r),
+            (0.0, r),
+            (r, r),
         ] {
             draw_pass(img, ocolor, dx, dy);
         }
@@ -271,7 +319,9 @@ fn blend(img: &mut RgbaImage, x: u32, y: u32, src: [u8; 4], alpha: f32) {
 /// 行宽测量（用于折行）。
 fn text_width(font: &FontArc, scale: f32, text: &str) -> f32 {
     let scaled = font.as_scaled(PxScale::from(scale));
-    text.chars().map(|c| scaled.h_advance(font.glyph_id(c))).sum()
+    text.chars()
+        .map(|c| scaled.h_advance(font.glyph_id(c)))
+        .sum()
 }
 
 /// 按最大宽度折行（按字符贪心），不做英文单词级断行。
@@ -328,12 +378,16 @@ pub fn render_meme(
             for y in 0..h {
                 for x in 0..w {
                     let t = (x + y) as f32 / (w + h) as f32;
-                    img.put_pixel(x, y, Rgba([
-                        (60.0 + 90.0 * t) as u8,
-                        (90.0 + 40.0 * t) as u8,
-                        (180.0 - 30.0 * t) as u8,
-                        255,
-                    ]));
+                    img.put_pixel(
+                        x,
+                        y,
+                        Rgba([
+                            (60.0 + 90.0 * t) as u8,
+                            (90.0 + 40.0 * t) as u8,
+                            (180.0 - 30.0 * t) as u8,
+                            255,
+                        ]),
+                    );
                 }
             }
             img
@@ -353,7 +407,16 @@ pub fn render_meme(
         let y0 = 16.0f32;
         for (i, line) in lines.iter().enumerate() {
             let lw = text_width(&font, scale, line);
-            draw_line(&mut img, &font, scale, ((w as f32 - lw) / 2.0).max(8.0), y0 + i as f32 * lh, line, white, Some(outline));
+            draw_line(
+                &mut img,
+                &font,
+                scale,
+                ((w as f32 - lw) / 2.0).max(8.0),
+                y0 + i as f32 * lh,
+                line,
+                white,
+                Some(outline),
+            );
         }
     }
     if !bottom.trim().is_empty() {
@@ -363,15 +426,34 @@ pub fn render_meme(
         let y0 = h as f32 - total - 12.0;
         for (i, line) in lines.iter().enumerate() {
             let lw = text_width(&font, scale, line);
-            draw_line(&mut img, &font, scale, ((w as f32 - lw) / 2.0).max(8.0), y0 + i as f32 * lh, line, white, Some(outline));
+            draw_line(
+                &mut img,
+                &font,
+                scale,
+                ((w as f32 - lw) / 2.0).max(8.0),
+                y0 + i as f32 * lh,
+                line,
+                white,
+                Some(outline),
+            );
         }
     }
     save(&img, out)?;
-    Ok(ImgInfo { w, h, format: fmt_of(out) })
+    Ok(ImgInfo {
+        w,
+        h,
+        format: fmt_of(out),
+    })
 }
 
 fn fmt_of(p: &Path) -> &'static str {
-    match p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
+    match p
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "jpg" | "jpeg" => "jpeg",
         "gif" => "gif",
         "webp" => "webp",
@@ -390,12 +472,22 @@ fn save(img: &RgbaImage, out: &Path) -> Result<(), String> {
 // ---------------- 词云 ----------------
 
 const PALETTE: [[u8; 3]; 8] = [
-    [231, 76, 60], [41, 128, 185], [39, 174, 96], [243, 156, 18],
-    [142, 68, 173], [22, 160, 133], [192, 57, 43], [127, 140, 141],
+    [231, 76, 60],
+    [41, 128, 185],
+    [39, 174, 96],
+    [243, 156, 18],
+    [142, 68, 173],
+    [22, 160, 133],
+    [192, 57, 43],
+    [127, 140, 141],
 ];
 
 /// 词云：按词频映射字号，螺旋排布 + 包围盒防重叠，浅色卡片底。
-pub fn render_wordcloud(words: &[(String, u64)], out: &Path, max_words: usize) -> Result<ImgInfo, String> {
+pub fn render_wordcloud(
+    words: &[(String, u64)],
+    out: &Path,
+    max_words: usize,
+) -> Result<ImgInfo, String> {
     let font = load_font().ok_or("找不到可用字体（把 font.ttf 放到程序 assets/ 目录）")?;
     let (w, h) = (900u32, 560u32);
     let mut img = RgbaImage::from_pixel(w, h, Rgba([250, 250, 252, 255]));
@@ -408,7 +500,11 @@ pub fn render_wordcloud(words: &[(String, u64)], out: &Path, max_words: usize) -
     let mut placed: Vec<(f32, f32, f32, f32)> = Vec::new(); // x, y, w, h（左上角）
     for (idx, (word, count)) in list.iter().enumerate() {
         let count = *count;
-        let t = if max > min { (count.max(1) as f32 - min) / (max - min) } else { 1.0 };
+        let t = if max > min {
+            (count.max(1) as f32 - min) / (max - min)
+        } else {
+            1.0
+        };
         let scale = 22.0 + 52.0 * t.powf(0.7);
         let tw = text_width(&font, scale, word);
         let th = scale * 1.15;
@@ -438,10 +534,23 @@ pub fn render_wordcloud(words: &[(String, u64)], out: &Path, max_words: usize) -
         }
         let Some((x, y)) = ok else { continue };
         placed.push((x, y, tw, th));
-        draw_line(&mut img, &font, scale, x, y, word, [color[0], color[1], color[2], 255], None);
+        draw_line(
+            &mut img,
+            &font,
+            scale,
+            x,
+            y,
+            word,
+            [color[0], color[1], color[2], 255],
+            None,
+        );
     }
     save(&img, out)?;
-    Ok(ImgInfo { w, h, format: fmt_of(out) })
+    Ok(ImgInfo {
+        w,
+        h,
+        format: fmt_of(out),
+    })
 }
 
 #[cfg(test)]

@@ -89,7 +89,11 @@ fn the_wallpaper_is_placed_by_its_fit() {
         renderer.draw(|frame| paint(frame));
         let image = renderer.snapshot().unwrap();
         assert_eq!((image.width, image.height), (8, 8));
-        image.pixels.iter().map(|p| p & 0xff_ffff).collect::<Vec<_>>()
+        image
+            .pixels
+            .iter()
+            .map(|p| p & 0xff_ffff)
+            .collect::<Vec<_>>()
     };
     let (red, blue) = (0xff0000, 0x0000ff);
 

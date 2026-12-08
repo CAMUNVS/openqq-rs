@@ -8,16 +8,16 @@
 use crate::onebot::{self, State};
 use cpui::Waker;
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
-use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::http::HeaderName;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 
 const HEARTBEAT: Duration = Duration::from_secs(5);
@@ -53,9 +53,7 @@ static ATTACHED: AtomicBool = AtomicBool::new(false);
 /// 直连模式共享的 OneBot 状态。即使还没连 AstrBot 也先建好，
 /// 这样 UI 线程可以无脑把事件 publish 进来，不用判断是否已连接。
 pub fn state() -> Arc<State> {
-    STATE
-        .get_or_init(|| Arc::new(State::default()))
-        .clone()
+    STATE.get_or_init(|| Arc::new(State::default())).clone()
 }
 
 /// 把 RustQQ 的共享 transport 挂到直连状态上。只挂一次；transport 内部
@@ -69,11 +67,7 @@ pub fn attach_transport(tx: crate::transport::Transport) {
 }
 
 /// 启动反向 WS 客户端线程，返回（UI 事件接收端，控制指令发送端）。
-pub fn start(
-    url: String,
-    token: String,
-    waker: Waker,
-) -> (Receiver<Event>, UnboundedSender<Cmd>) {
+pub fn start(url: String, token: String, waker: Waker) -> (Receiver<Event>, UnboundedSender<Cmd>) {
     let (tx, rx) = channel();
     let (cmd_tx, cmd_rx) = unbounded_channel();
     std::thread::Builder::new()
@@ -95,12 +89,7 @@ pub fn start(
     (rx, cmd_tx)
 }
 
-async fn run(
-    url: String,
-    token: String,
-    note: Notifier,
-    mut cmd_rx: UnboundedReceiver<Cmd>,
-) {
+async fn run(url: String, token: String, note: Notifier, mut cmd_rx: UnboundedReceiver<Cmd>) {
     let st = state();
     'outer: loop {
         // AstrBot 的 aiocqhttp 用 X-Self-ID 作为连接键，0 会让后续 API 找不到连接。
@@ -144,7 +133,9 @@ async fn run(
             Ok(v) => v,
             Err(e) => {
                 note.send(Event::Connected(false));
-                note.send(Event::Status(format!("连接失败：{e}；{RECONNECT:?} 后重试")));
+                note.send(Event::Status(format!(
+                    "连接失败：{e}；{RECONNECT:?} 后重试"
+                )));
                 if wait_or_stop(&mut cmd_rx).await {
                     return;
                 }
@@ -230,7 +221,9 @@ async fn run(
         }
 
         note.send(Event::Connected(false));
-        note.send(Event::Status(format!("AstrBot 连接结束；{RECONNECT:?} 后重连")));
+        note.send(Event::Status(format!(
+            "AstrBot 连接结束；{RECONNECT:?} 后重连"
+        )));
         if wait_or_stop(&mut cmd_rx).await {
             break;
         }

@@ -161,7 +161,8 @@ pub struct Cmd {
 
 impl Cmd {
     pub fn matches(&self, name: &str) -> bool {
-        self.name.eq_ignore_ascii_case(name) || self.aliases.iter().any(|a| a.eq_ignore_ascii_case(name))
+        self.name.eq_ignore_ascii_case(name)
+            || self.aliases.iter().any(|a| a.eq_ignore_ascii_case(name))
     }
 }
 
@@ -320,7 +321,11 @@ impl PluginHost {
         let mut registry: Vec<CmdEntry> = Vec::new();
         for p in &plugins {
             for cmd in p.commands() {
-                registry.push(CmdEntry { plugin: p.name(), cmd, version: p.version() });
+                registry.push(CmdEntry {
+                    plugin: p.name(),
+                    cmd,
+                    version: p.version(),
+                });
             }
         }
         let host = PluginHost {
@@ -348,7 +353,11 @@ impl PluginHost {
         let mut registry: Vec<CmdEntry> = Vec::new();
         for p in &self.plugins {
             for cmd in p.commands() {
-                registry.push(CmdEntry { plugin: p.name(), cmd, version: p.version() });
+                registry.push(CmdEntry {
+                    plugin: p.name(),
+                    cmd,
+                    version: p.version(),
+                });
             }
         }
         self.registry = registry;
@@ -357,7 +366,9 @@ impl PluginHost {
     /// 扫 `data/plugins/` 把导入过的插件装回来。坏文件跳过，不影响启动。
     fn load_decl_plugins(&mut self) {
         let dir = Self::decl_dir();
-        let Ok(rd) = std::fs::read_dir(&dir) else { return };
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            return;
+        };
         for entry in rd.flatten() {
             let path = entry.path();
             let is_json = path
@@ -368,7 +379,9 @@ impl PluginHost {
             if !is_json {
                 continue;
             }
-            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
             match DeclPlugin::from_json(&text) {
                 Ok(p) => {
                     if self.plugins.iter().any(|x| x.id() == p.id()) {
@@ -435,7 +448,11 @@ impl PluginHost {
         if mtype != "group" {
             return true;
         }
-        !self.off_groups.get(plugin_id).map(|g| g.contains(&id)).unwrap_or(false)
+        !self
+            .off_groups
+            .get(plugin_id)
+            .map(|g| g.contains(&id))
+            .unwrap_or(false)
     }
 
     /// 定时心跳：收集各插件要推到群里的动作（订阅推送之类）。
@@ -464,7 +481,10 @@ impl PluginHost {
 
     /// 长期记忆：把相关记忆拼成一段背景，交给大模型。
     pub fn memory_hint(&self, mtype: &str, id: i64, query: &str) -> Option<String> {
-        let p = self.plugins.iter().find(|p| p.id() == "memory" && p.enabled())?;
+        let p = self
+            .plugins
+            .iter()
+            .find(|p| p.id() == "memory" && p.enabled())?;
         p.memory_hint(mtype, id, query)
     }
 
@@ -489,7 +509,9 @@ impl PluginHost {
             }
             if hit.is_none() {
                 for (i, p) in self.plugins.iter().enumerate() {
-                    let Some(cn) = p.cfg().cmd_alias_hit(name) else { continue };
+                    let Some(cn) = p.cfg().cmd_alias_hit(name) else {
+                        continue;
+                    };
                     if let Some(c) = p.commands().iter().find(|c| c.name == cn) {
                         hit = Some((i, c));
                         break;
@@ -498,9 +520,13 @@ impl PluginHost {
             }
             let Some((idx, cmd)) = hit else {
                 // 以 / 开头就是奔着命令来的，未知命令都给提示（否则会悄无声息掉进闲聊）
-                return vec![Out::text(format!("没有 /{name} 这个命令，发送 /help 看看有哪些"))];
+                return vec![Out::text(format!(
+                    "没有 /{name} 这个命令，发送 /help 看看有哪些"
+                ))];
             };
-            if !self.plugins[idx].enabled() || !self.scope_ok(self.plugins[idx].id(), ctx.mtype, ctx.id) {
+            if !self.plugins[idx].enabled()
+                || !self.scope_ok(self.plugins[idx].id(), ctx.mtype, ctx.id)
+            {
                 return vec![];
             }
             // 单条命令的开关 / 冷却覆盖
@@ -510,7 +536,11 @@ impl PluginHost {
             }
             let cooldown = ov.cd.unwrap_or(cmd.cooldown);
             if cooldown > 0 {
-                let key = (format!("{}:{}", ctx.mtype, ctx.id), ctx.uid, cmd.name.to_string());
+                let key = (
+                    format!("{}:{}", ctx.mtype, ctx.id),
+                    ctx.uid,
+                    cmd.name.to_string(),
+                );
                 if let Some(last) = self.cooldowns.get(&key) {
                     if last.elapsed().as_secs() < cooldown {
                         return vec![];
@@ -577,7 +607,10 @@ impl PluginHost {
         self.dirty = false;
         let mut plugins = serde_json::Map::new();
         for p in &self.plugins {
-            plugins.insert(p.id().to_string(), serde_json::json!({"enabled": p.enabled()}));
+            plugins.insert(
+                p.id().to_string(),
+                serde_json::json!({"enabled": p.enabled()}),
+            );
         }
         let doc = serde_json::json!({
             "off_groups": self.off_groups,
@@ -695,7 +728,16 @@ mod tests {
     fn 内置插件清单与版本同步() {
         let host = PluginHost::bare();
         let names: Vec<&str> = host.plugins.iter().map(|p| p.name()).collect();
-        assert_eq!(names, ["关键词回复", "名片点赞", "空间说说", "官方机器人告警", "QQ 应急通道"]);
+        assert_eq!(
+            names,
+            [
+                "关键词回复",
+                "名片点赞",
+                "空间说说",
+                "官方机器人告警",
+                "QQ 应急通道"
+            ]
+        );
     }
 
     #[test]

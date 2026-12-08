@@ -62,6 +62,8 @@ impl OpenQq {
                 auto: false,
                 gap: 12.0,
                 pad: 16.0,
+                gutter: scroll::GUTTER,
+                bg: None,
                 align_end: false,
                 height: None,
             },
@@ -251,7 +253,7 @@ impl OpenQq {
             });
             },
         );
-        self.scroll_thumb(ui, &page_info, 16.0, 5);
+        scroll_thumb(ui, &mut self.plugins_scroll, &page_info, 16.0, 6, None);
 
         // ---- 动作执行 ----
         if let Some(i) = toggle {
@@ -284,7 +286,12 @@ impl OpenQq {
             .host
             .off_groups
             .get(&id)
-            .map(|g| g.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","))
+            .map(|g| {
+                g.iter()
+                    .map(|x| x.to_string())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            })
             .unwrap_or_default();
     }
 
@@ -348,7 +355,12 @@ impl OpenQq {
             } else {
                 cfg.set(&on_key, serde_json::Value::Bool(e.on));
             }
-            let cd = e.cd.trim().parse::<i64>().ok().filter(|v| *v >= 0).map(|v| v as u64);
+            let cd =
+                e.cd.trim()
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|v| *v >= 0)
+                    .map(|v| v as u64);
             let cd_key = format!("cmd.{}.cd", e.name);
             if cd == base_cd[k] {
                 cfg.remove(&cd_key);
@@ -364,5 +376,4 @@ impl OpenQq {
             }
         }
     }
-
 }

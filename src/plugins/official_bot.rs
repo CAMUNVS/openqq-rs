@@ -6,7 +6,7 @@
 
 use crate::health;
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -102,7 +102,10 @@ struct Quota {
 
 impl Default for Quota {
     fn default() -> Self {
-        Self { month: china_month(), active_sent: 0 }
+        Self {
+            month: china_month(),
+            active_sent: 0,
+        }
     }
 }
 
@@ -154,7 +157,11 @@ impl Shared {
         ui.gateway_online = self.gateway.read().map(|g| g.online).unwrap_or(false);
         ui.quota_limit = cfg.monthly_limit.min(ACTIVE_MONTHLY_LIMIT);
         if let Ok(q) = self.quota.lock() {
-            ui.quota_used = if q.month == china_month() { q.active_sent } else { 0 };
+            ui.quota_used = if q.month == china_month() {
+                q.active_sent
+            } else {
+                0
+            };
         }
         ui.passive_left = self.passive_left(&cfg.group_openid);
         ui
@@ -262,7 +269,11 @@ impl Shared {
         if let Ok(mut map) = self.passive.lock() {
             map.insert(
                 group.to_string(),
-                Passive { msg_id: msg_id.to_string(), at: Instant::now(), seq: 0 },
+                Passive {
+                    msg_id: msg_id.to_string(),
+                    at: Instant::now(),
+                    seq: 0,
+                },
             );
             map.retain(|_, p| p.at.elapsed() < PASSIVE_WINDOW);
         }
@@ -352,7 +363,10 @@ struct Memory {
 }
 
 fn monitor_loop(shared: Arc<Shared>, stop: Arc<AtomicBool>) {
-    let mut mem = Memory { boot: Some(Instant::now()), ..Default::default() };
+    let mut mem = Memory {
+        boot: Some(Instant::now()),
+        ..Default::default()
+    };
     loop {
         if stop.load(Ordering::Relaxed) {
             return;
@@ -413,13 +427,21 @@ fn monitor_loop(shared: Arc<Shared>, stop: Arc<AtomicBool>) {
         } else {
             // 别在 Gateway 离线时还写“监控中”，会把重连状态盖掉。
             let online = shared.gateway.read().map(|g| g.online).unwrap_or(false);
-            shared.note(if online { "监控中" } else { "官方通道重连中" });
+            shared.note(if online {
+                "监控中"
+            } else {
+                "官方通道重连中"
+            });
         }
         sleep_stop(&stop, Duration::from_secs(5));
     }
 }
 
-fn evaluate(cfg: &AlertConfig, snap: &health::Snapshot, mem: &mut Memory) -> Option<(String, String)> {
+fn evaluate(
+    cfg: &AlertConfig,
+    snap: &health::Snapshot,
+    mem: &mut Memory,
+) -> Option<(String, String)> {
     let now = Instant::now();
     let boot = mem.boot.get_or_insert(now);
     let main_stalled = snap.main_tick.elapsed() >= Duration::from_secs(cfg.main_stall.max(5));
@@ -442,11 +464,21 @@ fn evaluate(cfg: &AlertConfig, snap: &health::Snapshot, mem: &mut Memory) -> Opt
         mem.healthy_since.get_or_insert(now);
         if mem.was_alerted
             && cfg.recover_notice
-            && mem.healthy_since.map(|t| t.elapsed() >= Duration::from_secs(10)).unwrap_or(false)
+            && mem
+                .healthy_since
+                .map(|t| t.elapsed() >= Duration::from_secs(10))
+                .unwrap_or(false)
         {
-            return Some(("已恢复".into(), "主机器人链路已恢复，RustQQ 重新在线。".into()));
+            return Some((
+                "已恢复".into(),
+                "主机器人链路已恢复，RustQQ 重新在线。".into(),
+            ));
         }
-        if mem.healthy_since.map(|t| t.elapsed() >= Duration::from_secs(30)).unwrap_or(false) {
+        if mem
+            .healthy_since
+            .map(|t| t.elapsed() >= Duration::from_secs(30))
+            .unwrap_or(false)
+        {
             mem.was_alerted = false;
             mem.bad_since = None;
         }
@@ -469,9 +501,21 @@ fn evaluate(cfg: &AlertConfig, snap: &health::Snapshot, mem: &mut Memory) -> Opt
                 "链路已持续异常 {} 秒。当前模式：{}；账号：{}；链路：{}；最后状态：{}",
                 since.elapsed().as_secs(),
                 snap.mode,
-                if snap.account_id > 0 { snap.account_id.to_string() } else { "未就绪".into() },
-                if snap.chain_detail.is_empty() { "未知" } else { &snap.chain_detail },
-                if snap.status.is_empty() { "无" } else { &snap.status }
+                if snap.account_id > 0 {
+                    snap.account_id.to_string()
+                } else {
+                    "未就绪".into()
+                },
+                if snap.chain_detail.is_empty() {
+                    "未知"
+                } else {
+                    &snap.chain_detail
+                },
+                if snap.status.is_empty() {
+                    "无"
+                } else {
+                    &snap.status
+                }
             ),
         ));
     }
@@ -494,8 +538,16 @@ fn alert_text(cfg: &AlertConfig, snap: &health::Snapshot, kind: &str, detail: &s
     let mut s = format!(
         "【RustQQ 告警】\n{kind}\n{detail}\n模式：{}｜账号：{}｜通道：{}\n时间：{}",
         snap.mode,
-        if snap.account_id > 0 { snap.account_id.to_string() } else { "未就绪".into() },
-        if snap.channel.is_empty() { "无" } else { snap.channel },
+        if snap.account_id > 0 {
+            snap.account_id.to_string()
+        } else {
+            "未就绪".into()
+        },
+        if snap.channel.is_empty() {
+            "无"
+        } else {
+            snap.channel
+        },
         now_hm()
     );
     if kind == "已恢复" {
@@ -509,7 +561,10 @@ fn alert_text(cfg: &AlertConfig, snap: &health::Snapshot, kind: &str, detail: &s
 // ---------------- Gateway ----------------
 
 fn gateway_loop(shared: Arc<Shared>, stop: Arc<AtomicBool>) {
-    let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+    let rt = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
         Ok(rt) => rt,
         Err(e) => {
             shared.mark_gateway(false, "", format!("创建 tokio 运行时失败：{e}"));
@@ -704,8 +759,12 @@ fn handle_dispatch(shared: &Arc<Shared>, v: &Value) {
 
 fn parse_msg(msg: Message) -> Result<Value, String> {
     match msg {
-        Message::Text(t) => serde_json::from_str(t.as_str()).map_err(|e| format!("Gateway JSON 解析失败：{e}")),
-        Message::Binary(b) => serde_json::from_slice(&b).map_err(|e| format!("Gateway JSON 解析失败：{e}")),
+        Message::Text(t) => {
+            serde_json::from_str(t.as_str()).map_err(|e| format!("Gateway JSON 解析失败：{e}"))
+        }
+        Message::Binary(b) => {
+            serde_json::from_slice(&b).map_err(|e| format!("Gateway JSON 解析失败：{e}"))
+        }
         Message::Close(_) => Err("Gateway 在握手阶段关闭".into()),
         other => Err(format!("Gateway 非文本首包：{other:?}")),
     }
@@ -798,19 +857,15 @@ fn send_group(shared: &Shared, cfg: &AlertConfig, text: &str) -> Result<&'static
         None
     };
     if let Some(p) = passive {
-        let seq = shared
-            .passive
-            .lock()
-            .ok()
-            .and_then(|mut m| {
-                let slot = m.get_mut(group)?;
-                if slot.seq >= 5 {
-                    m.remove(group);
-                    return None;
-                }
-                slot.seq += 1;
-                Some(slot.seq)
-            });
+        let seq = shared.passive.lock().ok().and_then(|mut m| {
+            let slot = m.get_mut(group)?;
+            if slot.seq >= 5 {
+                m.remove(group);
+                return None;
+            }
+            slot.seq += 1;
+            Some(slot.seq)
+        });
         if let Some(seq) = seq {
             let body = json!({
                 "content": content,
@@ -839,7 +894,10 @@ fn send_group(shared: &Shared, cfg: &AlertConfig, text: &str) -> Result<&'static
     // “还剩 1 条”然后各发一条，把每月 4 条撑破。失败再回滚。
     let month = china_month();
     {
-        let mut q = shared.quota.lock().map_err(|_| "额度锁已损坏".to_string())?;
+        let mut q = shared
+            .quota
+            .lock()
+            .map_err(|_| "额度锁已损坏".to_string())?;
         if q.month != month {
             q.month = month.clone();
             q.active_sent = 0;
@@ -898,7 +956,9 @@ fn post_group_message(
 
 fn read_ureq(resp: Result<ureq::Response, ureq::Error>) -> Result<Value, String> {
     match resp {
-        Ok(r) => r.into_json::<Value>().map_err(|e| format!("响应不是 JSON：{e}")),
+        Ok(r) => r
+            .into_json::<Value>()
+            .map_err(|e| format!("响应不是 JSON：{e}")),
         Err(ureq::Error::Status(code, r)) => {
             let body = r.into_string().unwrap_or_default();
             Err(format!("HTTP {code}：{}", clip_text(&body, 300)))
@@ -908,7 +968,8 @@ fn read_ureq(resp: Result<ureq::Response, ureq::Error>) -> Result<Value, String>
 }
 
 fn as_i64_flex(v: &Value) -> Option<i64> {
-    v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+    v.as_i64()
+        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
 }
 
 fn clip_json(v: &Value) -> String {
@@ -1013,7 +1074,10 @@ mod tests {
 
     #[test]
     fn 月份切换后主动额度归零() {
-        let q = Quota { month: "2000-01".into(), active_sent: 3 };
+        let q = Quota {
+            month: "2000-01".into(),
+            active_sent: 3,
+        };
         assert_ne!(q.month, china_month());
     }
 

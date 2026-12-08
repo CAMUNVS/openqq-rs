@@ -37,241 +37,243 @@ impl OpenQq {
             self.load_cmds(i);
         }
 
-        let shown = ui
-            .dialog(KEY)
-            .w(w)
-            .children(|ui| {
-                // ---- 标题行：兼作拖动区 ----
-                let _ = ui.row().w_fill().gap(8).children_with_response(|ui| {
-                    ui.text("插件设置").text_sm().muted();
-                    ui.text("·").text_sm().muted();
-                    match sel {
-                        Some(i) => {
-                            ui.badge(self.host.plugins[i].mark());
-                            ui.text(self.host.plugins[i].name())
-                                .font_bold()
-                                .text_size(theme.font_size_heading);
-                            ui.text(format!("v{}", self.host.plugins[i].version()))
-                                .text_sm()
-                                .muted();
-                            ui.spacer();
-                        }
-                        None => {
-                            ui.text("选一个插件").font_bold();
-                            ui.spacer();
-                        }
+        let shown = ui.dialog(KEY).w(w).children(|ui| {
+            // ---- 标题行：兼作拖动区 ----
+            let _ = ui.row().w_fill().gap(8).children_with_response(|ui| {
+                ui.text("插件设置").text_sm().muted();
+                ui.text("·").text_sm().muted();
+                match sel {
+                    Some(i) => {
+                        ui.badge(self.host.plugins[i].mark());
+                        ui.text(self.host.plugins[i].name())
+                            .font_bold()
+                            .text_size(theme.font_size_heading);
+                        ui.text(format!("v{}", self.host.plugins[i].version()))
+                            .text_sm()
+                            .muted();
+                        ui.spacer();
                     }
-                    if ui.button("✕").ghost().clicked() {
-                        close = true;
+                    None => {
+                        ui.text("选一个插件").font_bold();
+                        ui.spacer();
                     }
-                });
+                }
+                if ui.button("✕").ghost().clicked() {
+                    close = true;
+                }
+            });
 
-                ui.separator();
-                // ---- 两栏：左插件目录 / 右具体设置 ----
-                // 给两栏一个确定高度：右栏参数多时要能滚，靠内容撑高会把弹窗顶出屏幕
-                let body_h = (win_h - 280.0).clamp(240.0, 540.0);
-                ui.row().w_fill().gap(16).children(|ui| {
-                    ui.column().w(178).h(body_h).gap(6).children(|ui| {
-                        ui.text_input(&mut search).placeholder("搜索插件").w_fill();
-                        ui.scroll().fill().gap(1).children(|ui| {
-                            let q = search.trim().to_lowercase();
-                            let mut hit = 0;
-                            for (k, p) in self.host.plugins.iter().enumerate() {
-                                if !q.is_empty() {
-                                    let hay = format!("{} {} {}", p.id(), p.name(), p.desc())
-                                        .to_lowercase();
-                                    if !hay.contains(&q) {
-                                        continue;
-                                    }
-                                }
-                                hit += 1;
-                                let cur = sel == Some(k);
-                                let (_, r) = ui
-                                    .row()
-                                    .w_fill()
-                                    .h(30)
-                                    .px(8)
-                                    .rounded_md()
-                                    .when(cur, |c| c.bg(theme.accent.alpha(0.14)))
-                                    .hover(|c| c.bg(theme.accent.alpha(0.07)))
-                                    .children_with_response(|ui| {
-                                        ui.text(p.name()).text_sm();
-                                        ui.spacer();
-                                        let on = p.enabled();
-                                        ui.text(if on { "●" } else { "○" })
-                                            .text_sm()
-                                            .text_color(if on {
-                                                theme.success
-                                            } else {
-                                                theme.muted_foreground
-                                            });
-                                    });
-                                if r.clicked() {
-                                    pick = Some(k);
+            ui.separator();
+            // ---- 两栏：左插件目录 / 右具体设置 ----
+            // 给两栏一个确定高度：右栏参数多时要能滚，靠内容撑高会把弹窗顶出屏幕
+            let body_h = (win_h - 280.0).clamp(240.0, 540.0);
+            ui.row().w_fill().gap(16).children(|ui| {
+                ui.column().w(178).h(body_h).gap(6).children(|ui| {
+                    ui.text_input(&mut search).placeholder("搜索插件").w_fill();
+                    ui.scroll().fill().gap(1).children(|ui| {
+                        let q = search.trim().to_lowercase();
+                        let mut hit = 0;
+                        for (k, p) in self.host.plugins.iter().enumerate() {
+                            if !q.is_empty() {
+                                let hay =
+                                    format!("{} {} {}", p.id(), p.name(), p.desc()).to_lowercase();
+                                if !hay.contains(&q) {
+                                    continue;
                                 }
                             }
-                            if hit == 0 {
-                                ui.row().w_fill().px(8).children(|ui| {
-                                    ui.text("没有匹配的插件").text_sm().muted();
+                            hit += 1;
+                            let cur = sel == Some(k);
+                            let (_, r) = ui
+                                .row()
+                                .w_fill()
+                                .h(30)
+                                .px(8)
+                                .rounded_md()
+                                .when(cur, |c| c.bg(theme.accent.alpha(0.14)))
+                                .hover(|c| c.bg(theme.accent.alpha(0.07)))
+                                .children_with_response(|ui| {
+                                    ui.text(p.name()).text_sm();
+                                    ui.spacer();
+                                    let on = p.enabled();
+                                    ui.text(if on { "●" } else { "○" }).text_sm().text_color(
+                                        if on {
+                                            theme.success
+                                        } else {
+                                            theme.muted_foreground
+                                        },
+                                    );
                                 });
+                            if r.clicked() {
+                                pick = Some(k);
                             }
-                        });
-                    });
-                    ui.column().w_fill().h(body_h).gap(10).children(|ui| {
-                        let Some(i) = sel else {
-                            ui.text("从左边挑一个插件，右边就是它的设置。")
-                                .text_sm()
-                                .muted();
-                            return;
-                        };
-                        // 右栏内容会很长（一个插件好几组参数），整栏可滚动
-                        ui.scroll().fill().gap(10).children(|ui| {
-                            ui.text(self.host.plugins[i].desc()).text_sm().muted();
-                            // 按群配置：切到某个群，下面的参数就只改这个群
-                            ui.row().w_fill().gap(8).children(|ui| {
-                                ui.text("配置作用于").text_sm().muted();
-                                let mut opts: Vec<(String, String)> =
-                                    vec![("0".into(), "全局（所有群）".into())];
-                                for (mt, id) in &self.sessions {
-                                    if *mt != "group" {
-                                        continue;
-                                    }
-                                    let v = id.to_string();
-                                    if opts.iter().any(|(x, _)| *x == v) {
-                                        continue;
-                                    }
-                                    let label = self
-                                        .names
-                                        .get(&("group", *id))
-                                        .cloned()
-                                        .unwrap_or_else(|| format!("群 {id}"));
-                                    opts.push((v, label));
-                                }
-                                for g in self.host.plugins[i].cfg().overridden_groups() {
-                                    let v = g.to_string();
-                                    if opts.iter().any(|(x, _)| *x == v) {
-                                        continue;
-                                    }
-                                    opts.push((v, format!("群 {g}")));
-                                }
-                                let mut cur = self.pwin_group.to_string();
-                                if ui.select(&mut cur, &opts).w(190).changed() {
-                                    self.pwin_group = cur.parse().unwrap_or(0);
-                                    // 换视角要重读这个群的命令覆盖
-                                    self.pwin_cmds_for = None;
-                                    self.status = if self.pwin_group == 0 {
-                                        "现在改的是全局配置".to_string()
-                                    } else {
-                                        format!("现在改的是群 {} 的配置", self.pwin_group)
-                                    };
-                                }
-                                if self.pwin_group != 0 {
-                                    if ui.button("清除本群覆盖").ghost().clicked() {
-                                        clear_group = true;
-                                    }
-                                }
+                        }
+                        if hit == 0 {
+                            ui.row().w_fill().px(8).children(|ui| {
+                                ui.text("没有匹配的插件").text_sm().muted();
                             });
-                            ui.separator();
-                            let mut on = self.host.plugins[i].enabled();
-                            if ui.switch(&mut on, "启用这个插件").changed() {
-                                toggle = Some(i);
+                        }
+                    });
+                });
+                ui.column().w_fill().h(body_h).gap(10).children(|ui| {
+                    let Some(i) = sel else {
+                        ui.text("从左边挑一个插件，右边就是它的设置。")
+                            .text_sm()
+                            .muted();
+                        return;
+                    };
+                    // 右栏内容会很长（一个插件好几组参数），整栏可滚动
+                    ui.scroll().fill().gap(10).children(|ui| {
+                        ui.text(self.host.plugins[i].desc()).text_sm().muted();
+                        // 按群配置：切到某个群，下面的参数就只改这个群
+                        ui.row().w_fill().gap(8).children(|ui| {
+                            ui.text("配置作用于").text_sm().muted();
+                            let mut opts: Vec<(String, String)> =
+                                vec![("0".into(), "全局（所有群）".into())];
+                            for (mt, id) in &self.sessions {
+                                if *mt != "group" {
+                                    continue;
+                                }
+                                let v = id.to_string();
+                                if opts.iter().any(|(x, _)| *x == v) {
+                                    continue;
+                                }
+                                let label = self
+                                    .names
+                                    .get(&("group", *id))
+                                    .cloned()
+                                    .unwrap_or_else(|| format!("群 {id}"));
+                                opts.push((v, label));
                             }
-                            ui.separator();
-                            // 作用域默认收成一行：插件参数才是常调的东西
-                            ui.row().w_fill().gap(8).children(|ui| {
-                                ui.text("作用域").font_bold().text_sm();
-                                ui.spacer();
-                                let n = self
-                                    .scope_text
-                                    .split(|c: char| c == ',' || c == '，' || c.is_whitespace())
-                                    .filter(|t| !t.trim().is_empty())
-                                    .count();
-                                ui.text(if n == 0 {
-                                    "全部群启用".to_string()
+                            for g in self.host.plugins[i].cfg().overridden_groups() {
+                                let v = g.to_string();
+                                if opts.iter().any(|(x, _)| *x == v) {
+                                    continue;
+                                }
+                                opts.push((v, format!("群 {g}")));
+                            }
+                            let mut cur = self.pwin_group.to_string();
+                            if ui.select(&mut cur, &opts).w(190).changed() {
+                                self.pwin_group = cur.parse().unwrap_or(0);
+                                // 换视角要重读这个群的命令覆盖
+                                self.pwin_cmds_for = None;
+                                self.status = if self.pwin_group == 0 {
+                                    "现在改的是全局配置".to_string()
                                 } else {
-                                    format!("{n} 个群停用")
-                                })
-                                .text_sm()
-                                .muted();
-                                if ui
-                                    .button(if self.pwin_scope_open { "收起" } else { "设置" })
-                                    .ghost()
-                                    .clicked()
-                                {
-                                    self.pwin_scope_open = !self.pwin_scope_open;
+                                    format!("现在改的是群 {} 的配置", self.pwin_group)
+                                };
+                            }
+                            if self.pwin_group != 0 {
+                                if ui.button("清除本群覆盖").ghost().clicked() {
+                                    clear_group = true;
                                 }
-                            });
-                            if self.pwin_scope_open {
-                                ui.text("停用的群号，逗号分隔；留空表示所有群都启用。")
-                                    .text_sm()
-                                    .muted();
-                                ui.row().w_fill().gap(8).children(|ui| {
-                                    ui.text_input(&mut self.scope_text).placeholder("例如 20002,20003");
-                                    if ui.button("保存").primary().clicked() {
-                                        scope_save = true;
-                                    }
-                                });
-                            }
-                            ui.separator();
-                            let ptitle = if self.pwin_group == 0 {
-                                "插件参数".to_string()
-                            } else {
-                                format!("插件参数 · 群 {}", self.pwin_group)
-                            };
-                            ui.text(ptitle).font_bold().text_sm();
-                            // schema 驱动的通用表单：字段声明在插件里，这里只管画
-                            let p = &mut self.host.plugins[i];
-                            let fields = p.fields();
-                            if fields.is_empty() {
-                                ui.text("这个插件没有可调参数。").text_sm().muted();
-                            }
-                            {
-                                let cfg: &mut Cfg = p.cfg_mut();
-                                if form(ui, cfg, fields) {
-                                    cfg_dirty = true;
-                                }
-                            }
-                            p.extra_ui(ui);
-                            // 命令级设置：逐条开关 / 冷却覆盖 / 自定义别名
-                            if cmd_section(ui, &mut self.pwin_cmds) {
-                                cmd_dirty = true;
                             }
                         });
-                    });
-                });
-
-                ui.separator();
-                // ---- 底栏：统计 + 关窗 + 右下拉伸把手 ----
-                ui.row().w_fill().gap(8).children(|ui| {
-                    let total = self.host.plugins.len();
-                    let live = self.host.plugins.iter().filter(|p| p.enabled()).count();
-                    ui.text(format!("{total} 个插件 · {live} 个启用中"))
-                        .text_sm()
-                        .muted();
-                    ui.spacer();
-                    if sel.is_some() {
-                        if ui.button("导出").ghost().clicked() {
-                            export = true;
+                        ui.separator();
+                        let mut on = self.host.plugins[i].enabled();
+                        if ui.switch(&mut on, "启用这个插件").changed() {
+                            toggle = Some(i);
                         }
-                        if ui.button("导入").ghost().clicked() {
-                            import = true;
-                        }
-                        if self.pwin_confirm_reset {
-                            if ui.button("确认重置").primary().clicked() {
-                                reset = true;
-                                self.pwin_confirm_reset = false;
+                        ui.separator();
+                        // 作用域默认收成一行：插件参数才是常调的东西
+                        ui.row().w_fill().gap(8).children(|ui| {
+                            ui.text("作用域").font_bold().text_sm();
+                            ui.spacer();
+                            let n = self
+                                .scope_text
+                                .split(|c: char| c == ',' || c == '，' || c.is_whitespace())
+                                .filter(|t| !t.trim().is_empty())
+                                .count();
+                            ui.text(if n == 0 {
+                                "全部群启用".to_string()
+                            } else {
+                                format!("{n} 个群停用")
+                            })
+                            .text_sm()
+                            .muted();
+                            if ui
+                                .button(if self.pwin_scope_open {
+                                    "收起"
+                                } else {
+                                    "设置"
+                                })
+                                .ghost()
+                                .clicked()
+                            {
+                                self.pwin_scope_open = !self.pwin_scope_open;
                             }
-                        } else if ui.button("重置").ghost().clicked() {
-                            self.pwin_confirm_reset = true;
-                            self.status = "再点一次「确认重置」清空这个插件的配置".into();
+                        });
+                        if self.pwin_scope_open {
+                            ui.text("停用的群号，逗号分隔；留空表示所有群都启用。")
+                                .text_sm()
+                                .muted();
+                            ui.row().w_fill().gap(8).children(|ui| {
+                                ui.text_input(&mut self.scope_text)
+                                    .placeholder("例如 20002,20003");
+                                if ui.button("保存").primary().clicked() {
+                                    scope_save = true;
+                                }
+                            });
                         }
-                    }
-                    // 弹窗固定尺寸位置，不给拖拽 / 拉伸把手，免得被拖丢
-                    if ui.button("关闭").clicked() {
-                        close = true;
-                    }
+                        ui.separator();
+                        let ptitle = if self.pwin_group == 0 {
+                            "插件参数".to_string()
+                        } else {
+                            format!("插件参数 · 群 {}", self.pwin_group)
+                        };
+                        ui.text(ptitle).font_bold().text_sm();
+                        // schema 驱动的通用表单：字段声明在插件里，这里只管画
+                        let p = &mut self.host.plugins[i];
+                        let fields = p.fields();
+                        if fields.is_empty() {
+                            ui.text("这个插件没有可调参数。").text_sm().muted();
+                        }
+                        {
+                            let cfg: &mut Cfg = p.cfg_mut();
+                            if form(ui, cfg, fields) {
+                                cfg_dirty = true;
+                            }
+                        }
+                        p.extra_ui(ui);
+                        // 命令级设置：逐条开关 / 冷却覆盖 / 自定义别名
+                        if cmd_section(ui, &mut self.pwin_cmds) {
+                            cmd_dirty = true;
+                        }
+                    });
                 });
             });
+
+            ui.separator();
+            // ---- 底栏：统计 + 关窗 + 右下拉伸把手 ----
+            ui.row().w_fill().gap(8).children(|ui| {
+                let total = self.host.plugins.len();
+                let live = self.host.plugins.iter().filter(|p| p.enabled()).count();
+                ui.text(format!("{total} 个插件 · {live} 个启用中"))
+                    .text_sm()
+                    .muted();
+                ui.spacer();
+                if sel.is_some() {
+                    if ui.button("导出").ghost().clicked() {
+                        export = true;
+                    }
+                    if ui.button("导入").ghost().clicked() {
+                        import = true;
+                    }
+                    if self.pwin_confirm_reset {
+                        if ui.button("确认重置").primary().clicked() {
+                            reset = true;
+                            self.pwin_confirm_reset = false;
+                        }
+                    } else if ui.button("重置").ghost().clicked() {
+                        self.pwin_confirm_reset = true;
+                        self.status = "再点一次「确认重置」清空这个插件的配置".into();
+                    }
+                }
+                // 弹窗固定尺寸位置，不给拖拽 / 拉伸把手，免得被拖丢
+                if ui.button("关闭").clicked() {
+                    close = true;
+                }
+            });
+        });
 
         // ---- 动作执行（出了闭包再动 self，避开借用冲突）----
         if shown.is_none() {
@@ -379,5 +381,4 @@ impl OpenQq {
         // 搜索词写回
         self.pwin_search = search;
     }
-
 }

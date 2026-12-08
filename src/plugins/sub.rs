@@ -9,7 +9,7 @@
 use super::net;
 use super::*;
 use cpui::Ui;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
@@ -26,7 +26,13 @@ pub struct SubItem {
 
 impl Default for SubItem {
     fn default() -> Self {
-        Self { mid: String::new(), room: String::new(), note: String::new(), on: true, last: String::new() }
+        Self {
+            mid: String::new(),
+            room: String::new(),
+            note: String::new(),
+            on: true,
+            last: String::new(),
+        }
     }
 }
 
@@ -85,9 +91,22 @@ static SUB_LIST: ListSpec = ListSpec {
 };
 
 static SUB_FIELDS: &[Field] = &[
-    int("interval", "检查间隔", "每个 UP 主多久查一次", 300, 60, 86400, "秒"),
+    int(
+        "interval",
+        "检查间隔",
+        "每个 UP 主多久查一次",
+        300,
+        60,
+        86400,
+        "秒",
+    ),
     boolean("cover", "带封面图", "推送时附上视频封面", true),
-    text("template", "推送文案", "可用 {name} {title} {url} {mid}", "「{name}」更新啦：{title}\n{url}"),
+    text(
+        "template",
+        "推送文案",
+        "可用 {name} {title} {url} {mid}",
+        "「{name}」更新啦：{title}\n{url}",
+    ),
 ];
 
 static SUB_CMDS: &[Cmd] = &[Cmd {
@@ -115,9 +134,21 @@ fn parse_newlist(v: &Value) -> Result<Vec<ArcItem>, String> {
         .filter_map(|a| {
             Some(ArcItem {
                 aid: a.get("aid")?.as_i64()?.to_string(),
-                bvid: a.get("bvid").and_then(Value::as_str).unwrap_or("").to_string(),
-                title: a.get("title").and_then(Value::as_str).unwrap_or("").to_string(),
-                pic: a.get("pic").and_then(Value::as_str).unwrap_or("").to_string(),
+                bvid: a
+                    .get("bvid")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                title: a
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                pic: a
+                    .get("pic")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
             })
         })
         .collect())
@@ -176,7 +207,9 @@ impl Plugin for BiliSub {
             "加" | "add" => {
                 let mut it = rest.split_whitespace();
                 let Some(mid) = it.next() else {
-                    return vec![Out::text("用法：/订阅 加 <mid> [群号] [备注]（mid 是空间地址里那串数字）")];
+                    return vec![Out::text(
+                        "用法：/订阅 加 <mid> [群号] [备注]（mid 是空间地址里那串数字）",
+                    )];
                 };
                 if !mid.chars().all(|c| c.is_ascii_digit()) {
                     return vec![Out::text("mid 只能是数字，比如 /订阅 加 2")];
@@ -185,25 +218,37 @@ impl Plugin for BiliSub {
                     Some(s) if s.chars().all(|c| c.is_ascii_digit()) => s.to_string(),
                     _ => {
                         if ctx.mtype != "group" {
-                            return vec![Out::text("私聊里加订阅要写明群号：/订阅 加 <mid> <群号>")];
+                            return vec![Out::text(
+                                "私聊里加订阅要写明群号：/订阅 加 <mid> <群号>",
+                            )];
                         }
                         ctx.id.to_string()
                     }
                 };
                 let note: Vec<&str> = it.collect();
                 let note = note.join(" ");
-                if let Some(old) = self.subs.iter_mut().find(|s| s.mid == mid && s.room == room) {
+                if let Some(old) = self
+                    .subs
+                    .iter_mut()
+                    .find(|s| s.mid == mid && s.room == room)
+                {
                     old.on = true;
                     if !note.is_empty() {
                         old.note = note;
                     }
                     self.dirty = true;
-                    return vec![Out::text(format!("已经订阅过 UP {mid} → 群 {room}，已重新启用"))];
+                    return vec![Out::text(format!(
+                        "已经订阅过 UP {mid} → 群 {room}，已重新启用"
+                    ))];
                 }
                 self.subs.push(SubItem {
                     mid: mid.to_string(),
                     room: room.clone(),
-                    note: if note.is_empty() { format!("UP{mid}") } else { note },
+                    note: if note.is_empty() {
+                        format!("UP{mid}")
+                    } else {
+                        note
+                    },
                     on: true,
                     last: String::new(),
                 });
@@ -234,7 +279,11 @@ impl Plugin for BiliSub {
                 let mut s = String::from("B 站订阅：\n");
                 for (i, it) in self.subs.iter().enumerate() {
                     let off = if it.on { "" } else { "（已停用）" };
-                    let base = if it.last.is_empty() { "待建基线" } else { "监控中" };
+                    let base = if it.last.is_empty() {
+                        "待建基线"
+                    } else {
+                        "监控中"
+                    };
                     s.push_str(&format!(
                         "{}. {} → 群 {}  {}{off}  [{base}]\n",
                         i + 1,
@@ -262,7 +311,9 @@ impl Plugin for BiliSub {
                     Err(e) => vec![Out::text(format!("查询失败：{e}"))],
                 }
             }
-            _ => vec![Out::text("用法：/订阅 加 <mid> [群号] · /订阅 删 <mid> · /订阅 列表 · /订阅 查 <mid>")],
+            _ => vec![Out::text(
+                "用法：/订阅 加 <mid> [群号] · /订阅 删 <mid> · /订阅 列表 · /订阅 查 <mid>",
+            )],
         }
     }
 
@@ -288,7 +339,9 @@ impl Plugin for BiliSub {
                     // 单个 UP 拉失败不打扰群里，只跳过
                     Err(_) => continue,
                 };
-                let Some(newest) = items.first().cloned() else { continue };
+                let Some(newest) = items.first().cloned() else {
+                    continue;
+                };
                 // 这个 mid 可能同时订了多个群
                 let targets: Vec<usize> = self
                     .subs
@@ -312,8 +365,10 @@ impl Plugin for BiliSub {
                         continue;
                     }
                     // 列表是倒序的，取到上次见过的那条为止
-                    let fresh: Vec<&ArcItem> =
-                        items.iter().take_while(|a| a.aid != self.subs[i].last).collect();
+                    let fresh: Vec<&ArcItem> = items
+                        .iter()
+                        .take_while(|a| a.aid != self.subs[i].last)
+                        .collect();
                     if fresh.is_empty() {
                         self.subs[i].last = newest.aid.clone();
                         self.dirty = true;
@@ -470,9 +525,17 @@ impl Plugin for BiliSub {
                     Some(SubItem {
                         mid: s.get("mid")?.as_str()?.to_string(),
                         room: s.get("room")?.as_str()?.to_string(),
-                        note: s.get("note").and_then(Value::as_str).unwrap_or("").to_string(),
+                        note: s
+                            .get("note")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
                         on: s.get("on").and_then(Value::as_bool).unwrap_or(true),
-                        last: s.get("last").and_then(Value::as_str).unwrap_or("").to_string(),
+                        last: s
+                            .get("last")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
                     })
                 })
                 .collect();

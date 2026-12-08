@@ -23,7 +23,11 @@ fn beijing_secs() -> i64 {
 fn date_of(mut days: i64) -> String {
     let mut y = 1970i64;
     loop {
-        let len = if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 { 366 } else { 365 };
+        let len = if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 {
+            366
+        } else {
+            365
+        };
         if days < len {
             break;
         }
@@ -31,7 +35,20 @@ fn date_of(mut days: i64) -> String {
         y += 1;
     }
     let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
-    let md = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let md = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
     let mut m = 1usize;
     for len in md {
         if days < len as i64 {
@@ -47,7 +64,11 @@ fn date_of(mut days: i64) -> String {
 fn beijing_now_hm() -> (String, i64, i64) {
     let local = beijing_secs();
     let rem = local.rem_euclid(86400);
-    (date_of(local.div_euclid(86400)), rem / 3600, (rem % 3600) / 60)
+    (
+        date_of(local.div_euclid(86400)),
+        rem / 3600,
+        (rem % 3600) / 60,
+    )
 }
 
 #[cfg(test)]
@@ -93,9 +114,28 @@ pub struct ProfileLike {
 }
 
 static PL_FIELDS: &[Field] = &[
-    int("times", "每次点几下", "QQ 对每人每天有总量上限，点多了也不会再加", 10, 1, 20, "次"),
-    multi("friends", "常赞好友", "一行一个 QQ 号；/赞 全部 会挨个点", "", 5),
-    boolean("allow_self", "响应自己发的命令", "在 QQ 里用自己的号发命令也执行（自测方便）", false),
+    int(
+        "times",
+        "每次点几下",
+        "QQ 对每人每天有总量上限，点多了也不会再加",
+        10,
+        1,
+        20,
+        "次",
+    ),
+    multi(
+        "friends",
+        "常赞好友",
+        "一行一个 QQ 号；/赞 全部 会挨个点",
+        "",
+        5,
+    ),
+    boolean(
+        "allow_self",
+        "响应自己发的命令",
+        "在 QQ 里用自己的号发命令也执行（自测方便）",
+        false,
+    ),
 ];
 
 static PL_CMDS: &[Cmd] = &[Cmd {
@@ -153,7 +193,9 @@ impl Plugin for ProfileLike {
         if arg.eq_ignore_ascii_case("全部") || arg.eq_ignore_ascii_case("all") {
             let friends = self.friend_ids();
             if friends.is_empty() {
-                return vec![Out::text("还没配常赞好友。插件设置 → 名片点赞 → 常赞好友，一行填一个 QQ 号")];
+                return vec![Out::text(
+                    "还没配常赞好友。插件设置 → 名片点赞 → 常赞好友，一行填一个 QQ 号",
+                )];
             }
             return friends
                 .into_iter()
@@ -218,8 +260,18 @@ pub struct QzonePost {
 
 static QP_FIELDS: &[Field] = &[
     text("prefix", "说说前缀", "自动加在正文前面，可空", ""),
-    text("suffix", "说说后缀", "自动加在正文后面，比如固定话题，可空", ""),
-    boolean("allow_self", "响应自己发的命令", "在 QQ 里用自己的号发命令也执行（自测方便）", false),
+    text(
+        "suffix",
+        "说说后缀",
+        "自动加在正文后面，比如固定话题，可空",
+        "",
+    ),
+    boolean(
+        "allow_self",
+        "响应自己发的命令",
+        "在 QQ 里用自己的号发命令也执行（自测方便）",
+        false,
+    ),
 ];
 
 static QZ_LIST: ListSpec = ListSpec {
@@ -264,7 +316,9 @@ static QP_CMDS: &[Cmd] = &[
 /// "123456 正文" 拆成 (tid, 正文)；第一个词不是纯数字就都当正文。
 fn split_tid(body: &str) -> (&str, &str) {
     match body.split_once(char::is_whitespace) {
-        Some((first, rest)) if !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()) => (first, rest),
+        Some((first, rest)) if !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()) => {
+            (first, rest)
+        }
         _ => ("", body),
     }
 }
@@ -302,7 +356,9 @@ impl Plugin for QzonePost {
         match cmd {
             "删动态" | "删说说" | "delqzone" => {
                 if !body.is_empty() && !body.chars().all(|c| c.is_ascii_digit()) {
-                    return vec![Out::text("tid 只能是数字。用法：/删动态 [tid]，不带就删最新一条")];
+                    return vec![Out::text(
+                        "tid 只能是数字。用法：/删动态 [tid]，不带就删最新一条",
+                    )];
                 }
                 vec![Out::Action {
                     request: json!({"action": "qzone_delete", "params": {"tid": body}}),
@@ -419,7 +475,12 @@ impl Plugin for QzonePost {
                         .find(|t| t.time == time && t.content == content)
                         .map(|t| t.last.clone())
                         .unwrap_or_default();
-                    QzTask { time, content, on: r.on, last }
+                    QzTask {
+                        time,
+                        content,
+                        on: r.on,
+                        last,
+                    }
                 })
                 .collect();
             self.dirty = true;
@@ -459,9 +520,17 @@ impl Plugin for QzonePost {
                 .filter_map(|t| {
                     Some(QzTask {
                         time: t.get("time")?.as_str()?.to_string(),
-                        content: t.get("content").and_then(Value::as_str).unwrap_or("").to_string(),
+                        content: t
+                            .get("content")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
                         on: t.get("on").and_then(Value::as_bool).unwrap_or(true),
-                        last: t.get("last").and_then(Value::as_str).unwrap_or("").to_string(),
+                        last: t
+                            .get("last")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
                     })
                 })
                 .collect();
@@ -490,7 +559,11 @@ mod tests {
     }
 
     fn view() -> HostView<'static> {
-        HostView { cmds: &[], last_image: None, chan: "bridge" }
+        HostView {
+            cmds: &[],
+            last_image: None,
+            chan: "bridge",
+        }
     }
 
     #[test]

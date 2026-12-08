@@ -17,7 +17,9 @@ impl OpenQq {
                 });
                 ui.text(&self.ws_url).text_sm().muted();
                 ui.text(format!("状态：{}", self.status)).text_sm().muted();
-                ui.text(format!("回复目标：{}", self.target_label())).text_sm().muted();
+                ui.text(format!("回复目标：{}", self.target_label()))
+                    .text_sm()
+                    .muted();
             });
             ui.card().w_fill().p(14).gap(6).children(|ui| {
                 ui.icon(IconName::Server);
@@ -27,19 +29,22 @@ impl OpenQq {
                     ui.text(&self.qq_root).text_sm().muted();
                 } else {
                     ui.badge("未启动");
-                    ui.text("在「设置」里填入 QQ 安装目录并挂接").text_sm().muted();
+                    ui.text("在「设置」里填入 QQ 安装目录并挂接")
+                        .text_sm()
+                        .muted();
                 }
             });
             ui.card().w_fill().p(14).gap(6).children(|ui| {
                 ui.icon(IconName::Server);
-                ui.text("OneBot v11 HTTP / 正向 WebSocket 服务端").font_bold();
+                ui.text("OneBot v11 HTTP / 正向 WebSocket 服务端")
+                    .font_bold();
                 if crate::onebot::state().is_some() {
                     ui.badge("监听中").icon(IconName::Circle);
                 } else {
                     ui.badge("未启动");
                 }
-                let addr = crate::util::env_str("ONEBOT_ADDR")
-                    .unwrap_or_else(|| "127.0.0.1:6700".into());
+                let addr =
+                    crate::util::env_str("ONEBOT_ADDR").unwrap_or_else(|| "127.0.0.1:6700".into());
                 ui.text(format!("地址：{addr}；HTTP 与 WS 共用一个端口"))
                     .text_sm()
                     .muted();
@@ -49,5 +54,4 @@ impl OpenQq {
             });
         });
     }
-
 }

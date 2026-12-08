@@ -163,12 +163,7 @@ pub fn ensure_all() -> Ready {
 
     let mut out = Ready::default();
     let mut errs = Vec::new();
-    match extract(
-        NAPCAT_ZIP,
-        "napcat",
-        NAPCAT_VERSION,
-        Path::new("node.exe"),
-    ) {
+    match extract(NAPCAT_ZIP, "napcat", NAPCAT_VERSION, Path::new("node.exe")) {
         Ok(p) => out.napcat = Some(p),
         Err(e) => errs.push(format!("NapCat：{e}")),
     }
@@ -182,9 +177,7 @@ pub fn ensure_all() -> Ready {
         Err(e) => errs.push(format!("SnowLuma：{e}")),
     }
 
-    *ready_cell()
-        .write()
-        .unwrap_or_else(|e| e.into_inner()) = out.clone();
+    *ready_cell().write().unwrap_or_else(|e| e.into_inner()) = out.clone();
     *error_cell().lock().unwrap_or_else(|e| e.into_inner()) = errs.join("；");
     DONE.store(true, Ordering::SeqCst);
     out
@@ -272,16 +265,16 @@ fn extract(
 
 pub fn is_bundled_path(path: &str) -> bool {
     let p = path.replace('/', "\\").to_lowercase();
-    let root = runtime_root().display().to_string().replace('/', "\\").to_lowercase();
+    let root = runtime_root()
+        .display()
+        .to_string()
+        .replace('/', "\\")
+        .to_lowercase();
     !root.is_empty() && p.starts_with(&root)
 }
 
 fn account_of(account: &str) -> Option<i64> {
-    account
-        .trim()
-        .parse::<i64>()
-        .ok()
-        .filter(|n| *n > 0)
+    account.trim().parse::<i64>().ok().filter(|n| *n > 0)
 }
 
 fn napcat_onebot(astrbot_url: &str, token: &str) -> Value {
@@ -343,7 +336,8 @@ fn snowluma_onebot(astrbot_url: &str, token: &str) -> Value {
 
 fn write_json(path: &Path, value: &Value) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("创建 {} 失败：{e}", parent.display()))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("创建 {} 失败：{e}", parent.display()))?;
     }
     let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
     std::fs::write(path, text).map_err(|e| format!("写 {} 失败：{e}", path.display()))
@@ -374,11 +368,7 @@ fn patch_snowluma_onebot(path: &Path, base: &Value) -> Result<(), String> {
 }
 
 /// 生成 NapCat 的 WebUI / OneBot 配置并返回启动参数。
-pub fn prepare_napcat(
-    account: &str,
-    astrbot_url: &str,
-    token: &str,
-) -> Result<LaunchSpec, String> {
+pub fn prepare_napcat(account: &str, astrbot_url: &str, token: &str) -> Result<LaunchSpec, String> {
     let root = ready()
         .napcat
         .ok_or_else(|| "内置 NapCat 还没准备好（首次启动需要解压约 120 MB）".to_string())?;
@@ -430,9 +420,7 @@ pub fn prepare_napcat(
         exe: root.join("node.exe").display().to_string(),
         args,
         workdir: work.display().to_string(),
-        webui: format!(
-            "http://127.0.0.1:{NAPCAT_WEBUI_PORT}/webui?token={NAPCAT_WEBUI_TOKEN}"
-        ),
+        webui: format!("http://127.0.0.1:{NAPCAT_WEBUI_PORT}/webui?token={NAPCAT_WEBUI_TOKEN}"),
         env,
         notes,
     })
@@ -486,7 +474,10 @@ pub fn prepare_snowluma(
     let mut env = BTreeMap::new();
     env.insert("SNOWLUMA_ACCEPT_EULA".into(), "1".into());
     env.insert("SNOWLUMA_ACCEPT_PRIVACY".into(), "1".into());
-    env.insert("SNOWLUMA_WEBUI_PORT".into(), SNOWLUMA_WEBUI_PORT.to_string());
+    env.insert(
+        "SNOWLUMA_WEBUI_PORT".into(),
+        SNOWLUMA_WEBUI_PORT.to_string(),
+    );
     env.insert("SNOWLUMA_HOOK_AUTOLOAD".into(), "1".into());
     env.insert(
         "SNOWLUMA_WEBUI_BOOTSTRAP_PASSWORD".into(),
@@ -516,11 +507,9 @@ pub fn prepare_snowluma(
 pub fn qq_running() -> bool {
     let mut sys = sysinfo::System::new();
     sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-    sys.processes().values().any(|p| {
-        p.name()
-            .to_string_lossy()
-            .eq_ignore_ascii_case("QQ.exe")
-    })
+    sys.processes()
+        .values()
+        .any(|p| p.name().to_string_lossy().eq_ignore_ascii_case("QQ.exe"))
 }
 
 pub fn launch_qq_plain(qq_root: &str) -> Result<(), String> {

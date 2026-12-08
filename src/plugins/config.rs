@@ -19,15 +19,29 @@ pub enum Kind {
     /// 多行文本（rows 行高）
     Multi { rows: u32 },
     /// 整数（带上下限）
-    Int { min: i64, max: i64, unit: &'static str },
+    Int {
+        min: i64,
+        max: i64,
+        unit: &'static str,
+    },
     /// 小数
-    Float { min: f64, max: f64, step: f64, unit: &'static str },
+    Float {
+        min: f64,
+        max: f64,
+        step: f64,
+        unit: &'static str,
+    },
     /// 开关
     Bool,
     /// 下拉（值存字符串，不在选项里就回落默认值）
     Select { opts: &'static [&'static str] },
     /// 滑块（整数）
-    Slider { min: i64, max: i64, step: i64, unit: &'static str },
+    Slider {
+        min: i64,
+        max: i64,
+        step: i64,
+        unit: &'static str,
+    },
     /// 密码（遮罩 + 可临时显示）
     Secret,
 }
@@ -91,16 +105,42 @@ pub const fn text(
     hint: &'static str,
     def: &'static str,
 ) -> Field {
-    Field { key, label, hint, kind: Kind::Text, def: Def::S(def), check: None }
+    Field {
+        key,
+        label,
+        hint,
+        kind: Kind::Text,
+        def: Def::S(def),
+        check: None,
+    }
 }
 
 /// 地址栏：除常规文本外，下方会提示格式问题。
-pub const fn url(key: &'static str, label: &'static str, hint: &'static str, def: &'static str) -> Field {
-    Field { key, label, hint, kind: Kind::Text, def: Def::S(def), check: Some(check_url) }
+pub const fn url(
+    key: &'static str,
+    label: &'static str,
+    hint: &'static str,
+    def: &'static str,
+) -> Field {
+    Field {
+        key,
+        label,
+        hint,
+        kind: Kind::Text,
+        def: Def::S(def),
+        check: Some(check_url),
+    }
 }
 
 pub const fn secret(key: &'static str, label: &'static str, hint: &'static str) -> Field {
-    Field { key, label, hint, kind: Kind::Secret, def: Def::S(""), check: None }
+    Field {
+        key,
+        label,
+        hint,
+        kind: Kind::Secret,
+        def: Def::S(""),
+        check: None,
+    }
 }
 
 pub const fn multi(
@@ -110,7 +150,14 @@ pub const fn multi(
     def: &'static str,
     rows: u32,
 ) -> Field {
-    Field { key, label, hint, kind: Kind::Multi { rows }, def: Def::S(def), check: None }
+    Field {
+        key,
+        label,
+        hint,
+        kind: Kind::Multi { rows },
+        def: Def::S(def),
+        check: None,
+    }
 }
 
 pub const fn int(
@@ -122,7 +169,14 @@ pub const fn int(
     max: i64,
     unit: &'static str,
 ) -> Field {
-    Field { key, label, hint, kind: Kind::Int { min, max, unit }, def: Def::I(def), check: None }
+    Field {
+        key,
+        label,
+        hint,
+        kind: Kind::Int { min, max, unit },
+        def: Def::I(def),
+        check: None,
+    }
 }
 
 pub const fn float(
@@ -139,7 +193,12 @@ pub const fn float(
         key,
         label,
         hint,
-        kind: Kind::Float { min, max, step, unit },
+        kind: Kind::Float {
+            min,
+            max,
+            step,
+            unit,
+        },
         def: Def::F(def),
         check: None,
     }
@@ -151,7 +210,14 @@ pub const fn boolean(
     hint: &'static str,
     def: bool,
 ) -> Field {
-    Field { key, label, hint, kind: Kind::Bool, def: Def::B(def), check: None }
+    Field {
+        key,
+        label,
+        hint,
+        kind: Kind::Bool,
+        def: Def::B(def),
+        check: None,
+    }
 }
 
 pub const fn select(
@@ -161,7 +227,14 @@ pub const fn select(
     def: &'static str,
     opts: &'static [&'static str],
 ) -> Field {
-    Field { key, label, hint, kind: Kind::Select { opts }, def: Def::S(def), check: None }
+    Field {
+        key,
+        label,
+        hint,
+        kind: Kind::Select { opts },
+        def: Def::S(def),
+        check: None,
+    }
 }
 
 pub const fn slider(
@@ -174,9 +247,20 @@ pub const fn slider(
     step: i64,
     unit: &'static str,
 ) -> Field {
-    Field { key, label, hint, kind: Kind::Slider { min, max, step, unit }, def: Def::I(def), check: None }
+    Field {
+        key,
+        label,
+        hint,
+        kind: Kind::Slider {
+            min,
+            max,
+            step,
+            unit,
+        },
+        def: Def::I(def),
+        check: None,
+    }
 }
-
 
 /// 命令别名分隔：逗号（中英）和空白都算。
 pub fn split_alias(s: &str) -> impl Iterator<Item = &str> {
@@ -265,7 +349,10 @@ impl Cfg {
     pub fn set(&mut self, key: &str, v: Value) {
         let g = self.cur.get();
         if g != 0 {
-            self.by_group.entry(g).or_default().insert(key.to_string(), v);
+            self.by_group
+                .entry(g)
+                .or_default()
+                .insert(key.to_string(), v);
         } else {
             self.map.insert(key.to_string(), v);
         }
@@ -288,7 +375,10 @@ impl Cfg {
 
     /// 这个群有没有单独覆盖过东西。
     pub fn group_touched(&self, g: i64) -> bool {
-        self.by_group.get(&g).map(|m| !m.is_empty()).unwrap_or(false)
+        self.by_group
+            .get(&g)
+            .map(|m| !m.is_empty())
+            .unwrap_or(false)
     }
 
     /// 读某个群层上的任意值（列表配置也走这里）。
@@ -298,7 +388,10 @@ impl Cfg {
 
     /// 写某个群层上的任意值（列表配置也走这里）。
     pub fn set_group_value(&mut self, g: i64, key: &str, v: Value) {
-        self.by_group.entry(g).or_default().insert(key.to_string(), v);
+        self.by_group
+            .entry(g)
+            .or_default()
+            .insert(key.to_string(), v);
     }
 
     /// 删掉某个群层上的键。
@@ -318,7 +411,12 @@ impl Cfg {
 
     /// 有覆盖的群号，升序。
     pub fn overridden_groups(&self) -> Vec<i64> {
-        let mut v: Vec<i64> = self.by_group.iter().filter(|(_, m)| !m.is_empty()).map(|(g, _)| *g).collect();
+        let mut v: Vec<i64> = self
+            .by_group
+            .iter()
+            .filter(|(_, m)| !m.is_empty())
+            .map(|(g, _)| *g)
+            .collect();
         v.sort_unstable();
         v
     }
@@ -341,10 +439,13 @@ impl Cfg {
                 if let Some(gm) = val.as_object() {
                     for (gid, gv) in gm {
                         let Ok(id) = gid.parse::<i64>() else { continue };
-                        let Some(inner) = gv.as_object() else { continue };
+                        let Some(inner) = gv.as_object() else {
+                            continue;
+                        };
                         let mut kv = Map::new();
                         for (kk, vv) in inner {
-                            if vv.is_string() || vv.is_number() || vv.is_boolean() || vv.is_array() {
+                            if vv.is_string() || vv.is_number() || vv.is_boolean() || vv.is_array()
+                            {
                                 kv.insert(kk.clone(), vv.clone());
                             }
                         }
@@ -415,8 +516,12 @@ impl Cfg {
         let ov = if g != 0 { self.by_group.get(&g) } else { None };
         for layer in [ov, Some(&self.map)].into_iter().flatten() {
             for (k, v) in layer {
-                let Some(rest) = k.strip_prefix("cmd.") else { continue };
-                let Some(name) = rest.strip_suffix(".alias") else { continue };
+                let Some(rest) = k.strip_prefix("cmd.") else {
+                    continue;
+                };
+                let Some(name) = rest.strip_suffix(".alias") else {
+                    continue;
+                };
                 let Some(s) = v.as_str() else { continue };
                 if split_alias(s).any(|a| a.eq_ignore_ascii_case(input)) {
                     return Some(name.to_string());
@@ -429,7 +534,11 @@ impl Cfg {
     /// 某个值是否在给定选项里；不在就回落默认值（防止手改配置写错）。
     pub fn pick(&self, key: &str, opts: &[&str], def: &str) -> String {
         let cur = self.s(key);
-        if opts.iter().any(|o| *o == cur) { cur.to_string() } else { def.to_string() }
+        if opts.iter().any(|o| *o == cur) {
+            cur.to_string()
+        } else {
+            def.to_string()
+        }
     }
 }
 
@@ -445,7 +554,10 @@ pub struct Row {
 
 impl Row {
     pub fn new(cells: &[&str]) -> Self {
-        Self { cells: cells.iter().map(|s| s.to_string()).collect(), on: true }
+        Self {
+            cells: cells.iter().map(|s| s.to_string()).collect(),
+            on: true,
+        }
     }
 
     pub fn cell(&self, i: usize) -> &str {
@@ -633,10 +745,21 @@ pub fn form(ui: &mut Ui<'_>, cfg: &mut Cfg, fields: &[Field]) -> bool {
                         }
                     });
                 }
-                Kind::Float { min, max, step, unit } => {
+                Kind::Float {
+                    min,
+                    max,
+                    step,
+                    unit,
+                } => {
                     let mut v = cfg.f(f.key).clamp(min, max);
                     ui.row().w_fill().gap(8).children(|ui| {
-                        if ui.number_input(&mut v, min..=max).step(step).decimals(2).w(120).changed() {
+                        if ui
+                            .number_input(&mut v, min..=max)
+                            .step(step)
+                            .decimals(2)
+                            .w(120)
+                            .changed()
+                        {
                             cfg.set(f.key, json!(v));
                             changed = true;
                         }
@@ -646,15 +769,22 @@ pub fn form(ui: &mut Ui<'_>, cfg: &mut Cfg, fields: &[Field]) -> bool {
                     });
                 }
                 Kind::Select { opts } => {
-                    let pairs: Vec<(String, String)> =
-                        opts.iter().map(|o| (o.to_string(), o.to_string())).collect();
+                    let pairs: Vec<(String, String)> = opts
+                        .iter()
+                        .map(|o| (o.to_string(), o.to_string()))
+                        .collect();
                     let mut cur = cfg.pick(f.key, opts, &f.def.text());
                     if ui.select(&mut cur, &pairs).w_fill().changed() {
                         cfg.set(f.key, json!(cur));
                         changed = true;
                     }
                 }
-                Kind::Slider { min, max, step, unit } => {
+                Kind::Slider {
+                    min,
+                    max,
+                    step,
+                    unit,
+                } => {
                     let mut n = cfg.i(f.key).clamp(min, max);
                     ui.row().w_fill().gap(8).children(|ui| {
                         if ui.slider(&mut n, min..=max).step(step).changed() {

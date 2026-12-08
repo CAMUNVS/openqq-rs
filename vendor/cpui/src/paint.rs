@@ -58,7 +58,7 @@ fn paint_node<A: App>(ctx: &Context, frame: &mut Frame<'_>, app: &mut A, i: usiz
     let (style, rect, clip) = (&node.style, node.rect, ctx.clips[i]);
     let visible = clip.intersect(rect);
     if !ctx.based[i] {
-        decorate(frame, style, rect, clip);
+        decorate(frame, theme, style, rect, clip);
     }
 
     let pad = style.padding;
@@ -262,9 +262,11 @@ fn paint_node<A: App>(ctx: &Context, frame: &mut Frame<'_>, app: &mut A, i: usiz
     }
 }
 
-fn decorate(frame: &mut Frame<'_>, style: &Style, rect: Rect, clip: Rect) {
+fn decorate(frame: &mut Frame<'_>, theme: &Theme, style: &Style, rect: Rect, clip: Rect) {
     let radius = style.radius;
     let opaque = style.background.is_some_and(|c| c.a >= 1.0);
+    // 毛玻璃：不透明底改从「糊过的壁纸」里取色，边框和阴影照旧。
+    let frost = opaque && theme.frost > 0.0;
     if let Some(s) = style.shadow {
         // A shadow shows around the box only, whatever the box is filled with.
         let covered = Some(frame.covered(rect, radius));
@@ -288,12 +290,21 @@ fn decorate(frame: &mut Frame<'_>, style: &Style, rect: Rect, clip: Rect) {
     match (style.border, style.background) {
         // Opaque: fill with the border color, then inside, so the inner edge antialiases into it.
         (Some((w, border)), Some(bg)) if opaque => {
-            frame.rect_clipped(rect, radius, border, clip);
-            frame.rect_clipped(rect.inset(w, w), (radius - w).max(0.0), bg, clip);
+            if frost {
+                frame.rect_clipped(rect, radius, border, clip);
+                frame.frosted_clipped(rect.inset(w, w), (radius - w).max(0.0), bg, clip);
+            } else {
+                frame.rect_clipped(rect, radius, border, clip);
+                frame.rect_clipped(rect.inset(w, w), (radius - w).max(0.0), bg, clip);
+            }
         }
         (Some((w, border)), bg) => {
             if let Some(bg) = bg {
-                frame.rect_clipped(rect, radius, bg, clip);
+                if frost {
+                    frame.frosted_clipped(rect, radius, bg, clip);
+                } else {
+                    frame.rect_clipped(rect, radius, bg, clip);
+                }
             }
             if radius > 0.0 {
                 outline(frame, rect, radius, w, border, clip);
@@ -302,7 +313,13 @@ fn decorate(frame: &mut Frame<'_>, style: &Style, rect: Rect, clip: Rect) {
                 frame.within(clip, |f| f.rect_except(rect, 0.0, border, covered));
             }
         }
-        (None, Some(bg)) => frame.rect_clipped(rect, radius, bg, clip),
+        (None, Some(bg)) => {
+            if frost {
+                frame.frosted_clipped(rect, radius, bg, clip);
+            } else {
+                frame.rect_clipped(rect, radius, bg, clip);
+            }
+        }
         (None, None) => {}
     }
 }
@@ -387,7 +404,9 @@ fn check(
 fn radio(frame: &mut Frame<'_>, theme: &Theme, rect: Rect, clip: Rect, on: f32, hover: f32) {
     let r = rect.h / 2.0;
     frame.rect_clipped(rect, r, choice_edge(theme, on, hover), clip);
-    let fill = theme.surface.mix(theme.accent.mix(theme.accent_hover, hover), on);
+    let fill = theme
+        .surface
+        .mix(theme.accent.mix(theme.accent_hover, hover), on);
     frame.rect_clipped(rect.inset(1.0, 1.0), r - 1.0, fill, clip);
     if on > 0.0 {
         let d = rect.h * 0.38 * on;

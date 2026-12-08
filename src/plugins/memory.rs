@@ -24,7 +24,12 @@ pub struct MemItem {
 
 impl From<MemRow> for MemItem {
     fn from(r: MemRow) -> Self {
-        Self { text: r.text, who: r.who, ts: r.ts, auto: r.auto }
+        Self {
+            text: r.text,
+            who: r.who,
+            ts: r.ts,
+            auto: r.auto,
+        }
     }
 }
 
@@ -35,12 +40,20 @@ pub struct Memory {
 
 impl Default for Memory {
     fn default() -> Self {
-        Self { enabled: true, cfg: Cfg::default() }
+        Self {
+            enabled: true,
+            cfg: Cfg::default(),
+        }
     }
 }
 
 static MEM_FIELDS: &[Field] = &[
-    boolean("auto", "自动记事", "抓到「我叫 / 我喜欢 / 我住」这类自述就记一条", true),
+    boolean(
+        "auto",
+        "自动记事",
+        "抓到「我叫 / 我喜欢 / 我住」这类自述就记一条",
+        true,
+    ),
     int("keep", "每会话最多记", "超了丢最旧的", 200, 10, 2000, "条"),
     int("inject", "每次注入", "挑几条给大模型参考", 3, 0, 10, "条"),
     boolean("recent", "没相关记忆时", "带上最近几条，保持对话连贯", true),
@@ -72,8 +85,24 @@ static MEM_CMDS: &[Cmd] = &[
 
 /// 自述信号词：命中才自动记。
 const CUES: &[&str] = &[
-    "我叫", "我是", "我的名字", "我喜欢", "我爱", "我住", "我家", "我在", "我生日",
-    "我今年", "我养", "我玩", "我学", "我读", "我工作", "我上班", "我讨厌", "我怕",
+    "我叫",
+    "我是",
+    "我的名字",
+    "我喜欢",
+    "我爱",
+    "我住",
+    "我家",
+    "我在",
+    "我生日",
+    "我今年",
+    "我养",
+    "我玩",
+    "我学",
+    "我读",
+    "我工作",
+    "我上班",
+    "我讨厌",
+    "我怕",
 ];
 
 fn now_ts() -> i64 {
@@ -90,7 +119,10 @@ fn key_of(mtype: &str, id: i64) -> String {
 /// 中文 2-gram + 英文单词。
 fn grams(s: &str) -> Vec<String> {
     let mut out = Vec::new();
-    let chars: Vec<char> = s.chars().filter(|c| !c.is_whitespace() && !c.is_ascii_punctuation()).collect();
+    let chars: Vec<char> = s
+        .chars()
+        .filter(|c| !c.is_whitespace() && !c.is_ascii_punctuation())
+        .collect();
     for w in chars.windows(2) {
         out.push(w.iter().collect());
     }
@@ -112,7 +144,11 @@ fn score(query: &str, item: &str, who: &str) -> f32 {
     let hg = grams(&item.to_lowercase());
     let hit = q.iter().filter(|g| hg.iter().any(|h| h == *g)).count();
     let cover = hit as f32 / q.len() as f32;
-    let named = if !who.is_empty() && query.contains(who) { 0.25 } else { 0.0 };
+    let named = if !who.is_empty() && query.contains(who) {
+        0.25
+    } else {
+        0.0
+    };
     cover + named
 }
 
@@ -152,7 +188,11 @@ impl Memory {
                 (s, r)
             })
             .collect();
-        scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(b.1.ts.cmp(&a.1.ts)));
+        scored.sort_by(|a, b| {
+            b.0.partial_cmp(&a.0)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(b.1.ts.cmp(&a.1.ts))
+        });
         let mut picked: Vec<MemItem> = scored
             .iter()
             .filter(|(s, _)| *s > 0.0)
@@ -210,7 +250,11 @@ impl Plugin for Memory {
                 if t.is_empty() {
                     return vec![Out::text("用法：/记住 我喜欢吃草莓")];
                 }
-                let who = if ctx.name.is_empty() { format!("{}", ctx.uid) } else { ctx.name.clone() };
+                let who = if ctx.name.is_empty() {
+                    format!("{}", ctx.uid)
+                } else {
+                    ctx.name.clone()
+                };
                 self.push(ctx.mtype, ctx.id, &who, t, false);
                 vec![Out::text("记下了。")]
             }
@@ -218,11 +262,17 @@ impl Plugin for Memory {
                 let key = self.session(ctx.mtype, ctx.id);
                 let n = store::mem_count(&key);
                 if n == 0 {
-                    return vec![Out::text("这个会话还没记过东西。发「/记住 xxx」或直接聊自己的事")];
+                    return vec![Out::text(
+                        "这个会话还没记过东西。发「/记住 xxx」或直接聊自己的事",
+                    )];
                 }
                 let mut s = format!("这个会话记了 {n} 条：\n");
                 for r in store::mem_recent(&key, 20) {
-                    let who = if r.who.is_empty() { String::new() } else { format!("{}：", r.who) };
+                    let who = if r.who.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{}：", r.who)
+                    };
                     s.push_str(&format!("· {who}{}\n", r.text));
                 }
                 if n > 20 {
@@ -260,7 +310,11 @@ impl Plugin for Memory {
         if !CUES.iter().any(|c| t.contains(c)) {
             return vec![];
         }
-        let who = if ctx.name.is_empty() { format!("{}", ctx.uid) } else { ctx.name.clone() };
+        let who = if ctx.name.is_empty() {
+            format!("{}", ctx.uid)
+        } else {
+            ctx.name.clone()
+        };
         self.push(ctx.mtype, ctx.id, &who, t, true);
         vec![]
     }
@@ -270,7 +324,9 @@ impl Plugin for Memory {
         if picked.is_empty() {
             return None;
         }
-        let mut s = String::from("【你记得的事】下面是你之前记下的、跟这次对话有关的片段，自然地用，别逐条复述：\n");
+        let mut s = String::from(
+            "【你记得的事】下面是你之前记下的、跟这次对话有关的片段，自然地用，别逐条复述：\n",
+        );
         for i in &picked {
             if i.who.is_empty() {
                 s.push_str(&format!("- {}\n", i.text));
@@ -310,9 +366,13 @@ impl Plugin for Memory {
         // 老版本把条目塞在 JSON 里，这里顺手搬进库（唯一索引保幂等）。
         if let Some(map) = v.get("sessions").and_then(Value::as_object) {
             for (session, arr) in map {
-                let Some(items) = arr.as_array() else { continue };
+                let Some(items) = arr.as_array() else {
+                    continue;
+                };
                 for it in items {
-                    let Some(text) = it.get("text").and_then(Value::as_str) else { continue };
+                    let Some(text) = it.get("text").and_then(Value::as_str) else {
+                        continue;
+                    };
                     let who = it.get("who").and_then(Value::as_str).unwrap_or("");
                     let ts = it.get("ts").and_then(Value::as_i64).unwrap_or(0);
                     let auto = it.get("auto").and_then(Value::as_bool).unwrap_or(true);

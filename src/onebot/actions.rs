@@ -6,8 +6,11 @@
 
 use super::State;
 use crate::logs;
-use crate::message::{cq, segment::{self, Segment}};
-use serde_json::{json, Value};
+use crate::message::{
+    cq,
+    segment::{self, Segment},
+};
+use serde_json::{Value, json};
 
 /// 业务错误：retcode + 人话。OneBot 里 1400 是参数错，1404 是能力不存在。
 #[derive(Debug)]
@@ -18,7 +21,10 @@ pub struct ActionError {
 
 impl ActionError {
     fn bad(message: impl Into<String>) -> Self {
-        Self { code: 1400, message: message.into() }
+        Self {
+            code: 1400,
+            message: message.into(),
+        }
     }
 }
 
@@ -315,12 +321,16 @@ async fn send(st: &State, action: &str, params: &Value) -> Value {
     // reply 段要把本进程整数 id 还原成 QQ 原始 id + 会话上下文。
     // WS 通道由 Node 侧自己处理，不在这里做文件 IO。
     if st.chan() == crate::transport::Chan::QqBridge {
-        if let Err(e) = attach_image_media(&mut plan).and_then(|_| attach_reply_refs(st, &mut plan)) {
+        if let Err(e) = attach_image_media(&mut plan).and_then(|_| attach_reply_refs(st, &mut plan))
+        {
             return fail(e.code, e.message);
         }
     }
 
-    let out = normalize(st, roundtrip(outbox, plan.action, plan.params.clone(), 8).await);
+    let out = normalize(
+        st,
+        roundtrip(outbox, plan.action, plan.params.clone(), 8).await,
+    );
     let mut sent_id = None;
     let peer_uid = out
         .pointer("/data/message/peerUid")
@@ -355,7 +365,11 @@ fn publish_sent(st: &State, plan: &SendPlan, id: i64) {
             .unwrap_or(0),
         self_id,
         message_type: plan.mtype,
-        sub_type: if plan.mtype == "group" { "normal" } else { "friend" },
+        sub_type: if plan.mtype == "group" {
+            "normal"
+        } else {
+            "friend"
+        },
         target_id: plan.target,
         user_id: self_id,
         nickname: &nickname,
@@ -410,15 +424,17 @@ fn attach_reply_refs(st: &State, plan: &mut SendPlan) -> Result<(), ActionError>
             .get("id")
             .and_then(loose_i64)
             .ok_or_else(|| ActionError::bad("reply 段缺 data.id"))?;
-        let raw = st
-            .resolve_msg_id(id)
-            .ok_or_else(|| ActionError { code: 1404, message: format!("reply 引用的消息已过期：{id}") })?;
+        let raw = st.resolve_msg_id(id).ok_or_else(|| ActionError {
+            code: 1404,
+            message: format!("reply 引用的消息已过期：{id}"),
+        })?;
         if raw.starts_with("dry:") {
             return Err(ActionError::bad("dry-run 的 message_id 不能作为引用"));
         }
-        let (mtype, peer) = st
-            .msg_ref(id)
-            .ok_or_else(|| ActionError { code: 1404, message: format!("reply 缺少会话上下文：{id}") })?;
+        let (mtype, peer) = st.msg_ref(id).ok_or_else(|| ActionError {
+            code: 1404,
+            message: format!("reply 缺少会话上下文：{id}"),
+        })?;
         seg.data.insert(
             "openqq_ref".into(),
             json!({
@@ -654,15 +670,24 @@ pub fn plan_send(action: &str, params: &Value) -> Result<SendPlan, ActionError> 
         other => return Err(ActionError::bad(format!("不是发送类 action：{other}"))),
     };
 
-    let id_key = if mtype == "group" { "group_id" } else { "user_id" };
+    let id_key = if mtype == "group" {
+        "group_id"
+    } else {
+        "user_id"
+    };
     let target = params
         .get(id_key)
         .and_then(loose_i64)
         .filter(|v| *v > 0)
         .ok_or_else(|| ActionError::bad(format!("{action} 缺 {id_key}（或不是正整数）")))?;
 
-    let raw = params.get("message").ok_or_else(|| ActionError::bad("缺 message"))?;
-    let auto_escape = params.get("auto_escape").and_then(Value::as_bool).unwrap_or(false);
+    let raw = params
+        .get("message")
+        .ok_or_else(|| ActionError::bad("缺 message"))?;
+    let auto_escape = params
+        .get("auto_escape")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let segments = if auto_escape && raw.is_string() {
         vec![Segment::text(raw.as_str().unwrap_or(""))]
     } else {
@@ -830,8 +855,11 @@ mod tests {
     fn bad_message_shape_rejected() {
         assert!(plan_send("send_group_msg", &json!({"group_id": 1, "message": 42})).is_err());
         assert!(
-            plan_send("send_group_msg", &json!({"group_id": 1, "message": [{"data": {}}]}))
-                .is_err()
+            plan_send(
+                "send_group_msg",
+                &json!({"group_id": 1, "message": [{"data": {}}]})
+            )
+            .is_err()
         );
     }
 
@@ -848,7 +876,12 @@ mod tests {
                 .send(json!({"status":"ok","retcode":0,"data":{"message_id":"777"}}))
                 .unwrap();
         });
-        let resp = dispatch(&st, "send_group_msg", &json!({"group_id": 1, "message": "hi"})).await;
+        let resp = dispatch(
+            &st,
+            "send_group_msg",
+            &json!({"group_id": 1, "message": "hi"}),
+        )
+        .await;
         worker.join().unwrap();
         assert_eq!(resp["retcode"], 0);
         assert!(resp["data"].get("dry_run").is_none());
@@ -882,7 +915,12 @@ mod tests {
             }
         });
         let mut events = st.subscribe();
-        let resp = dispatch(&st, "send_group_msg", &json!({"group_id": 20000002, "message": "hi"})).await;
+        let resp = dispatch(
+            &st,
+            "send_group_msg",
+            &json!({"group_id": 20000002, "message": "hi"}),
+        )
+        .await;
         assert_eq!(resp["retcode"], 0);
         let ev = tokio::time::timeout(std::time::Duration::from_secs(1), events.recv())
             .await
@@ -905,7 +943,12 @@ mod tests {
                 .send(json!({"status":"failed","retcode":1200,"message":"风控"}))
                 .unwrap();
         });
-        let resp = dispatch(&st, "send_private_msg", &json!({"user_id": 1, "message": "hi"})).await;
+        let resp = dispatch(
+            &st,
+            "send_private_msg",
+            &json!({"user_id": 1, "message": "hi"}),
+        )
+        .await;
         assert_eq!(resp["status"], "failed");
         assert_eq!(resp["retcode"], 1200);
         assert_eq!(resp["message"], "风控");
@@ -994,7 +1037,9 @@ mod tests {
             assert_eq!(out.request["params"]["openqq_ref"]["chatType"], 2);
             assert_eq!(out.request["params"]["openqq_ref"]["peerUid"], "20000002");
             assert_eq!(out.request["params"]["openqq_ref"]["msgId"], "888");
-            out.reply.send(json!({"status":"ok","retcode":0,"data":null})).unwrap();
+            out.reply
+                .send(json!({"status":"ok","retcode":0,"data":null}))
+                .unwrap();
         });
         let resp = dispatch(&st, "delete_msg", &json!({"message_id": id})).await;
         assert_eq!(resp["retcode"], 0);
@@ -1011,7 +1056,9 @@ mod tests {
             assert_eq!(out.request["params"]["group_id"], 1);
             assert_eq!(out.request["params"]["user_id"], 42);
             assert_eq!(out.request["params"]["duration"], 600);
-            out.reply.send(json!({"status":"ok","retcode":0,"data":null})).unwrap();
+            out.reply
+                .send(json!({"status":"ok","retcode":0,"data":null}))
+                .unwrap();
         });
         let resp = dispatch(
             &st,
@@ -1041,20 +1088,36 @@ mod tests {
             assert_eq!(out.request["params"]["group_id"], 1);
             assert_eq!(out.request["params"]["user_id"], 42);
             assert_eq!(out.request["params"]["card"], "新名片");
-            out.reply.send(json!({"status":"ok","retcode":0,"data":null})).unwrap();
+            out.reply
+                .send(json!({"status":"ok","retcode":0,"data":null}))
+                .unwrap();
             let out = rx.recv().unwrap();
             assert_eq!(out.request["action"], "set_group_name");
             assert_eq!(out.request["params"]["group_name"], "新群名");
-            out.reply.send(json!({"status":"ok","retcode":0,"data":null})).unwrap();
+            out.reply
+                .send(json!({"status":"ok","retcode":0,"data":null}))
+                .unwrap();
             let out = rx.recv().unwrap();
             assert_eq!(out.request["action"], "set_group_add_request");
             assert_eq!(out.request["params"]["flag"], "g:1:2:3");
             assert_eq!(out.request["params"]["approve"], false);
-            out.reply.send(json!({"status":"ok","retcode":0,"data":null})).unwrap();
+            out.reply
+                .send(json!({"status":"ok","retcode":0,"data":null}))
+                .unwrap();
         });
-        let r = dispatch(&st, "set_group_card", &json!({"group_id": 1, "user_id": 42, "card": "新名片"})).await;
+        let r = dispatch(
+            &st,
+            "set_group_card",
+            &json!({"group_id": 1, "user_id": 42, "card": "新名片"}),
+        )
+        .await;
         assert_eq!(r["retcode"], 0);
-        let r = dispatch(&st, "set_group_name", &json!({"group_id": 1, "group_name": "新群名"})).await;
+        let r = dispatch(
+            &st,
+            "set_group_name",
+            &json!({"group_id": 1, "group_name": "新群名"}),
+        )
+        .await;
         assert_eq!(r["retcode"], 0);
         let r = dispatch(
             &st,
@@ -1079,7 +1142,9 @@ mod tests {
             assert_eq!(out.request["params"]["openqq_ref"]["chatType"], 2);
             assert_eq!(out.request["params"]["openqq_ref"]["peerUid"], "20000002");
             assert_eq!(out.request["params"]["emoji_id"], "128512");
-            out.reply.send(json!({"status":"ok","retcode":0,"data":null})).unwrap();
+            out.reply
+                .send(json!({"status":"ok","retcode":0,"data":null}))
+                .unwrap();
         });
         let r = dispatch(
             &st,
@@ -1110,7 +1175,9 @@ mod tests {
             assert_eq!(out.request["action"], "get_forward_msg");
             assert_eq!(out.request["params"]["openqq_ref"]["root"], "555");
             assert_eq!(out.request["params"]["openqq_ref"]["parent"], "666");
-            out.reply.send(json!({"status":"ok","retcode":0,"data":{"messages":[]}})).unwrap();
+            out.reply
+                .send(json!({"status":"ok","retcode":0,"data":{"messages":[]}}))
+                .unwrap();
         });
         let r = dispatch(&st, "get_msg", &json!({"message_id": id})).await;
         assert_eq!(r["retcode"], 0);

@@ -72,10 +72,14 @@ impl Plugin for Meme {
         let bg = if cmd == "表情包色卡" {
             None
         } else {
-            view.last_image.filter(|p| std::path::Path::new(p).is_file()).map(str::to_string)
+            view.last_image
+                .filter(|p| std::path::Path::new(p).is_file())
+                .map(str::to_string)
         };
         if bg.is_none() && !self.cfg.b("card") {
-            return vec![Out::text("当前设置只支持带图做表情包：先发一张图，再发 /表情包 上排字|下排字")];
+            return vec![Out::text(
+                "当前设置只支持带图做表情包：先发一张图，再发 /表情包 上排字|下排字",
+            )];
         }
         if self.cfg.b("upper") {
             top = top.to_uppercase();
@@ -88,10 +92,13 @@ impl Plugin for Meme {
                 let out = crate::util::app_dir()
                     .join("data")
                     .join("media")
-                    .join(format!("meme-{}.png", std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_secs())
-                        .unwrap_or(0)));
+                    .join(format!(
+                        "meme-{}.png",
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0)
+                    ));
                 crate::imgtool::render_meme(bg.as_deref(), &top, &bottom, &out, font)
                     .map(|_| Out::image(out.to_string_lossy().to_string()))
             }),
@@ -130,8 +137,24 @@ pub struct WordCloud {
 }
 
 static WORDCLOUD_FIELDS: &[Field] = &[
-    int("top", "展示词数", "词云和热词榜都按它截断", 60, 5, 200, "词"),
-    int("min_len", "英文最短词长", "短于这个长度的英文词丢掉", 3, 2, 8, "字母"),
+    int(
+        "top",
+        "展示词数",
+        "词云和热词榜都按它截断",
+        60,
+        5,
+        200,
+        "词",
+    ),
+    int(
+        "min_len",
+        "英文最短词长",
+        "短于这个长度的英文词丢掉",
+        3,
+        2,
+        8,
+        "字母",
+    ),
     multi("stop", "额外停用词", "一行一个，或逗号分隔", "", 4),
     boolean("url", "过滤链接", "把 http(s) 开头的长串剔掉", true),
 ];
@@ -155,9 +178,10 @@ static WORDCLOUD_CMDS: &[Cmd] = &[
 
 /// 中文停用词（单字 + 常见虚词），过滤后词云才不全是「的了是我」。
 const STOP: &[&str] = &[
-    "的", "了", "是", "在", "我", "有", "和", "就", "不", "人", "都", "一", "上", "也", "很", "到", "说", "要",
-    "去", "你", "会", "着", "没", "看", "好", "这", "那", "他", "她", "它", "们", "个", "吧", "啊", "呢", "吗",
-    "呀", "哈", "嘿", "嗯", "哦", "被", "把", "让", "给", "跟", "对", "还", "能", "可以", "什么", "怎么", "一个",
+    "的", "了", "是", "在", "我", "有", "和", "就", "不", "人", "都", "一", "上", "也", "很", "到",
+    "说", "要", "去", "你", "会", "着", "没", "看", "好", "这", "那", "他", "她", "它", "们", "个",
+    "吧", "啊", "呢", "吗", "呀", "哈", "嘿", "嗯", "哦", "被", "把", "让", "给", "跟", "对", "还",
+    "能", "可以", "什么", "怎么", "一个",
 ];
 
 impl Plugin for WordCloud {
@@ -206,10 +230,13 @@ impl Plugin for WordCloud {
                 let out = crate::util::app_dir()
                     .join("data")
                     .join("media")
-                    .join(format!("wordcloud-{}.png", std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_secs())
-                        .unwrap_or(0)));
+                    .join(format!(
+                        "wordcloud-{}.png",
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0)
+                    ));
                 crate::imgtool::render_wordcloud(&list, &out, top)
                     .map(|_| Out::image(out.to_string_lossy().to_string()))
             }),
@@ -263,7 +290,10 @@ impl Plugin for WordCloud {
             let mut list: Vec<(String, u64)> = map.iter().map(|(w, c)| (w.clone(), *c)).collect();
             list.sort_by(|a, b| b.1.cmp(&a.1));
             list.truncate(300);
-            out.insert(format!("{mt}:{id}"), serde_json::to_value(list).unwrap_or_default());
+            out.insert(
+                format!("{mt}:{id}"),
+                serde_json::to_value(list).unwrap_or_default(),
+            );
         }
         let mut v = serde_json::json!({ "words": Value::Object(out) });
         self.cfg.merge_into(&mut v);
@@ -275,7 +305,9 @@ impl Plugin for WordCloud {
         let table = v.get("words").unwrap_or(v);
         let Some(map) = table.as_object() else { return };
         for (k, list) in map {
-            let Some((mt, id)) = k.split_once(':') else { continue };
+            let Some((mt, id)) = k.split_once(':') else {
+                continue;
+            };
             let mt: &'static str = if mt == "group" { "group" } else { "private" };
             let Ok(id) = id.parse::<i64>() else { continue };
             if let Some(arr) = list.as_array() {
@@ -468,9 +500,11 @@ impl Plugin for RandomImg {
             .count();
         if bad > 0 {
             let danger = ui.theme().danger;
-            ui.text(format!("有 {bad} 条地址格式不对（要以 http:// 或 https:// 开头）"))
-                .text_sm()
-                .text_color(danger);
+            ui.text(format!(
+                "有 {bad} 条地址格式不对（要以 http:// 或 https:// 开头）"
+            ))
+            .text_sm()
+            .text_color(danger);
         }
         if rows_ui(ui, &mut rows, &IMG_LIST) {
             self.set_srcs_now(rows);
@@ -582,7 +616,10 @@ fn fetch_image(url: &str, w: i64, h: i64, timeout: u64) -> Result<Out, String> {
         .timeout(std::time::Duration::from_secs(timeout))
         .call()
         .map_err(|e| format!("图片下载失败: {e}"))?;
-    let content_type = resp.header("content-type").map(str::to_string).unwrap_or_default();
+    let content_type = resp
+        .header("content-type")
+        .map(str::to_string)
+        .unwrap_or_default();
     let bytes = {
         use std::io::Read;
         let mut buf = Vec::new();
@@ -601,14 +638,17 @@ fn fetch_image(url: &str, w: i64, h: i64, timeout: u64) -> Result<Out, String> {
     } else {
         "jpg"
     };
-    let out = crate::util::app_dir().join("data").join("media").join(format!(
-        "img-{}.{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0),
-        ext
-    ));
+    let out = crate::util::app_dir()
+        .join("data")
+        .join("media")
+        .join(format!(
+            "img-{}.{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0),
+            ext
+        ));
     if let Some(dir) = out.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -637,7 +677,11 @@ mod tests {
     fn 切词_自定义停用词与链接() {
         let extra = vec!["游戏".to_string()];
         let words = tokenize("打游戏 看 https://example.com/a?b=1 电影", 3, &extra, true);
-        assert!(!words.iter().any(|w| w.contains("http") || w.contains("example")));
+        assert!(
+            !words
+                .iter()
+                .any(|w| w.contains("http") || w.contains("example"))
+        );
         assert!(!words.contains(&"游戏".to_string()));
     }
 

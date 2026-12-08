@@ -9,7 +9,7 @@
 use crate::logs;
 use crate::util;
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -17,9 +17,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::broadcast;
-use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request as WsRequest, Response as WsResponse};
-use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
+use tokio_tungstenite::tungstenite::handshake::server::{
+    ErrorResponse, Request as WsRequest, Response as WsResponse,
+};
+use tokio_tungstenite::tungstenite::http::StatusCode;
 
 pub mod actions;
 pub mod event;
@@ -44,7 +46,11 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { host: "127.0.0.1".into(), port: 6700, token: String::new() }
+        Self {
+            host: "127.0.0.1".into(),
+            port: 6700,
+            token: String::new(),
+        }
     }
 }
 
@@ -296,7 +302,10 @@ impl State {
     }
 
     pub fn forward_ref(&self, id: &str) -> Option<Value> {
-        self.forward_refs.lock().ok().and_then(|m| m.get(id).cloned())
+        self.forward_refs
+            .lock()
+            .ok()
+            .and_then(|m| m.get(id).cloned())
     }
 
     /// dry-run 的假 message_id：进同一张映射表，但原始 id 带 `dry:` 前缀，
@@ -342,7 +351,10 @@ impl State {
     }
 
     fn login(&self) -> (i64, String) {
-        self.account.read().map(|a| a.clone()).unwrap_or((0, String::new()))
+        self.account
+            .read()
+            .map(|a| a.clone())
+            .unwrap_or((0, String::new()))
     }
 
     fn status(&self) -> Value {
@@ -398,7 +410,10 @@ pub(crate) fn probe_nickname() {
         return;
     }
     std::thread::spawn(move || {
-        let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
             NICK_PROBE.store(false, Ordering::Relaxed);
             return;
         };
@@ -478,7 +493,11 @@ pub fn start_from_env() -> Option<Arc<State>> {
         logs::log(format!("onebot: RUSTQQ_ONEBOT_ADDR 格式不对：{raw}"));
         return None;
     };
-    if cfg.host != "127.0.0.1" && cfg.host != "localhost" && cfg.host != "::1" && cfg.token.is_empty() {
+    if cfg.host != "127.0.0.1"
+        && cfg.host != "localhost"
+        && cfg.host != "::1"
+        && cfg.token.is_empty()
+    {
         logs::log(format!(
             "onebot: {} 不是回环地址且没配 RUSTQQ_ONEBOT_TOKEN，拒绝监听",
             cfg.host
@@ -499,7 +518,10 @@ pub fn start_from_env() -> Option<Arc<State>> {
     let desc = format!("{}:{}", cfg.host, cfg.port);
     let token_on = !cfg.token.is_empty();
     std::thread::spawn(move || {
-        let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        let rt = match tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+        {
             Ok(rt) => rt,
             Err(e) => {
                 logs::log(format!("onebot: 建 tokio 运行时失败：{e}"));
@@ -517,7 +539,11 @@ pub fn start_from_env() -> Option<Arc<State>> {
                 }
             };
             let bound = (|| -> std::io::Result<TcpListener> {
-                let socket = if addr.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
+                let socket = if addr.is_ipv4() {
+                    TcpSocket::new_v4()?
+                } else {
+                    TcpSocket::new_v6()?
+                };
                 socket.set_reuseaddr(true)?;
                 socket.bind(addr)?;
                 socket.listen(1024)
@@ -573,7 +599,11 @@ fn parse_addr(raw: &str) -> Option<Config> {
         None => ("127.0.0.1", raw.parse().ok()?),
     };
     Some(Config {
-        host: if host.eq_ignore_ascii_case("localhost") { "127.0.0.1".into() } else { host.to_string() },
+        host: if host.eq_ignore_ascii_case("localhost") {
+            "127.0.0.1".into()
+        } else {
+            host.to_string()
+        },
         port,
         token: util::env_str("ONEBOT_TOKEN").unwrap_or_default(),
     })
@@ -607,7 +637,10 @@ struct Request {
 
 impl Request {
     fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+        self.headers
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
     }
 }
 
@@ -652,15 +685,24 @@ fn authorized(cfg: &Config, req: &Request) -> bool {
     }
     if let Some(v) = req.header("authorization") {
         let v = v.trim();
-        let rest = v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("Token ")).unwrap_or("");
+        let rest = v
+            .strip_prefix("Bearer ")
+            .or_else(|| v.strip_prefix("Token "))
+            .unwrap_or("");
         if rest.trim() == cfg.token {
             return true;
         }
     }
-    if req.header("token").map(|t| t.trim() == cfg.token).unwrap_or(false) {
+    if req
+        .header("token")
+        .map(|t| t.trim() == cfg.token)
+        .unwrap_or(false)
+    {
         return true;
     }
-    query_value(&req.query, "access_token").map(|t| t == cfg.token).unwrap_or(false)
+    query_value(&req.query, "access_token")
+        .map(|t| t == cfg.token)
+        .unwrap_or(false)
 }
 
 fn query_value<'a>(query: &'a str, key: &str) -> Option<&'a str> {
@@ -796,7 +838,10 @@ async fn read_request(sock: &mut TcpStream) -> Result<Request, String> {
         if buf.len() > MAX_HEAD {
             return Err("请求头超过 64 KiB".into());
         }
-        let n = sock.read(&mut tmp).await.map_err(|e| format!("读请求失败：{e}"))?;
+        let n = sock
+            .read(&mut tmp)
+            .await
+            .map_err(|e| format!("读请求失败：{e}"))?;
         if n == 0 {
             return Err("连接提前关闭".into());
         }
@@ -833,7 +878,10 @@ async fn read_request(sock: &mut TcpStream) -> Result<Request, String> {
     }
     let mut body = buf[head_end..].to_vec();
     while body.len() < len {
-        let n = sock.read(&mut tmp).await.map_err(|e| format!("读请求体失败：{e}"))?;
+        let n = sock
+            .read(&mut tmp)
+            .await
+            .map_err(|e| format!("读请求体失败：{e}"))?;
         if n == 0 {
             break;
         }
@@ -841,7 +889,13 @@ async fn read_request(sock: &mut TcpStream) -> Result<Request, String> {
     }
     body.truncate(len);
 
-    Ok(Request { method, path, query, headers, body })
+    Ok(Request {
+        method,
+        path,
+        query,
+        headers,
+        body,
+    })
 }
 
 async fn write_json(sock: &mut TcpStream, code: u16, v: &Value) -> std::io::Result<()> {
@@ -905,7 +959,9 @@ async fn ws_conn(sock: TcpStream, cfg: Config, st: Arc<State>) -> std::io::Resul
     let mut events = st.subscribe();
     // 第一次心跳从 30 秒后开始，别让客户端刚连上就收到两条 meta。
     let mut hb = tokio::time::interval_at(tokio::time::Instant::now() + HEARTBEAT, HEARTBEAT);
-    let _ = sink.send(WsMessage::Text(lifecycle(&st).to_string().into())).await;
+    let _ = sink
+        .send(WsMessage::Text(lifecycle(&st).to_string().into()))
+        .await;
 
     loop {
         tokio::select! {
@@ -969,7 +1025,10 @@ fn ws_token_ok(token: &str, req: &WsRequest) -> bool {
             .map(|s| s.trim().to_string())
     };
     if let Some(v) = header("authorization") {
-        let rest = v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("Token ")).unwrap_or("");
+        let rest = v
+            .strip_prefix("Bearer ")
+            .or_else(|| v.strip_prefix("Token "))
+            .unwrap_or("");
         if rest.trim() == token {
             return true;
         }
@@ -1014,7 +1073,10 @@ async fn ws_dispatch(st: &State, text: &str) -> Value {
 }
 
 pub(crate) fn unix_now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -1028,7 +1090,11 @@ mod tests {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let addr = listener.local_addr().unwrap();
         let st = Arc::new(State::default());
-        let cfg = Config { host: "127.0.0.1".into(), port: addr.port(), token: token.into() };
+        let cfg = Config {
+            host: "127.0.0.1".into(),
+            port: addr.port(),
+            token: token.into(),
+        };
         let s = st.clone();
         tokio::spawn(serve(listener, cfg, s));
         (addr, st)
@@ -1040,7 +1106,11 @@ mod tests {
         let mut out = Vec::new();
         sock.read_to_end(&mut out).await.unwrap();
         let text = String::from_utf8_lossy(&out).into_owned();
-        let code = text.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap();
+        let code = text
+            .split_whitespace()
+            .nth(1)
+            .and_then(|c| c.parse().ok())
+            .unwrap();
         let body = text.split("\r\n\r\n").nth(1).unwrap_or("");
         (code, serde_json::from_str(body).unwrap())
     }
@@ -1128,9 +1198,7 @@ mod tests {
     }
 
     async fn next_json(
-        ws: &mut tokio_tungstenite::WebSocketStream<
-            tokio_tungstenite::MaybeTlsStream<TcpStream>,
-        >,
+        ws: &mut tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>,
     ) -> Value {
         loop {
             match ws.next().await {
@@ -1144,16 +1212,20 @@ mod tests {
     #[tokio::test]
     async fn ws_lifecycle_action_and_event() {
         let (addr, st) = boot("").await;
-        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/")).await.unwrap();
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/"))
+            .await
+            .unwrap();
 
         let first = next_json(&mut ws).await;
         assert_eq!(first["post_type"], "meta_event");
         assert_eq!(first["meta_event_type"], "lifecycle");
         assert_eq!(first["sub_type"], "connect");
 
-        ws.send(WsMessage::Text(r#"{"action":"get_status","echo":"e1"}"#.into()))
-            .await
-            .unwrap();
+        ws.send(WsMessage::Text(
+            r#"{"action":"get_status","echo":"e1"}"#.into(),
+        ))
+        .await
+        .unwrap();
         let resp = next_json(&mut ws).await;
         assert_eq!(resp["retcode"], 0);
         assert_eq!(resp["echo"], "e1");
@@ -1166,7 +1238,11 @@ mod tests {
     #[tokio::test]
     async fn ws_token_rejected() {
         let (addr, _) = boot("s3cret").await;
-        assert!(tokio_tungstenite::connect_async(format!("ws://{addr}/")).await.is_err());
+        assert!(
+            tokio_tungstenite::connect_async(format!("ws://{addr}/"))
+                .await
+                .is_err()
+        );
         assert!(
             tokio_tungstenite::connect_async(format!("ws://{addr}/?access_token=s3cret"))
                 .await
@@ -1232,11 +1308,7 @@ mod tests {
     #[tokio::test]
     async fn http_get_style_send() {
         let (addr, _) = boot("").await;
-        let (_, v) = call(
-            addr,
-            get("/send_private_msg?user_id=42&message=hi%20there"),
-        )
-        .await;
+        let (_, v) = call(addr, get("/send_private_msg?user_id=42&message=hi%20there")).await;
         assert_eq!(v["retcode"], 0);
         assert_eq!(v["data"]["dry_run"], true);
     }
@@ -1244,7 +1316,9 @@ mod tests {
     #[tokio::test]
     async fn ws_send_group_dry_run() {
         let (addr, _) = boot("").await;
-        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/")).await.unwrap();
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/"))
+            .await
+            .unwrap();
         let _ = next_json(&mut ws).await; // lifecycle
         ws.send(WsMessage::Text(
             r#"{"action":"send_group_msg","params":{"group_id":20000002,"message":"hi"},"echo":"s1"}"#
@@ -1287,7 +1361,10 @@ mod tests {
             Some("m:12")
         );
         // message_id 0 不去重：没有 id 的消息本来就不该被当成同一条
-        assert_eq!(dedupe_key(&json!({"post_type":"message","message_id":0})), None);
+        assert_eq!(
+            dedupe_key(&json!({"post_type":"message","message_id":0})),
+            None
+        );
         assert_eq!(
             dedupe_key(&json!({"post_type":"notice","openqq_key":"recall:2:1:2"})).as_deref(),
             Some("n:recall:2:1:2")
@@ -1327,7 +1404,11 @@ mod tests {
             .unwrap();
 
         match br_rx.blocking_recv().expect("桥接应收到动作") {
-            crate::transport::qqbridge::BridgeCmd::Action { request, data: Some(d), .. } => {
+            crate::transport::qqbridge::BridgeCmd::Action {
+                request,
+                data: Some(d),
+                ..
+            } => {
                 assert_eq!(request["action"], "get_group_list");
                 d.send(json!({"status": "ok", "retcode": 0})).unwrap();
             }

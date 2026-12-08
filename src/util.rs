@@ -2,8 +2,8 @@
 
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::sync::mpsc::{channel, Sender};
 use std::sync::OnceLock;
+use std::sync::mpsc::{Sender, channel};
 
 /// 读产品环境变量：优先 `RUSTQQ_*`，回退旧的 `OPENQQ_*`。
 /// 改名后旧启动脚本、计划任务和测试脚本不用立刻重写，配置也不会突然丢。
@@ -15,8 +15,7 @@ pub fn env_str(key: &str) -> Option<String> {
 
 /// 同 [`env_str`]，用于路径等非 UTF-8 安全的值。
 pub fn env_os(key: &str) -> Option<OsString> {
-    std::env::var_os(format!("RUSTQQ_{key}"))
-        .or_else(|| std::env::var_os(format!("OPENQQ_{key}")))
+    std::env::var_os(format!("RUSTQQ_{key}")).or_else(|| std::env::var_os(format!("OPENQQ_{key}")))
 }
 
 /// 按字符截断，超长补省略号。
@@ -99,7 +98,13 @@ pub fn native_paths() -> Result<(String, String, String), String> {
     // 工作副本兼容：0.4 自有 launcher 还没落地时，允许直接复用仓库里
     // third_party/openqq-native 的上游注入链（仅本机调试，不进安装包）。
     candidates.push(app_dir().join("third_party").join("openqq-native"));
-    candidates.push(app_dir().join("..").join("..").join("third_party").join("openqq-native"));
+    candidates.push(
+        app_dir()
+            .join("..")
+            .join("..")
+            .join("third_party")
+            .join("openqq-native"),
+    );
     let mut tried = Vec::new();
     for dir in &candidates {
         let launch = dir.join("bin").join("qqbridge-launch.exe");
@@ -208,7 +213,11 @@ fn proxy_bypass(host: &str, rules: &str) -> bool {
         // IPv4 网段：127.*.*.* / 172.16.*.*
         if pat.split('.').count() == 4 && host_parts.len() == 4 {
             let pp: Vec<&str> = pat.split('.').collect();
-            if pp.iter().zip(host_parts.iter()).all(|(a, b)| *a == "*" || a == b) {
+            if pp
+                .iter()
+                .zip(host_parts.iter())
+                .all(|(a, b)| *a == "*" || a == b)
+            {
                 return true;
             }
             continue;
@@ -254,7 +263,10 @@ fn pick_proxy_server(server: &str) -> Option<String> {
 fn system_proxy() -> Option<(String, String)> {
     let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
     let enable = reg_query_value(key, "ProxyEnable")?;
-    let on = enable.trim().trim_start_matches("0x").trim_start_matches("0X");
+    let on = enable
+        .trim()
+        .trim_start_matches("0x")
+        .trim_start_matches("0X");
     if u32::from_str_radix(on, 16).ok()? == 0 {
         return None;
     }
@@ -273,10 +285,17 @@ pub fn proxy_for(host: &str) -> Option<String> {
     if proxy_bypass(host, &bypass) {
         return None;
     }
-    if host.eq_ignore_ascii_case("localhost") || host.starts_with("127.") || host.starts_with("[::1]") {
+    if host.eq_ignore_ascii_case("localhost")
+        || host.starts_with("127.")
+        || host.starts_with("[::1]")
+    {
         return None;
     }
-    Some(if server.contains("://") { server } else { format!("http://{server}") })
+    Some(if server.contains("://") {
+        server
+    } else {
+        format!("http://{server}")
+    })
 }
 
 fn first_with_qq_exe(candidates: &[PathBuf]) -> Option<PathBuf> {
@@ -448,7 +467,10 @@ mod tests {
 
     #[test]
     fn 代理地址几种写法都能解析() {
-        assert_eq!(pick_proxy_server("127.0.0.1:7890").as_deref(), Some("127.0.0.1:7890"));
+        assert_eq!(
+            pick_proxy_server("127.0.0.1:7890").as_deref(),
+            Some("127.0.0.1:7890")
+        );
         assert_eq!(
             pick_proxy_server("http=127.0.0.1:7890;https=127.0.0.1:7891").as_deref(),
             Some("127.0.0.1:7891")

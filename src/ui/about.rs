@@ -26,6 +26,8 @@ impl OpenQq {
                 auto: false,
                 gap: 12.0,
                 pad: 16.0,
+                gutter: scroll::GUTTER,
+                bg: None,
                 align_end: false,
                 height: None,
             },
@@ -207,6 +209,6 @@ impl OpenQq {
             });
             },
         );
-        self.scroll_thumb(ui, &page_info, 16.0, 6);
+        scroll_thumb(ui, &mut self.about_scroll, &page_info, 16.0, 7, None);
     }
 }
