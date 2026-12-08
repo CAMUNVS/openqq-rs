@@ -27,7 +27,7 @@ RustQQ 是用 Rust 重写的 QQ 机器人桌面客户端，替代上游 [feijx3/
 
 最新版在 [Releases](https://github.com/CAMUNVS/rustqq/releases)：
 
-> RustQQ 0.2.8.2：插件侧修复版。QQ 应急通道修掉真实 QQ 会话行结构下“未读会话读不到、也打不开”的问题，真机已恢复 5/5 个会话；停用插件后所有动作都会被拒绝，发送预演会绑定 QQ 进程、会话名和文本。官方机器人告警补齐 Gateway 离线时的主动消息、额度原子预占、换凭证后的 Token 失效和线程启动失败重试。官方机器人告警的 group_openid 获取、Gateway TLS 修复仍沿用 0.2.8.1；0.2.9 / 0.2.10 为内部过渡版本，已撤回，不再单独发布。
+> RustQQ 0.2.8.3：界面材质与动效版。卡片从“半透明灰片”换成真毛玻璃——壁纸加载时算一份模糊副本，卡面直接取色，每帧零成本；外观页新增「卡面：白纸 / 毛玻璃」，没有背景图时保持白纸。侧栏切页动画改为只沿纵向的直线位移，不再斜着飘出、左边缘始终贴侧栏。顺带修掉毛玻璃填充的行尾越界 panic。功能面与 0.2.8.2 一致：QQ 应急通道的未读会话解析、发送预演绑定，以及官方机器人告警的主动消息 / 额度原子预占 / 换凭证 Token 失效都沿用。
 
 | 文件 | 适合 | 说明 |
 |---|---|---|
@@ -43,7 +43,7 @@ RustQQ 是用 Rust 重写的 QQ 机器人桌面客户端，替代上游 [feijx3/
 自己出包：
 
 ```powershell
-powershell -File packaging\build-release.ps1 -Version 0.2.8.2
+powershell -File packaging\build-release.ps1 -Version 0.2.8.3
 ```
 
 ## 它是什么 / 不是什么
